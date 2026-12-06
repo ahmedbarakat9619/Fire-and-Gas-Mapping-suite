@@ -1,0 +1,46 @@
+"""Regression against a real, company-internal study. Skipped unless the private fixtures are present
+(FGS_PRIVATE_FIXTURES=<folder with expected.json, detect3d_exports/ ...>). No study data lives in this file."""
+import json
+
+import pytest
+
+from fgsuite.core import d3d_native as N
+from fgsuite.core.model import Equipment, Project, Zone
+
+
+def _project(exp):
+    p = Project()
+    for z in exp["zones"]:
+        p.zones.append(Zone(**z))
+    for z in p.zones:  # one gas-phase leak item per zone so the grades exist
+        p.equipment.append(Equipment(tag=f"LS-{z.name}", zone_id=z.id, eq_type="Pig launcher/receiver",
+                                     temp_c=30, flash_point_c=-100, nbp_c=-42, pressure_psig=500,
+                                     x=z.x0 + 1, y=z.y0 + 1, length=0.5, width=0.5, height=1.0))
+    return p
+
+
+def test_detect3d_exports_regression(private):
+    exp = json.loads((private / "expected.json").read_text(encoding="utf-8"))
+    d3 = exp["detect3d"]
+    files = sorted(str(f) for f in (private / "detect3d_exports").glob("*.xlsx"))
+    assert files
+    p = _project(exp)
+    s = N.scan(files, p)
+    assert N.version_str(s.version) == d3["version"]
+    assert all(k != "unknown" for _, k, _ in s.files)
+    zid = {z.name: z.id for z in p.zones}
+    N.apply(p, s, zone_choice={(c["hazard"], c["d3d_zone"]): zid[c["zone"]] for c in d3["coverage"]})
+    for c in d3["coverage"]:
+        r = next(x for x in p.d3d_results if x.hazard == c["hazard"] and x.zone_id == zid[c["zone"]])
+        assert r.one_oo_n() == pytest.approx(c["ge1"], abs=1e-3)
+        assert r.cov_2plus == pytest.approx(c["ge2"], abs=1e-3)
+    assert N.targets_summary(p.d3d_targets) == (d3["targets_seen"], d3["targets_total"])
+    dets = {d.tag: d for d in p.detectors}
+    for e in d3["detectors"]:
+        d = dets[e["tag"]]
+        assert d.kind == e["kind"]
+        assert (d.x, d.y, d.z) == pytest.approx((e["x"], e["y"], e["z"]))
+        if "pan" in e:
+            assert d.pan_deg == pytest.approx(e["pan"]) and d.tilt_deg == pytest.approx(e["tilt"])
+        if "x2" in e:
+            assert (d.x2, d.y2, d.z2) == pytest.approx((e["x2"], e["y2"], e["z2"]))

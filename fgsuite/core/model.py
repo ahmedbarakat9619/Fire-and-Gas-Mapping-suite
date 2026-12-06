@@ -126,6 +126,12 @@ class Detector:
     z2: float = 3.0
     existing: bool = False
     notes: str = ""
+    # fields carried from / to Detect3D layout exports
+    group: str = ""
+    comments: str = ""
+    alarm_low: Optional[float] = None
+    alarm_high: Optional[float] = None
+    alarm_unit: str = ""
 
 
 @dataclass
@@ -151,6 +157,10 @@ class Detect3DResult:
     source_file: str = ""
     method: str = "geographic"  # geographic | scenario
     notes: str = ""
+    cov_3plus: Optional[float] = None
+    d3d_zone: str = ""  # zone name as written in the Detect3D export
+    grade: str = ""  # risk-grade row the values were taken from ("" = zone total row)
+    d3d_version: str = ""
 
     def one_oo_n(self) -> Optional[float]:
         if self.cov_1 is not None and self.cov_2plus is not None:
@@ -191,6 +201,21 @@ class EffectivenessCase:
 
 
 @dataclass
+class TargetResult:
+    """One Detect3D target (e.g. a cone at a leak source) and which detectors can see it."""
+    id: str = field(default_factory=_uid)
+    name: str = ""
+    family: str = "flame"  # flame | gas
+    seen_by: list = field(default_factory=list)  # detector names that returned YES
+    not_seen_by: list = field(default_factory=list)  # detector names that returned NO
+    source_file: str = ""
+
+    @property
+    def n_seen(self) -> int:
+        return len(self.seen_by)
+
+
+@dataclass
 class UserDecision:
     id: str = field(default_factory=_uid)
     zone: str = ""
@@ -209,6 +234,7 @@ class Project:
     detectors: list = field(default_factory=list)
     obstacles: list = field(default_factory=list)
     d3d_results: list = field(default_factory=list)
+    d3d_targets: list = field(default_factory=list)  # TargetResult entries
     scenarios: list = field(default_factory=list)
     effectiveness: list = field(default_factory=list)
     assumptions: list = field(default_factory=list)
@@ -242,6 +268,7 @@ class Project:
         p.detectors = [_from_dict(Detector, x) for x in d.get("detectors", [])]
         p.obstacles = [_from_dict(Obstacle, x) for x in d.get("obstacles", [])]
         p.d3d_results = [_from_dict(Detect3DResult, x) for x in d.get("d3d_results", [])]
+        p.d3d_targets = [_from_dict(TargetResult, x) for x in d.get("d3d_targets", [])]
         p.scenarios = [_from_dict(Scenario, x) for x in d.get("scenarios", [])]
         p.effectiveness = [_from_dict(EffectivenessCase, x) for x in d.get("effectiveness", [])]
         p.assumptions = list(d.get("assumptions", []))

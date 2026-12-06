@@ -285,13 +285,27 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                 one = x.one_oo_n()
                 two = x.cov_2plus
                 val = two if (ph.action_voting.startswith("2") and ph.coverage_basis == "action") else one
-                rows.append((z.name, HAZARD_EN[hz], f"Detect3D ({x.method})", _pct(x.cov_0), _pct(x.cov_1),
+                src = (f"Detect3D {x.d3d_version}".strip() + (f" - {x.d3d_zone}" if x.d3d_zone else f" ({x.method})")
+                       + (f", grade {x.grade} row" if x.grade else ""))
+                rows.append((z.name, HAZARD_EN[hz], src, _pct(x.cov_0), _pct(x.cov_1),
                              _pct(x.cov_2plus), _pct(one), _pct(two), _pct(r.target),
                              verdict(val, r.target, r.min_acceptable)))
     _table(doc, ["Zone", "Hazard", "Source", "0 det.", "1 det.", "2+ det.", "1ooN", "2ooN", "Target", "Result"],
            rows, font=7)
     doc.add_paragraph("PASS = target achieved; MARGINAL = below target but >= EGPC §8.5 minimum acceptable 80 % "
                       "(A*/A only); FAIL = layout to be modified (add / re-aim / relocate detectors) and re-verified.")
+    if project.d3d_targets:
+        from .d3d_native import targets_summary
+        doc.add_heading("9.1 Target visibility (Detect3D targets)", 2)
+        seen, tot = targets_summary(project.d3d_targets)
+        doc.add_paragraph(
+            f"Detect3D targets were placed at the identified leak sources. {seen} of {tot} targets are seen by at "
+            "least one detector" + (" - every leak source is within the field of view of the detection system."
+                                    if seen == tot else "; the remaining targets are not seen by any detector."))
+        _table(doc, ["Target", "Detector type", "Seen by", "Not seen by", "Result"],
+               [(t.name, "Flame" if t.family == "flame" else "Gas", ", ".join(t.seen_by) or "-",
+                 ", ".join(t.not_seen_by) or "-", "PASS" if t.n_seen else "FAIL") for t in project.d3d_targets],
+               widths=[4.5, 2.2, 4, 4, 2], font=7)
     for img, cap in maps:
         doc.add_picture(img, width=Cm(14))
         doc.add_paragraph(cap).alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -302,7 +316,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
 
     if project.scenarios:
         from .coverage import scenario_coverage
-        doc.add_heading("9.1 Scenario coverage (ISA B.4)", 2)
+        doc.add_heading("9.2 Scenario coverage (ISA B.4)", 2)
         for z in project.zones:
             sc = [s for s in project.scenarios if s.zone_id == z.id]
             if not sc:

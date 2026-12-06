@@ -82,6 +82,13 @@ class Transform:
                 setattr(t, k, float(s[k]))
         t.angle = s.get("angle", t.angle)
         t.tilt = s.get("tilt", t.tilt)
+        ver = s.get("d3d_version")
+        if ver and not s.get("angle_manual"):
+            # Detect3D version known (read from an export Cover Sheet or set by the user):
+            # the convention follows the version, not the manual dropdowns.
+            from .d3d_native import azimuth_convention
+            t.angle = azimuth_convention(ver)
+            t.tilt = "pos_down"  # Detect3D declination: positive = looking down
         return t
 
     def fwd_xyz(self, x, y, z):

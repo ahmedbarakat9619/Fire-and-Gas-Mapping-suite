@@ -7,9 +7,10 @@ from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QBrush, QColor, QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
-                               QLabel, QListWidget, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton,
+                               QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton,
                                QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
+from ..core import d3d_native as N
 from ..core import detect3d as D3
 from ..core import refdata as R
 from ..core.coverage import achieved, compute, scenario_coverage
@@ -80,6 +81,94 @@ def _pick_table(parent, path):
     return D3.read_table(path, sheet)
 
 
+class NativeImportDialog(QDialog):
+    """Review a native Detect3D import before it changes the study."""
+
+    def __init__(self, parent, project, summ):
+        super().__init__(parent)
+        self.project, self.summ = project, summ
+        self.setWindowTitle("مراجعة استيراد ملفات Detect3D")
+        self.resize(980, 680)
+        v = QVBoxLayout(self)
+        kinds = {"flame_layout": "توزيع كواشف اللهب", "gas_layout": "توزيع كواشف الغاز",
+                 "flame_coverage": "تغطية الحريق", "gas_coverage": "تغطية الغاز", "targets": "نتائج الأهداف",
+                 "unknown": "غير معروف ✘"}
+        head = (f"<b>إصدار Detect3D:</b> {N.version_str(summ.version) or 'غير محدد'} "
+                f"(الـ Azimuth: {'عكس عقارب الساعة من الشرق' if N.azimuth_convention(summ.version) == 'ccw_east' else 'مع عقارب الساعة من الشمال'}) — "
+                f"<b>المشروع في Detect3D:</b> {summ.project_name or '-'}<br>"
+                + "<br>".join(f"• {f} ← {kinds.get(k, k)} {('v' + ver) if ver else ''}" for f, k, ver in summ.files))
+        lb = QLabel(head)
+        lb.setWordWrap(True)
+        v.addWidget(lb)
+        tabs = QTabWidget()
+        # detectors
+        dt = QTableWidget(len(summ.detectors), 7)
+        dt.setHorizontalHeaderLabels(["الاسم", "النوع", "X", "Y", "Z", "Pan° (البرنامج) / النهاية", "Tilt° / إنذار"])
+        have = {d.tag for d in project.detectors}
+        for i, d in enumerate(summ.detectors):
+            extra = (f"{d.pan_deg:.1f}" if d.kind == "flame" else
+                     f"→ ({d.x2:g}, {d.y2:g}, {d.z2:g})" if d.kind == "opgd" else "-")
+            alarm = (f"{d.tilt_deg:.1f}" if d.kind == "flame" else
+                     f"{d.alarm_low:g}/{d.alarm_high:g} {d.alarm_unit}" if d.alarm_high is not None else "-")
+            bg = None if (not project.detectors or d.tag in have) else "#fff3bf"
+            for j, val in enumerate((d.tag, R.DETECTOR_KIND_AR.get(d.kind, d.kind), f"{d.x:g}", f"{d.y:g}", f"{d.z:g}",
+                                     extra, alarm)):
+                dt.setItem(i, j, _ro(val, bg=bg))
+        dt.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        w1 = QWidget()
+        l1 = QVBoxLayout(w1)
+        l1.addWidget(dt)
+        hl = QHBoxLayout()
+        hl.addWidget(QLabel("طريقة تحديث الكواشف:"))
+        self.mode = QComboBox()
+        self.mode.addItem("دمج: تحديث نفس الاسم وإضافة الجديد", "merge")
+        self.mode.addItem("استبدال كواشف نفس النوع بالموجود في الملفات", "replace")
+        hl.addWidget(self.mode)
+        hl.addStretch()
+        l1.addLayout(hl)
+        tabs.addTab(w1, f"الكواشف ({len(summ.detectors)})")
+        # coverage + zone mapping
+        ct = QTableWidget(len(summ.coverage), 6)
+        ct.setHorizontalHeaderLabels(["منطقة Detect3D", "الخطر", "صف الدرجة", "≥1ooN", "≥2ooN", "منطقة الدراسة"])
+        self.zcb = {}
+        for i, (r, zid, _) in enumerate(summ.coverage):
+            for j, val in enumerate((r.zone, HZ_CHOICES.get(r.hazard, r.hazard), r.grade or "إجمالي المنطقة",
+                                     "-" if r.ge1 is None else f"{r.ge1:.1%}", "-" if r.ge2 is None else f"{r.ge2:.1%}")):
+                ct.setItem(i, j, _ro(val))
+            cb = QComboBox()
+            cb.addItem("— اختر —", "")
+            for z in project.zones:
+                cb.addItem(z.name, z.id)
+            cb.setCurrentIndex(max(cb.findData(zid), 0))
+            ct.setCellWidget(i, 5, cb)
+            self.zcb[(r.hazard, r.zone)] = cb
+        ct.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        tabs.addTab(ct, f"التغطية ({len(summ.coverage)})")
+        # targets
+        tt = QTableWidget(len(summ.targets), 3)
+        tt.setHorizontalHeaderLabels(["الهدف", "مرئي من", "غير مرئي من"])
+        for i, t in enumerate(summ.targets):
+            for j, val in enumerate((t.name, ", ".join(t.seen_by) or "-", ", ".join(t.not_seen_by) or "-")):
+                tt.setItem(i, j, _ro(val, bg=None if t.n_seen else VERDICT_COLOR["FAIL"]))
+        tt.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        seen, tot = N.targets_summary(summ.targets)
+        tabs.addTab(tt, f"الأهداف ({seen}/{tot})")
+        v.addWidget(tabs)
+        if summ.warnings:
+            wl = QLabel("⚠ " + "<br>⚠ ".join(summ.warnings))
+            wl.setWordWrap(True)
+            wl.setStyleSheet("background:#fff3bf; padding:6px; border-radius:6px; color:#7a4b00;")
+            v.addWidget(wl)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("تطبيق على الدراسة")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+    def zone_choice(self) -> dict:
+        return {k: cb.currentData() for k, cb in self.zcb.items() if cb.currentData()}
+
+
 class Detect3DPage(Page):
     title = "7. الربط مع Detect3D (تصدير ← تحليل 3D ← استيراد ← مقارنة)"
     ref = "EGPC §8.5 (الخطوات 3-9)، §9.2 ؛ ISA §4.6.8، §5.2-5.3"
@@ -103,6 +192,16 @@ class Detect3DPage(Page):
         self.unit.addItem("ملليمتر (mm)", 1000.0)
         self.unit.currentIndexChanged.connect(lambda _i: (s().__setitem__("scale", self.unit.currentData()), self.dirty()))
         f.addRow("وحدة Detect3D", self.unit)
+        self.ver = QLineEdit()
+        self.ver.setPlaceholderText("مثال: 2.54 — يُقرأ تلقائياً من Cover Sheet عند الاستيراد")
+        self.ver.textChanged.connect(self._ver_changed)
+        f.addRow("إصدار Detect3D", self.ver)
+        self.ver_lbl = QLabel()
+        self.ver_lbl.setWordWrap(True)
+        f.addRow(self.ver_lbl)
+        self.manual = QCheckBox("تحديد اصطلاح الزوايا يدوياً (بدل الاعتماد على الإصدار)")
+        self.manual.toggled.connect(self._manual_toggled)
+        f.addRow(self.manual)
         self.ang = QComboBox()
         self.ang.addItem("عكس عقارب الساعة من الشرق (+X)", "ccw_east")
         self.ang.addItem("اتجاه بوصلة: مع عقارب الساعة من الشمال", "cw_north")
@@ -132,10 +231,15 @@ class Detect3DPage(Page):
 
         g3 = QGroupBox("③ الاستيراد من Detect3D")
         h3 = QHBoxLayout(g3)
-        b3 = QPushButton("📥 توزيع الكواشف (Excel/CSV)")
+        b0 = QPushButton("📥 ملفات Detect3D الأصلية (Layout / Coverage / Targets)")
+        b0.setObjectName("primary")
+        b0.setToolTip("اختر ملفات Excel المصدّرة من Detect3D كما هي: Flame/Gas Detector Layout، "
+                      "Flame/Gas Detector Coverage، Target Results")
+        b0.clicked.connect(self._import_native)
+        h3.addWidget(b0)
+        b3 = QPushButton("📥 جدول كواشف عام (Excel/CSV)")
         b3.clicked.connect(self._import_dets)
-        b4 = QPushButton("📥 جدول نتائج التغطية (Excel/CSV)")
-        b4.setObjectName("accent")
+        b4 = QPushButton("📥 جدول تغطية عام (Excel/CSV)")
         b4.clicked.connect(self._import_cov)
         b5 = QPushButton("🖼 إضافة صور خرائط Detect3D للتقرير")
         b5.clicked.connect(self._add_imgs)
@@ -159,6 +263,16 @@ class Detect3DPage(Page):
         self.rt.changed.connect(lambda: (self.dirty(), self._compare()))
         v4.addWidget(self.rt)
         self.body.addWidget(f4)
+
+        f4b, v4b = card("نتائج الأهداف (Targets) — هل يرى كاشف واحد على الأقل كل هدف؟")
+        self.tt = QTableWidget(0, 4)
+        self.tt.setHorizontalHeaderLabels(["الهدف", "النوع", "مرئي من", "النتيجة"])
+        self.tt.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.tt.setMinimumHeight(150)
+        v4b.addWidget(self.tt)
+        self.t_sum = QLabel()
+        v4b.addWidget(self.t_sum)
+        self.body.addWidget(f4b)
 
         f5, v5 = card("⑤ المقارنة بالأهداف (التحقق — ISA Step 8 / EGPC §8.5 step 7)")
         self.ct = QTableWidget(0, 9)
@@ -185,11 +299,92 @@ class Detect3DPage(Page):
             cb.blockSignals(True)
             cb.setCurrentIndex(max(cb.findData(s.get(key, dflt)), 0))
             cb.blockSignals(False)
+        self.ver.blockSignals(True)
+        self.ver.setText(s.get("d3d_version", ""))
+        self.ver.blockSignals(False)
+        self.manual.blockSignals(True)
+        self.manual.setChecked(bool(s.get("angle_manual")) or not s.get("d3d_version"))
+        self.manual.blockSignals(False)
+        self._upd_ver()
         self.rt.bind(self.project.d3d_results)
+        self._targets()
         self.imgs.clear()
         for p in s.get("images", []):
             self.imgs.addItem(p)
         self._compare()
+
+    # ------------------------------------------------------------ version / angle convention
+    def _ver_changed(self, t):
+        st = self.project.d3d_settings
+        if t.strip():
+            st["d3d_version"] = t.strip()
+        else:
+            st.pop("d3d_version", None)
+        self.dirty()
+        self._upd_ver()
+
+    def _manual_toggled(self, on):
+        st = self.project.d3d_settings
+        if on:
+            st["angle_manual"] = True
+            st["angle"], st["tilt"] = self.ang.currentData(), self.tilt.currentData()
+        else:
+            st.pop("angle_manual", None)
+        self.dirty()
+        self._upd_ver()
+
+    def _upd_ver(self):
+        st = self.project.d3d_settings
+        t = D3.Transform.from_settings(st)
+        auto = bool(st.get("d3d_version")) and not st.get("angle_manual")
+        for cb in (self.ang, self.tilt):
+            cb.setEnabled(not auto)
+        if auto:
+            for cb, v in ((self.ang, t.angle), (self.tilt, t.tilt)):
+                cb.blockSignals(True)
+                cb.setCurrentIndex(max(cb.findData(v), 0))
+                cb.blockSignals(False)
+            txt = ("عكس عقارب الساعة من الشرق (+X)" if t.angle == "ccw_east" else "مع عقارب الساعة من الشمال")
+            self.ver_lbl.setText(f"✔ Detect3D {st['d3d_version']}: الـ Azimuth {txt}، والـ Declination موجب = لأسفل "
+                                 "(Detect3D أقل من 2.60: من الشرق عكس عقارب الساعة — 2.60 وأحدث: من الشمال مع عقارب الساعة).")
+            self.ver_lbl.setStyleSheet("color:#2e933c;")
+        else:
+            self.ver_lbl.setText("الاصطلاح محدد يدوياً من القائمتين التاليتين." if st.get("d3d_version") else
+                                 "⚠ الإصدار غير محدد: حدده أو استورد ملف Detect3D ليُضبط اتجاه الزوايا تلقائياً.")
+            self.ver_lbl.setStyleSheet("color:#b35c00;")
+
+    # ------------------------------------------------------------ native Detect3D exports
+    def _import_native(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "ملفات Detect3D المصدّرة", "", "Excel (*.xlsx *.xlsm)")
+        if not paths:
+            return
+        try:
+            summ = N.scan(paths, self.project)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.critical(self, "خطأ", f"تعذر قراءة الملفات:\n{e}")
+            return
+        dlg = NativeImportDialog(self, self.project, summ)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        counts = N.apply(self.project, summ, dlg.zone_choice(), dlg.mode.currentData())
+        self.dirty()
+        self.refresh()
+        QMessageBox.information(self, "تم الاستيراد",
+                                f"كواشف: {counts['detectors']} — نتائج تغطية: {counts['coverage']} — أهداف: {counts['targets']}"
+                                + (f"\nإصدار Detect3D: {N.version_str(summ.version)}" if summ.version else ""))
+
+    def _targets(self):
+        ts = self.project.d3d_targets
+        self.tt.setRowCount(len(ts))
+        for i, t in enumerate(ts):
+            ok = t.n_seen > 0
+            self.tt.setItem(i, 0, _ro(t.name, bold=True))
+            self.tt.setItem(i, 1, _ro("لهب" if t.family == "flame" else "غاز"))
+            self.tt.setItem(i, 2, _ro(", ".join(t.seen_by) or "-"))
+            self.tt.setItem(i, 3, _ro("مرئي ✔" if ok else "غير مرئي ✘", bg=VERDICT_COLOR["PASS" if ok else "FAIL"],
+                                      bold=True))
+        seen, tot = N.targets_summary(ts)
+        self.t_sum.setText(f"الأهداف المرئية: {seen}/{tot}" if tot else "لم يتم استيراد نتائج أهداف.")
 
     def _edit_headers(self):
         hd = D3.headers(self.project, D3.DET_FIELDS)
@@ -311,7 +506,8 @@ class Detect3DPage(Page):
                 for x in [x for x in p.d3d_results if x.zone_id == z.id and x.hazard == hz]:
                     one, two = x.one_oo_n(), x.cov_2plus
                     val = two if vot.startswith("2") else one
-                    rows.append((z.name, HAZARD_AR[hz], f"Detect3D ({x.method})", one, two, vot, r.target,
+                    src = f"Detect3D {x.d3d_version}".strip() + (f" — {x.d3d_zone}" if x.d3d_zone else f" ({x.method})")
+                    rows.append((z.name, HAZARD_AR[hz], src, one, two, vot, r.target,
                                  r.min_acceptable, verdict(val, r.target, r.min_acceptable)))
                 if with_builtin:
                     c = compute(p, z, hz)
