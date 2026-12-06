@@ -20,32 +20,35 @@
 
 > يحتوي الأرتيفاكت أيضاً على تقرير Word وملف تسليم Detect3D ومشروع `.fgs` تم إنتاجها آلياً من الـ EXE نفسه أثناء الـ CI (Self-test).
 
-## خطوات الدراسة داخل البرنامج
+## خطوات الدراسة داخل البرنامج (نفس مسار العمل في الدراسات الحقيقية)
 
 | # | الخطوة | المرجع | المخرج |
 |---|--------|--------|--------|
 | 1 | بيانات المشروع ومراجعة المدخلات الـ 12 | EGPC §9.1 | قائمة المدخلات/الافتراضات |
-| 2 | فلسفة الحريق والغاز، التصويت، نقاط الضبط، الطريقة | EGPC §7، §8.2-8.3، Annex B | فلسفة موثقة + تحذيرات مطابقة Table A2 |
-| 3 | مناطق الـ Mapping، المعدات (مصادر التسريب)، العوائق | EGPC Annex C (a-d) | سجل المعدات + الحجم المُصنّف |
-| 4 | تصنيف الخطورة شبه الكمي لكل معدة ← درجة وهدف لكل منطقة | EGPC Annex C / ISA Annex A | A*/A/B/C + هدف التغطية + سجل الحساب |
-| 5 | أساس التصميم (حجم الحريق kW، قطر السحابة) واختيار التقنية | ISA Tables 5-6، EGPC Annex A | جدول قرارات مبررة |
-| 6 | توزيع الكواشف + تحقق حجمي ثلاثي الأبعاد مبدئي + تحسين تلقائي | ISA Annex B.2.1/B.3.1 | خرائط 0/1/2+ وتغطية 1ooN/2ooN |
-| 7 | الربط مع Detect3D: تصدير ← تحليل 3D ← استيراد ← مقارنة | EGPC §8.5 | PASS / MARGINAL / FAIL لكل منطقة |
-| 8 | فعالية النظام (تغطية × إتاحية × فعالية) + تغطية السيناريوهات | ISA §4.6.9-11، Annex C-D | RRF + Event tree |
-| 9 | سجل المبررات والافتراضات | EGPC §9.2 بند 9 | Justification register |
-| 10 | التقرير (Word) + سجل Excel | EGPC §9.2 (11 بند) | تقرير الدراسة |
+| 2 | فلسفة الحريق والغاز: إجراء تلقائي أو **إنذار فقط**، التصويت، نقاط الضبط، الطريقة | EGPC §7، §8.2-8.3، Annex B | فلسفة موثقة + تحذيرات Table A2 |
+| 3 | **الرسمة CAD**: DXF ← الوحدات/الحدود/نقطة الأصل ← DXF نظيف ← المواسير والمحابس ← مصادر التسريب (تأكيد المهندس) ← نموذج 3D | ISA §5 | ملفات جاهزة لـ Detect3D |
+| 4 | المناطق (حريق فقط / غاز فقط)، المعدات، **Null-zones**، الموائع، قاعدة ارتفاع منطقة الغاز حسب الكثافة | EGPC Annex C، ISA B.5.2 | مناطق مبررة |
+| 5 | تصنيف الخطورة شبه الكمي ← درجة وهدف لكل منطقة | EGPC Annex C / ISA Annex A | A*/A/B/C + الهدف |
+| 6 | أساس التصميم (kW، قطر السحابة) واختيار التقنية لأي مائع | ISA Tables 5-6، EGPC Annex A | جدول قرارات مبررة |
+| 7 | توزيع الكواشف + تحقق حجمي ثلاثي الأبعاد مبدئي + تحسين تلقائي | ISA Annex B | خرائط 0/1/2+ |
+| 8 | Detect3D: ملف التسليم + ورقة العناصر (Zones / Null-Zones / Targets...) ← **استيراد ملفات Detect3D الأصلية** ← مقارنة + DXF للكواشف بإحداثيات الرسمة الأصلية | EGPC §8.5 | PASS / MARGINAL / FAIL |
+| 9 | الفعالية + تغطية السيناريوهات | ISA §4.6.9-11 | RRF + Event tree |
+| 10 | سجل المبررات والافتراضات | EGPC §9.2-9 | Justification register |
+| 11 | التقرير: قياسي، أو **على قالب الشركة** (وصف وتفسير فني فقط) + سجل Excel | EGPC §9.2 | التقرير |
 
-كل خطوة لها لوحة شرح بالعربي توضح: ماذا نفعل، ماذا يقول المرجع، كيف تختار، ولماذا.
-
-![Hazard ranking](docs/img/hazard_ranking.png)
-![Layout & coverage](docs/img/layout_coverage.png)
+البرنامج عام لأي مائع (مكتبة مدمجة + موائع المشروع) وأي شكل مشروع (هواء طلق، غرف مقفولة، Modules) وأي إصدار Detect3D وأي قالب شركة.
 
 ## التكامل مع Detect3D
 
 انظر [`docs/DETECT3D_INTEGRATION.md`](docs/DETECT3D_INTEGRATION.md). باختصار:
 
-- **إلى Detect3D**: ملف Excel يحتوي `Detectors` (إحداثيات واتجاهات بعد تحويلها لإحداثيات المصنع واصطلاح الزوايا)، `Zones` (الدرجة، الهدف، حجم الحريق/السحابة لكل منطقة)، `Geometry` (صناديق المعدات للمرحلة المبدئية)، `Detect3D set-up` (خطوات الإعداد بالقيم)، وقالب `Coverage results`.
-- **من Detect3D**: توزيع الكواشف النهائي (Excel/CSV)، جداول التغطية (0/1/2+ أو 1ooN/2ooN لكل منطقة)، وصور الخرائط — مع خريطة أعمدة قابلة للتعديل لأن قالب Detect3D يختلف حسب الإصدار.
+- **إلى Detect3D**: DXF نظيف للرسمة بالإحداثيات المحلية، نموذج 3D للعوائق (3DFACE) + جدول Box Point 1/2، وملف Excel
+  فيه ورقة **Detect3D items** بالترتيب وبأسماء حقول Detect3D (Risk Grades، Zones، Null-Zones بالمنطقة الأم، الكواشف،
+  أهداف Cone عند مصادر التسريب، Contours).
+- **من Detect3D**: ملفات Excel الأصلية كما هي (Layout / Coverage by Risk Grade / Target Results). الإصدار يُقرأ من
+  Cover Sheet واتجاه الـ Azimuth يُضبط تلقائياً (أقل من 2.60: من الشرق عكس عقارب الساعة — 2.60 وأحدث: من الشمال مع
+  عقارب الساعة)، مع تحذير من أي كواشف غير متوقعة.
+- **إلى AutoCAD**: توزيع الكواشف DXF بوحدات وإحداثيات الرسمة الأصلية (PASTEORIG).
 
 ## المنهجية
 
@@ -69,6 +72,22 @@ EGPC-PSM-GL-017 and ISA-TR84.00.07-2018: philosophy → Annex C hazard ranking &
 (ISA Tables 5/6) → preliminary 3D geographic coverage (ISA Annex B procedure) with greedy optimisation →
 Detect3D hand-over / result import & target verification → FGS effectiveness (coverage × availability ×
 mitigation) → Word report structured per EGPC §9.2 with a full justification register.
+
+CAD front-end (DXF units/window/origin, AutoCAD-safe rebuild, piping recognition, engineer-confirmed leak sources,
+3D obstruction DXF), native Detect3D v2.5x export import with version-aware azimuth, hazard-typed zones and
+null-zones, buoyancy-based gas-zone height for any fluid, alarm-only philosophy, company-template Word report and
+detector layout DXF back in original drawing coordinates.
+
+### Private regression fixtures
+
+Company-internal study files are never committed. Point the tests at a local folder containing `expected.json`,
+`detect3d_exports/`, `input/` (drawing, report template):
+
+```bash
+FGS_PRIVATE_FIXTURES=/path/to/fixtures_private python -m pytest -q tests
+```
+
+Without it the private tests are skipped (CI runs only the public, synthetic tests).
 
 ### Run from source
 

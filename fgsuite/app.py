@@ -30,9 +30,78 @@ def selftest(out_dir: str) -> int:
     build_report(p, os.path.join(out_dir, "report.docx"))
     export_register_xlsx(p, os.path.join(out_dir, "register.xlsx"))
     p.save(os.path.join(out_dir, "demo.fgs"))
+    _selftest_new_features(out_dir)
     with open(os.path.join(out_dir, "selftest.ok"), "w") as fh:
         fh.write("OK")
     return 0
+
+
+def _selftest_new_features(out_dir: str):
+    """Synthetic end-to-end run of the CAD -> 3D -> Detect3D -> template report chain (no project data)."""
+    import ezdxf
+    from docx import Document
+    from openpyxl import Workbook
+
+    from .core import cad as C, cad_export as X, d3d_native as N, d3d_setup, model3d as M3, piping as PP
+    from .core import report_content as RC, report_template as RT
+    from .core.model import Detector, LeakSource, Project, Zone
+    # drawing in mm, declared as metres
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 6
+    m = doc.modelspace()
+    for y in (9000 - 161.95, 9000 + 161.95):
+        m.add_line((2000, y), (7700, y))
+        m.add_line((8300, y), (14000, y))
+    m.add_circle((10500, 9000), 60)
+    m.add_text("CL EL 1162").set_placement((3000, 9600))
+    dxf = os.path.join(out_dir, "drawing.dxf")
+    doc.saveas(dxf)
+    p = Project()
+    p.cad = C.CadSettings(source=dxf, units=C.inspect(C.read(dxf)).suggested_units, window=[0, 0, 20000, 20000]).to_dict()
+    assert p.cad["units"] == "mm"
+    C.clean_to_local(C.read(dxf), C.CadSettings.from_dict(p.cad), os.path.join(out_dir, "local.dxf"))
+    info = M3.from_recognition(p, PP.recognise_project(p))
+    assert p.pipe_runs and info["default_z"] == 1.162
+    M3.write_3d_dxf(p, os.path.join(out_dir, "model3d.dxf"))
+    p.zones = [Zone(name="Fire Zone", x0=0, y0=0, x1=16, y1=16, ceiling_z=2.5, hazards="fire", graded_mode="zone"),
+               Zone(name="Gas Zone", x0=0, y0=0, x1=16, y1=16, ceiling_z=1.5, hazards="gas", graded_mode="zone")]
+    p.leak_sources = [LeakSource(tag="SB-01", kind="small_bore", x=10.5, y=9.0, z=1.2, fluid="Propane")]
+    p.detectors = [Detector(tag="FD-01", kind="flame", x=0.3, y=0.3, z=3.5, pan_deg=45, tilt_deg=-15)]
+    # native Detect3D exports (v2.54 layout)
+    def wb(name, title, sheets):
+        w = Workbook()
+        ws = w.active
+        ws.title = "Cover Sheet"
+        for r in ([title], ["Project : ", "Selftest"], ["D3D Version :", "Version 2.54 (64-bit)"]):
+            ws.append(r)
+        for sn, rows in sheets:
+            s2 = w.create_sheet(sn)
+            for r in rows:
+                s2.append(r)
+        path = os.path.join(out_dir, name)
+        w.save(path)
+        return path
+    hdr = ["Fire Zone", "Zero (0ooN)", "1 or more (≥ 1ooN)", "2 or more (≥ 2ooN)", "3 or more (≥ 3ooN)"]
+    files = [wb("cov.xlsx", "Fire Zone Coverage", [("Flame Coverage by Risk Grade", [[None, *hdr],
+                                                                                   [None, "Fire Zone", 0.2, 0.8, 0, 0]])]),
+             wb("tgt.xlsx", "Target Data", [("Target Data", [[None, "Flame Detectors", "SB-01"],
+                                                             [None, "FD-01", "YES"]])])]
+    s = N.scan(files, p)
+    N.apply(p, s)
+    assert p.d3d_results and N.targets_summary(p.d3d_targets) == (1, 1)
+    assert any(r[1] == "Target" for r in d3d_setup.items(p))
+    # company template
+    t = Document()
+    t.add_paragraph("COMPANY NAME")
+    t.add_paragraph("OLD TITLE")
+    t.add_heading("OLD BODY", 1)
+    t.add_paragraph("old body text " * 10)
+    tpl = os.path.join(out_dir, "template.docx")
+    t.save(tpl)
+    RT.build(tpl, RC.blocks(p), os.path.join(out_dir, "template_report.docx"),
+             RT.TemplateOptions(mapping=[("OLD TITLE", "FIRE & GAS MAPPING STUDY")], two_pass=False))
+    p.cad["origin_x"] = 1000.0
+    X.export_detectors(p, os.path.join(out_dir, "detectors.dxf"))
 
 
 def main():
