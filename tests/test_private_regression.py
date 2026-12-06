@@ -117,10 +117,10 @@ def test_company_template_report(private, tmp_path):
     from docx import Document
 
     from fgsuite.core import report_content as RC, report_template as RT
-    tpl = private / "input" / "GASCO_report_template.docx"
-    if not tpl.exists():
-        pytest.skip("no template")
     exp = json.loads((private / "expected.json").read_text(encoding="utf-8"))
+    if not exp.get("report_template") or not (private / exp["report_template"]).exists():
+        pytest.skip("no template")
+    tpl = private / exp["report_template"]
     p = _project(exp)
     p.philosophy.action_mode = "alarm_only"
     zid = {z.name: z.id for z in p.zones}
