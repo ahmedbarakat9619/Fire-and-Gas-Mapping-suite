@@ -44,3 +44,22 @@ def test_detect3d_exports_regression(private):
             assert d.pan_deg == pytest.approx(e["pan"]) and d.tilt_deg == pytest.approx(e["tilt"])
         if "x2" in e:
             assert (d.x2, d.y2, d.z2) == pytest.approx((e["x2"], e["y2"], e["z2"]))
+
+
+def test_cad_clean_regression(private, tmp_path):
+    import ezdxf
+
+    from fgsuite.core import cad as C
+    exp = json.loads((private / "expected.json").read_text(encoding="utf-8"))
+    c = exp.get("cad")
+    if not c:
+        pytest.skip("no cad expectations")
+    doc = C.read(str(private / c["file"]))
+    assert C.inspect(doc).suggested_units == c["units"]
+    st = C.CadSettings(source=str(private / c["file"]), units=c["units"], window=c["window"],
+                       origin_x=c["origin_x"], origin_y=c["origin_y"])
+    out = tmp_path / "local.dxf"
+    stats = C.clean_to_local(doc, st, str(out))
+    assert stats["audit_errors"] == 0 and stats["audit_fixes"] == 0 and stats["kept"] >= c["min_kept"]
+    ext = ezdxf.bbox.extents(ezdxf.readfile(out).modelspace())
+    assert -2 < ext.extmin.x and ext.extmax.x < 26 and -2 < ext.extmin.y and ext.extmax.y < 32

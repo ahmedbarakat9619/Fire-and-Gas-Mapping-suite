@@ -170,7 +170,7 @@ class NativeImportDialog(QDialog):
 
 
 class Detect3DPage(Page):
-    title = "7. الربط مع Detect3D (تصدير ← تحليل 3D ← استيراد ← مقارنة)"
+    title = "8. الربط مع Detect3D (تصدير ← تحليل 3D ← استيراد ← مقارنة)"
     ref = "EGPC §8.5 (الخطوات 3-9)، §9.2 ؛ ISA §4.6.8، §5.2-5.3"
     help_html = H.DETECT3D
 
@@ -530,7 +530,7 @@ class Detect3DPage(Page):
         if not rows:
             self.advice.setText("لا توجد نتائج بعد. صدّر ملف التسليم، شغّل التحليل في Detect3D، ثم استورد جدول التغطية.")
         elif fails:
-            self.advice.setText(f"✘ {fails} حالة غير مطابقة: عدّل التوزيع (إضافة/إعادة توجيه/نقل كواشف) في الخطوة 6 "
+            self.advice.setText(f"✘ {fails} حالة غير مطابقة: عدّل التوزيع (إضافة/إعادة توجيه/نقل كواشف) في الخطوة 7 "
                                 "أو في Detect3D ثم أعد التحليل — ISA Figure 2: الخطوات 7-10 تكرارية. "
                                 "للمنشآت القائمة: الترتيب تعديل الزاوية ← تحريك بسيط ← إضافة (EGPC §7.2).")
         else:
@@ -538,7 +538,7 @@ class Detect3DPage(Page):
 
 
 class EffectivenessPage(Page):
-    title = "8. فعالية نظام F&G وتغطية السيناريوهات"
+    title = "9. فعالية نظام F&G وتغطية السيناريوهات"
     ref = "ISA-TR84.00.07 §4.6.9-4.6.11، Table 4، Figures 1/3، Annex C، Annex D.2-D.3 ؛ ISA-TR84.00.02"
     help_html = H.EFFECT
 
@@ -682,7 +682,7 @@ class EffectivenessPage(Page):
 
 
 class JustifyPage(Page):
-    title = "9. سجل المبررات والافتراضات"
+    title = "10. سجل المبررات والافتراضات"
     ref = "EGPC §9.2 (بند 9: List of approved assumptions) ؛ ISA §4.6.11"
     help_html = H.JUSTIFY
 
@@ -732,7 +732,7 @@ class JustifyPage(Page):
 
 
 class ReportPage(Page):
-    title = "10. التقرير ومخرجات الدراسة"
+    title = "11. التقرير ومخرجات الدراسة"
     ref = "EGPC §9.2 (11 بند) ؛ ISA §4.6.11"
     help_html = H.REPORT
 

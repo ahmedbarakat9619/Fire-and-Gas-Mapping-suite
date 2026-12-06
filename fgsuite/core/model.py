@@ -303,6 +303,7 @@ class Project:
     null_zones: list = field(default_factory=list)  # NullZone entries
     leak_sources: list = field(default_factory=list)  # LeakSource entries
     fluids: list = field(default_factory=list)  # Fluid entries (project-specific additions)
+    cad: dict = field(default_factory=dict)  # CadSettings (source DXF, units, window, origin, rotation)
     scenarios: list = field(default_factory=list)
     effectiveness: list = field(default_factory=list)
     assumptions: list = field(default_factory=list)
@@ -359,6 +360,7 @@ class Project:
         p.null_zones = [_from_dict(NullZone, x) for x in d.get("null_zones", [])]
         p.leak_sources = [_from_dict(LeakSource, x) for x in d.get("leak_sources", [])]
         p.fluids = [_from_dict(Fluid, x) for x in d.get("fluids", [])]
+        p.cad = dict(d.get("cad", {}))
         p.scenarios = [_from_dict(Scenario, x) for x in d.get("scenarios", [])]
         p.effectiveness = [_from_dict(EffectivenessCase, x) for x in d.get("effectiveness", [])]
         p.assumptions = list(d.get("assumptions", []))

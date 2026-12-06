@@ -5,7 +5,8 @@ from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
 datas = [("assets/icon.png", "assets"), ("assets/icon.ico", "assets")]
-datas += collect_data_files("docx")  # default.docx / header / footer templates used by python-docx
+datas += collect_data_files("docx")
+datas += collect_data_files("ezdxf")  # fonts / resources used by ezdxf  # default.docx / header / footer templates used by python-docx
 # python-docx resolves templates as "docx/parts/../templates/..."; on POSIX the docx/parts folder must exist
 # inside the bundle for ".." to resolve, so ship a marker file there.
 import docx as _docx, os as _os
@@ -24,7 +25,8 @@ a = Analysis(
     pathex=["."],
     binaries=[],
     datas=datas,
-    hiddenimports=["matplotlib.backends.backend_qtagg", "openpyxl.cell._writer"],
+    hiddenimports=["matplotlib.backends.backend_qtagg", "openpyxl.cell._writer", "ezdxf.addons", "ezdxf.recover",
+                   "ezdxf.path"],
     excludes=excludes,
     noarchive=False,
     cipher=block_cipher,

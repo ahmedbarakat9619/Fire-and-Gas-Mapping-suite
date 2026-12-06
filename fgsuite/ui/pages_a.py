@@ -22,14 +22,15 @@ from .widgets import Col, DataTable, Kpi, card
 STEPS = [
     ("1", "بيانات المشروع والمدخلات", "EGPC §9.1"),
     ("2", "فلسفة الحريق والغاز", "EGPC §7، Annex B"),
-    ("3", "المناطق والمعدات", "EGPC Annex C (a-d)"),
-    ("4", "تصنيف الخطورة والأهداف", "EGPC Annex C"),
-    ("5", "أساس التصميم والتقنية", "ISA Tables 5-6"),
-    ("6", "توزيع الكواشف والتغطية", "ISA Annex B"),
-    ("7", "الربط مع Detect3D", "EGPC §8.5"),
-    ("8", "فعالية نظام F&G", "ISA §4.6.9-11"),
-    ("9", "سجل المبررات", "EGPC §9.2-9"),
-    ("10", "التقرير", "EGPC §9.2"),
+    ("3", "الرسمة CAD ومصادر التسريب", "CAD → Detect3D"),
+    ("4", "المناطق والمعدات", "EGPC Annex C (a-d)"),
+    ("5", "تصنيف الخطورة والأهداف", "EGPC Annex C"),
+    ("6", "أساس التصميم والتقنية", "ISA Tables 5-6"),
+    ("7", "توزيع الكواشف والتغطية", "ISA Annex B"),
+    ("8", "الربط مع Detect3D", "EGPC §8.5"),
+    ("9", "فعالية نظام F&G", "ISA §4.6.9-11"),
+    ("10", "سجل المبررات", "EGPC §9.2-9"),
+    ("11", "التقرير", "EGPC §9.2"),
 ]
 
 
@@ -46,7 +47,7 @@ class OverviewPage(Page):
             b.setMinimumHeight(64)
             b.setStyleSheet("text-align:right; padding:8px 12px; font-weight:bold;")
             b.clicked.connect(lambda _=False, k=i + 1: self.ctx.goto(k))
-            grid.addWidget(b, i // 5, i % 5)
+            grid.addWidget(b, i // 6, i % 6)
         v.addLayout(grid)
         flow = QLabel("الفلسفة ← تصنيف الخطورة ← الأهداف ← أساس التصميم ← توزيع مبدئي ← "
                       "<b>Detect3D</b> (تحليل 3D وتحسين) ← مقارنة بالأهداف ↺ ← الفعالية ← التقرير والمبررات")
@@ -324,7 +325,7 @@ class PhilosophyPage(Page):
 
 
 class ZonesPage(Page):
-    title = "3. مناطق الـ Mapping والمعدات"
+    title = "4. مناطق الـ Mapping والمعدات"
     ref = "EGPC Annex C (a-d)، §8.2.2.1 ؛ ISA §4.6.1-4.6.2، Annex A Fig A.2-A.3"
     help_html = H.ZONES
 

@@ -42,7 +42,7 @@ def _pct(v):
 
 
 class RankingPage(Page):
-    title = "4. تصنيف الخطورة وأهداف الأداء"
+    title = "5. تصنيف الخطورة وأهداف الأداء"
     ref = "EGPC Annex C (Steps 1-8)، §8.4، §8.5 ؛ ISA Annex A (Tasks 1-8)"
     help_html = H.RANKING
 
@@ -123,7 +123,7 @@ class RankingPage(Page):
         if val:
             zone.grade_override[hz] = val
             QMessageBox.information(self, "تجاوز الدرجة",
-                                    "تم تجاوز الدرجة يدوياً. سجّل المبرر في الخطوة 9 (سجل المبررات) ليظهر في التقرير.")
+                                    "تم تجاوز الدرجة يدوياً. سجّل المبرر في الخطوة 10 (سجل المبررات) ليظهر في التقرير.")
         else:
             zone.grade_override.pop(hz, None)
         self.dirty()
@@ -150,7 +150,7 @@ class RankingPage(Page):
 
 
 class BasisPage(Page):
-    title = "5. أساس التصميم واختيار التقنية"
+    title = "6. أساس التصميم واختيار التقنية"
     ref = "ISA §4.6.6 Tables 5-6، Annex B.5 ؛ EGPC §8.1-8.3، Annex A"
     help_html = H.BASIS
 
@@ -284,7 +284,7 @@ class OptimiseDialog(QDialog):
 
 
 class LayoutPage(Page):
-    title = "6. توزيع الكواشف والتحقق المبدئي من التغطية"
+    title = "7. توزيع الكواشف والتحقق المبدئي من التغطية"
     ref = "ISA §4.6.7-4.6.8، Annex B.2.1/B.3.1 ؛ EGPC §8.1، §8.2.2، §8.5 (4-8)، Annex E"
     help_html = H.LAYOUT
     scroll = True

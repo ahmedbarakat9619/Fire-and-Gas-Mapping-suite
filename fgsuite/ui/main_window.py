@@ -15,11 +15,12 @@ from ..core.model import Project
 from .pages_a import OverviewPage, PhilosophyPage, ProjectPage, ZonesPage
 from .pages_b import BasisPage, LayoutPage, RankingPage
 from .pages_c import Detect3DPage, EffectivenessPage, JustifyPage, ReportPage
+from .pages_cad import CadPage
 
 NAV = ["🏠  نظرة عامة والمنهجية", "1  بيانات المشروع والمدخلات", "2  فلسفة الحريق والغاز",
-       "3  المناطق والمعدات", "4  تصنيف الخطورة والأهداف", "5  أساس التصميم والتقنية",
-       "6  توزيع الكواشف والتغطية", "7  الربط مع Detect3D", "8  فعالية نظام F&G",
-       "9  سجل المبررات", "10  التقرير"]
+       "3  الرسمة CAD ومصادر التسريب", "4  المناطق والمعدات", "5  تصنيف الخطورة والأهداف",
+       "6  أساس التصميم والتقنية", "7  توزيع الكواشف والتغطية", "8  الربط مع Detect3D", "9  فعالية نظام F&G",
+       "10  سجل المبررات", "11  التقرير"]
 
 
 class MainWindow(QMainWindow):
@@ -57,7 +58,8 @@ class MainWindow(QMainWindow):
         h.addWidget(side)
 
         self.stack = QStackedWidget()
-        self.pages = [OverviewPage(self), ProjectPage(self), PhilosophyPage(self), ZonesPage(self), RankingPage(self),
+        self.pages = [OverviewPage(self), ProjectPage(self), PhilosophyPage(self), CadPage(self), ZonesPage(self),
+                      RankingPage(self),
                       BasisPage(self), LayoutPage(self), Detect3DPage(self), EffectivenessPage(self),
                       JustifyPage(self), ReportPage(self)]
         for p in self.pages:

@@ -275,7 +275,7 @@ def setup_checklist(project: Project) -> list[tuple]:
         ("Optional: run optimiser (genetic algorithm) to refine.",
          "Keep existing detectors fixed for brownfield (EGPC §7.2).", "EGPC §8.5 step 8"),
         ("Export coverage tables to Excel and coverage maps/isovolumes as images.",
-         "Fill / replace the 'Coverage results' sheet, then import into the Suite (Step 7).", "EGPC §9.2 items 5-8"),
+         "Fill / replace the 'Coverage results' sheet, then import into the Suite (Step 8).", "EGPC §9.2 items 5-8"),
         ("Export the final detector list to Excel (and DWG/DGN for layout drawings).",
          "Re-import into the Suite to update the detector schedule and report.", "EGPC §9.2 items 7-8"),
     ]

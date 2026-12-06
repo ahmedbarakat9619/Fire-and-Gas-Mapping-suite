@@ -32,6 +32,13 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
                       origin="upper", alpha=0.55, zorder=0)
         except Exception:
             pass
+    try:  # imported CAD drawing (local metres) under the study
+        from .cad import local_segments
+        for _lay, pts in local_segments(project):
+            xs, ys = zip(*pts)
+            ax.plot(xs, ys, lw=0.35, color="#868e96", zorder=0.5)
+    except Exception:  # noqa: BLE001 - background is optional
+        pass
     if cov is not None:
         g = cov.grid
         data = cov.worst_plan() if level is None else cov.slice_counts(level)
