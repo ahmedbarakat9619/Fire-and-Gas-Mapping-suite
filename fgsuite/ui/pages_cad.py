@@ -12,8 +12,12 @@ from matplotlib.figure import Figure
 from matplotlib.widgets import RectangleSelector
 
 from ..core import cad as C
+from ..core import fluids as FL
+from ..core import model3d as M3
+from ..core.model import Fitting, LeakSource, PipeRun
 from . import helptext as H
 from .base import Page
+from .widgets import Col, DataTable
 
 
 class CadPage(Page):
@@ -28,6 +32,10 @@ class CadPage(Page):
         self.tabs = QTabWidget()
         self.body.addWidget(self.tabs)
         self.tabs.addTab(self._build_drawing_tab(), "① الرسمة: الحدود ونقطة الأصل والوحدات")
+        self.tabs.addTab(self._build_piping_tab(), "② المواسير والمحابس")
+        self.tabs.addTab(self._build_leak_tab(), "③ مصادر التسريب (تأكيد المهندس)")
+        self.tabs.addTab(self._build_model_tab(), "④ النموذج 3D لـ Detect3D")
+        self.tabs.currentChanged.connect(lambda _i: self._redraw_overlays())
 
     # ------------------------------------------------------------------ tab 1: drawing
     def _build_drawing_tab(self) -> QWidget:
@@ -122,6 +130,256 @@ class CadPage(Page):
         self.status.setWordWrap(True)
         v.addWidget(self.status)
         return w
+
+    # ------------------------------------------------------------------ overlay canvas helper
+    def _overlay_canvas(self, parent_layout, click=None):
+        fig = Figure(figsize=(7, 6), dpi=90)
+        cv = FigureCanvasQTAgg(fig)
+        cv.setMinimumHeight(480)
+        cv.setLayoutDirection(Qt.LeftToRight)
+        tb = NavigationToolbar2QT(cv, self)
+        tb.setLayoutDirection(Qt.LeftToRight)
+        parent_layout.addWidget(tb)
+        parent_layout.addWidget(cv)
+        if click:
+            cv.mpl_connect("button_press_event", click)
+        return fig, cv
+
+    def _draw_overlay(self, fig, cv, show_candidates=True):
+        import math
+        from matplotlib.patches import Polygon, Rectangle
+        fig.clear()
+        ax = fig.add_subplot(111)
+        try:
+            for _l, pts in C.local_segments(self.project):
+                xs, ys = zip(*pts)
+                ax.plot(xs, ys, lw=0.35, color="#868e96")
+        except Exception:  # noqa: BLE001
+            pass
+        for it in M3.build_items(self.project, include_equipment=False):
+            if it["shape"] == "cyl":
+                (x1, y1, _), (x2, y2, _), r = it["p1"], it["p2"], it["r"]
+                L = math.hypot(x2 - x1, y2 - y1) or 1e-9
+                nx, ny = -(y2 - y1) / L * r, (x2 - x1) / L * r
+                ax.add_patch(Polygon([(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)],
+                                     closed=True, fc="#1971c2", ec="#1971c2", alpha=0.45))
+            else:
+                (a, b, _), (c, d, _) = it["p1"], it["p2"]
+                ax.add_patch(Rectangle((a, b), c - a, d - b, fc="#d7263d", ec="#d7263d", alpha=0.55))
+        for s in self.project.leak_sources:
+            if s.confirmed:
+                ax.plot([s.x], [s.y], marker="*", color="#c92a2a", ms=11)
+            elif show_candidates:
+                ax.plot([s.x], [s.y], marker="o", color="#f08c00", ms=8, mfc="none", mew=1.6)
+            ax.annotate(s.tag, (s.x, s.y), (s.x + 0.3, s.y + 0.3), fontsize=7,
+                        color="#c92a2a" if s.confirmed else "#b35c00")
+        ax.set_aspect("equal")
+        ax.grid(True, lw=0.3)
+        fig.tight_layout()
+        cv.draw_idle()
+
+    def _redraw_overlays(self):
+        i = self.tabs.currentIndex()
+        if i == 1:
+            self._draw_overlay(self.pfig, self.pcv, show_candidates=False)
+        elif i == 2:
+            self._draw_overlay(self.lfig, self.lcv)
+        elif i == 3:
+            self._draw_overlay(self.mfig, self.mcv)
+
+    # ------------------------------------------------------------------ tab 2: piping
+    def _build_piping_tab(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        note = QLabel("المواسير في المسقط خطين متوازيين بينهما قطر الماسورة الخارجي (جدول NPS) — والمحابس الملحومة تظهر "
+                      "كفراغ في الخطين في نفس المكان. المناسيب تُقرأ من نصوص الرسمة (CL EL / B.O.P / T.O.P). "
+                      "<b>هذه اقتراحات</b>: راجعها، احذف الخطأ (سور، طريق، بلاطات Supports) وعدّل المناسيب.")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        hb = QHBoxLayout()
+        b = QPushButton("🔍 التعرف على المواسير والمحابس من الرسمة")
+        b.setObjectName("primary")
+        b.clicked.connect(self._recognise)
+        hb.addWidget(b)
+        self.rec_lbl = QLabel()
+        self.rec_lbl.setWordWrap(True)
+        hb.addWidget(self.rec_lbl, 1)
+        v.addLayout(hb)
+        nps = {n: n for n in ['1/2"', '1"', '1-1/2"', '2"', '3"', '4"', '6"', '8"', '10"', '12"', '14"', '16"', '18"',
+                              '20"', '24"', '30"', '36"']}
+        self.rt = DataTable([
+            Col("include", "يدخل؟", "bool", width=50), Col("name", "الاسم", width=110),
+            Col("nps", "القطر", "choice", nps, width=70), Col("od", "OD (م)", "float", width=70),
+            Col("x1", "X1", "float", width=60), Col("y1", "Y1", "float", width=60), Col("z1", "Z1", "float", width=60),
+            Col("x2", "X2", "float", width=60), Col("y2", "Y2", "float", width=60), Col("z2", "Z2", "float", width=60),
+            Col("source", "المصدر / المنسوب", width=220),
+        ], factory=lambda: PipeRun(name=f"P{len(self.project.pipe_runs) + 1:02d}", source="user"),
+            add_label="➕ ماسورة", height=220)
+        self.ft = DataTable([
+            Col("include", "يدخل؟", "bool", width=50), Col("name", "الاسم", width=130),
+            Col("kind", "النوع", "choice", {"valve": "محبس", "fitting": "Fitting", "actuator": "Actuator",
+                                           "other": "أخرى"}, width=90),
+            Col("x", "X", "float", width=60), Col("y", "Y", "float", width=60), Col("z", "Z", "float", width=60),
+            Col("lx", "الطول X", "float", width=65), Col("ly", "العرض Y", "float", width=65),
+            Col("lz", "الارتفاع Z", "float", width=65),
+        ], factory=lambda: Fitting(name=f"V{len(self.project.fittings) + 1:02d}", kind="other"),
+            add_label="➕ محبس / صندوق", height=160)
+        for t in (self.rt, self.ft):
+            t.changed.connect(lambda: (self.dirty(), self._redraw_overlays()))
+        v.addWidget(QLabel("المواسير:"))
+        v.addWidget(self.rt)
+        v.addWidget(QLabel("المحابس والـ Fittings (صناديق):"))
+        v.addWidget(self.ft)
+        self.pfig, self.pcv = self._overlay_canvas(v)
+        return w
+
+    def _recognise(self):
+        from ..core import piping as PP
+        st = self._settings()
+        if not st.source:
+            QMessageBox.warning(self, "تنبيه", "افتح رسمة DXF في التبويب الأول.")
+            return
+        if self.project.pipe_runs and QMessageBox.question(
+                self, "تأكيد", "سيتم استبدال المواسير والمحابس المكتشفة سابقاً (الإضافات اليدوية تبقى). متابعة؟") \
+                != QMessageBox.Yes:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            rec = PP.recognise(self.doc or C.read(st.source), st)
+            info = M3.from_recognition(self.project, rec)
+        except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, "خطأ", str(e))
+            return
+        QApplication.restoreOverrideCursor()
+        self._candidates = info["leak_candidates"]
+        self.rec_lbl.setText(f"✔ {info['runs']} ماسورة، {info['fittings']} محبس/Fitting، مناسيب من النص: "
+                             f"{info['elevations']} — المنسوب الافتراضي للباقي {info['default_z']:g} م. "
+                             f"مقترح {len(self._candidates)} مصدر تسريب (التبويب ③).")
+        self.dirty()
+        self.rt.bind(self.project.pipe_runs)
+        self.ft.bind(self.project.fittings)
+        self._redraw_overlays()
+
+    # ------------------------------------------------------------------ tab 3: leak sources
+    def _build_leak_tab(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        note = QLabel("<b>لا يتم تصنيف الفلانشات تلقائياً من الرموز</b> (في رسومات حقيقية كانت رموز الفلانشات هي Pipe "
+                      "Supports، والمحابس ملحومة). البرنامج يقترح (دائرة برتقالية = غير مؤكد) وأنت تؤكد ★ أو ترفض أو "
+                      "تضيف. انقر على الخريطة: بجانب مقترح ← تبديل التأكيد، في مكان فارغ ← إضافة مصدر جديد.")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        hb = QHBoxLayout()
+        b = QPushButton("💡 إضافة المصادر المقترحة (غير مؤكدة)")
+        b.clicked.connect(self._add_candidates)
+        b2 = QPushButton("🗑 حذف كل غير المؤكد")
+        b2.clicked.connect(self._drop_unconfirmed)
+        hb.addWidget(b)
+        hb.addWidget(b2)
+        hb.addStretch()
+        v.addLayout(hb)
+        self.lt = DataTable([
+            Col("confirmed", "مؤكد؟", "bool", width=55), Col("tag", "Tag", width=70),
+            Col("kind", "النوع", "choice", {"flange": "فلانشة", "small_bore": "توصيلة صغيرة", "closure": "غطاء",
+                                           "seal": "مانع تسريب", "instrument": "أجهزة", "other": "أخرى"}, width=110),
+            Col("description", "الوصف", width=220), Col("x", "X", "float", width=60), Col("y", "Y", "float", width=60),
+            Col("z", "Z", "float", width=60),
+            Col("fluid", "المائع", "choice", lambda: {n: n for n in FL.names(self.project)}, width=100),
+        ], factory=lambda: LeakSource(tag=f"L-{len(self.project.leak_sources) + 1:02d}"), add_label="➕ مصدر",
+            height=220)
+        self.lt.changed.connect(lambda: (self.dirty(), self._redraw_overlays()))
+        v.addWidget(self.lt)
+        self.lfig, self.lcv = self._overlay_canvas(v, self._leak_click)
+        return w
+
+    def _default_fluid(self):
+        return self.project.equipment[0].fluid if self.project.equipment else ""
+
+    def _default_z(self):
+        zs = [r.z1 for r in self.project.pipe_runs if r.include]
+        return round(sum(zs) / len(zs), 3) if zs else 1.0
+
+    def _add_candidates(self):
+        c = getattr(self, "_candidates", None)
+        if not c:
+            QMessageBox.information(self, "اقتراح", "شغّل التعرف على المواسير أولاً (التبويب ②).")
+            return
+        n = M3.add_leak_proposals(self.project, c, self._default_z(), self._default_fluid())
+        self.dirty()
+        self.lt.bind(self.project.leak_sources)
+        self._redraw_overlays()
+        QMessageBox.information(self, "اقتراح", f"تمت إضافة {n} مصدر غير مؤكد — راجع وأكّد.")
+
+    def _drop_unconfirmed(self):
+        self.project.leak_sources[:] = [s for s in self.project.leak_sources if s.confirmed]
+        self.dirty()
+        self.lt.bind(self.project.leak_sources)
+        self._redraw_overlays()
+
+    def _leak_click(self, ev):
+        import math
+        if ev.inaxes is None or ev.button != 1:
+            return
+        tb = getattr(self.lcv, "toolbar", None)
+        if tb is not None and tb.mode:  # zoom / pan active
+            return
+        near = min(self.project.leak_sources, key=lambda s: math.hypot(s.x - ev.xdata, s.y - ev.ydata), default=None)
+        if near and math.hypot(near.x - ev.xdata, near.y - ev.ydata) < 0.4:
+            near.confirmed = not near.confirmed
+        else:
+            self.project.leak_sources.append(LeakSource(tag=f"L-{len(self.project.leak_sources) + 1:02d}",
+                                                        x=round(ev.xdata, 2), y=round(ev.ydata, 2), z=self._default_z(),
+                                                        fluid=self._default_fluid()))
+        self.dirty()
+        self.lt.bind(self.project.leak_sources)
+        self._redraw_overlays()
+
+    # ------------------------------------------------------------------ tab 4: 3D model
+    def _build_model_tab(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        note = QLabel("المواسير ← اسطوانات (3DFACE)، والمحابس والمعدات والعوائق ← صناديق. يُراجع الملف ولا يُقبل إلا بصفر "
+                      "أخطاء. لو Detect3D لا يقبل DXF: افتحه في AutoCAD واحفظه SAVEAS ← AutoCAD 2013 DWG ثم استورده "
+                      "كـ Obstructions. جدول Box Point 1/2 لمن يفضل أداة CAD Creation في Detect3D (اسطوانتها رأسية فقط، "
+                      "لذلك المواسير الأفقية صناديق).")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        hb = QHBoxLayout()
+        for txt, fn in (("🧊 تصدير النموذج 3D DXF", self._export_3d), ("📊 جدول Box Point 1 / Point 2 (Excel)",
+                                                                     self._export_boxes),
+                        ("🖼 صورة المطابقة (Overlay PNG)", self._export_overlay)):
+            b = QPushButton(txt)
+            b.clicked.connect(fn)
+            hb.addWidget(b)
+        hb.addStretch()
+        v.addLayout(hb)
+        self.m_lbl = QLabel()
+        v.addWidget(self.m_lbl)
+        self.mfig, self.mcv = self._overlay_canvas(v)
+        return w
+
+    def _export_3d(self):
+        path, _ = QFileDialog.getSaveFileName(self, "3D DXF", "Model_3D_Detect3D.dxf", "DXF (*.dxf)")
+        if path:
+            try:
+                r = M3.write_3d_dxf(self.project, path)
+            except Exception as e:  # noqa: BLE001
+                QMessageBox.critical(self, "خطأ", str(e))
+                return
+            self.m_lbl.setText(f"✔ {path}: {r['items']} عنصر، {r['faces']} وجه — audit: 0 أخطاء.")
+
+    def _export_boxes(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Box table", "CAD_Creation_items.xlsx", "Excel (*.xlsx)")
+        if path:
+            M3.write_box_table(self.project, path)
+            self.m_lbl.setText(f"✔ {path}")
+
+    def _export_overlay(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Overlay PNG", "model_check.png", "PNG (*.png)")
+        if path:
+            M3.overlay_png(self.project, path)
+            self.m_lbl.setText(f"✔ {path}")
 
     # ------------------------------------------------------------------ actions
     def _settings(self) -> C.CadSettings:
@@ -257,6 +515,10 @@ class CadPage(Page):
                 self.layers.addItem(it)
         self._loading = False
         self._draw()
+        self.rt.bind(self.project.pipe_runs)
+        self.ft.bind(self.project.fittings)
+        self.lt.bind(self.project.leak_sources)
+        self._redraw_overlays()
 
     def _draw(self):
         self.ax.clear()

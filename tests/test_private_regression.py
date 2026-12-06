@@ -85,3 +85,27 @@ def test_detector_dxf_original_coordinates(private, tmp_path):
         if e["kind"] == "opgd":
             assert any(b[0] == "FG_GAS_OPEN_PATH" and b[1:] == pytest.approx((e["x"], e["y"], e["x2"], e["y2"]), abs=1e-3)
                        for b in back)
+
+
+def test_piping_and_3d_regression(private, tmp_path):
+    from fgsuite.core import cad as C, model3d as M3, piping as PP
+    exp = json.loads((private / "expected.json").read_text(encoding="utf-8"))
+    c, pe = exp.get("cad"), exp.get("piping")
+    if not (c and pe):
+        pytest.skip("no piping expectations")
+    st = C.CadSettings(source=str(private / c["file"]), units=c["units"], window=c["window"], origin_x=c["origin_x"],
+                       origin_y=c["origin_y"], skip_layers=c.get("skip_layers", []))
+    rec = PP.recognise(C.read(st.source), st)
+    for want in pe["runs"]:
+        def ok(r):
+            (x1, y1), (x2, y2) = r.endpoints()
+            on_axis = abs(y1 - y2) < 1e-3 if want["axis"] == "x" else abs(x1 - x2) < 1e-3
+            cl = y1 if want["axis"] == "x" else x1
+            size = (r.nps == want["nps"]) if "nps" in want else abs(r.od - want["od"]) <= want.get("od_tol", 0.01)
+            return on_axis and abs(cl - want["cl"]) < 0.01 and size
+        assert any(ok(r) for r in rec.runs), want
+    p = Project()
+    info = M3.from_recognition(p, rec)
+    assert info["default_z"] == pytest.approx(pe["z_header"], abs=1e-3)
+    r = M3.write_3d_dxf(p, str(tmp_path / "m.dxf"))
+    assert r["audit_errors"] == 0

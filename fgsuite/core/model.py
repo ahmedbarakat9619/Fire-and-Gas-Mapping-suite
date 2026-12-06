@@ -158,6 +158,38 @@ class LeakSource:
 
 
 @dataclass
+class PipeRun:
+    """Straight pipe segment of the 3D obstruction model (local metres, centre line)."""
+    id: str = field(default_factory=_uid)
+    name: str = ""
+    x1: float = 0.0
+    y1: float = 0.0
+    z1: float = 1.0
+    x2: float = 1.0
+    y2: float = 0.0
+    z2: float = 1.0
+    od: float = 0.3239
+    nps: str = '12"'
+    include: bool = True
+    source: str = ""  # e.g. "detected", "user", elevation text used
+
+
+@dataclass
+class Fitting:
+    """Valve / fitting / actuator body as a box (local metres)."""
+    id: str = field(default_factory=_uid)
+    name: str = ""
+    kind: str = "valve"  # valve | tee | fitting | actuator | other
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 1.0
+    lx: float = 0.6
+    ly: float = 0.5
+    lz: float = 0.5
+    include: bool = True
+
+
+@dataclass
 class Fluid:
     """User-defined fluid (merged with the built-in library)."""
     name: str = "New fluid"
@@ -304,6 +336,8 @@ class Project:
     leak_sources: list = field(default_factory=list)  # LeakSource entries
     fluids: list = field(default_factory=list)  # Fluid entries (project-specific additions)
     cad: dict = field(default_factory=dict)  # CadSettings (source DXF, units, window, origin, rotation)
+    pipe_runs: list = field(default_factory=list)  # PipeRun entries (3D model)
+    fittings: list = field(default_factory=list)  # Fitting entries (3D model)
     scenarios: list = field(default_factory=list)
     effectiveness: list = field(default_factory=list)
     assumptions: list = field(default_factory=list)
@@ -361,6 +395,8 @@ class Project:
         p.leak_sources = [_from_dict(LeakSource, x) for x in d.get("leak_sources", [])]
         p.fluids = [_from_dict(Fluid, x) for x in d.get("fluids", [])]
         p.cad = dict(d.get("cad", {}))
+        p.pipe_runs = [_from_dict(PipeRun, x) for x in d.get("pipe_runs", [])]
+        p.fittings = [_from_dict(Fitting, x) for x in d.get("fittings", [])]
         p.scenarios = [_from_dict(Scenario, x) for x in d.get("scenarios", [])]
         p.effectiveness = [_from_dict(EffectivenessCase, x) for x in d.get("effectiveness", [])]
         p.assumptions = list(d.get("assumptions", []))
