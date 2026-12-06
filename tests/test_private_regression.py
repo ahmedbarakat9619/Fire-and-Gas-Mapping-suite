@@ -109,3 +109,34 @@ def test_piping_and_3d_regression(private, tmp_path):
     assert info["default_z"] == pytest.approx(pe["z_header"], abs=1e-3)
     r = M3.write_3d_dxf(p, str(tmp_path / "m.dxf"))
     assert r["audit_errors"] == 0
+
+
+def test_company_template_report(private, tmp_path):
+    import zipfile
+
+    from docx import Document
+
+    from fgsuite.core import report_content as RC, report_template as RT
+    tpl = private / "input" / "GASCO_report_template.docx"
+    if not tpl.exists():
+        pytest.skip("no template")
+    exp = json.loads((private / "expected.json").read_text(encoding="utf-8"))
+    p = _project(exp)
+    p.philosophy.action_mode = "alarm_only"
+    zid = {z.name: z.id for z in p.zones}
+    N.apply(p, N.scan(sorted(str(f) for f in (private / "detect3d_exports").glob("*.xlsx")), p),
+            {(c["hazard"], c["d3d_zone"]): zid[c["zone"]] for c in exp["detect3d"]["coverage"]})
+    info = RT.inspect(str(tpl))
+    assert info.has_toc and info.styles["h1"] and info.styles["bullet"] and info.header_images
+    keep_first_logo = {(h.part, h.index) for h in info.header_images if h.target}
+    out = tmp_path / "r.docx"
+    r = RT.build(str(tpl), RC.blocks(p), str(out),
+                 RT.TemplateOptions(mapping=RT.suggest_mapping(info, p), two_pass=False,
+                                    remove_header_images=sorted(keep_first_logo)[1:]))
+    assert r["headings"] >= 8 and r["tables"] >= 4
+    d = Document(out)
+    txt = "\n".join(x.text for x in d.paragraphs)
+    assert "RESULTS AND INTERPRETATION" in txt and "80.0 %" in txt and "All 7 leak-source targets" in txt
+    assert out.stat().st_size < tpl.stat().st_size / 2  # unused media pruned
+    with zipfile.ZipFile(out) as z:
+        assert z.testzip() is None

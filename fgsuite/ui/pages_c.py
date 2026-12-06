@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import os
+import tempfile
 
-from PySide6.QtCore import QUrl, Qt
+from PySide6.QtCore import QSize, QUrl, Qt
 from PySide6.QtGui import QBrush, QColor, QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog,
-                               QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressDialog, QPushButton,
                                QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from ..core import d3d_native as N
@@ -779,9 +780,202 @@ class ReportPage(Page):
         hb.addStretch()
         v2.addLayout(hb)
         self.body.addWidget(f2)
+
+        f3, v3 = card("تقرير على قالب الشركة (Word) — وصف وتفسير فني للنتائج فقط")
+        lab = QLabel("اختر أي تقرير Word للشركة كقالب: يتم الاحتفاظ بالغلاف وجدول بيانات الوثيقة وإطار الصفحة والـ "
+                     "Header والتنسيقات وترقيم العناوين، ويُحذف المحتوى القديم ولوجوهات الشركات الأخرى التي تختارها، "
+                     "وتُستبدل نصوص الغلاف بجدول البحث/الاستبدال. الفهرس وقوائم الأشكال والجداول حقول Word حقيقية "
+                     "(وتُحسب أرقام الصفحات تلقائياً إذا كان LibreOffice مثبتاً).")
+        lab.setWordWrap(True)
+        v3.addWidget(lab)
+        hb3 = QHBoxLayout()
+        bt = QPushButton("📂 اختيار القالب")
+        bt.clicked.connect(self._pick_template)
+        self.tpl_lbl = QLabel("-")
+        self.tpl_lbl.setWordWrap(True)
+        hb3.addWidget(bt)
+        hb3.addWidget(self.tpl_lbl, 1)
+        v3.addLayout(hb3)
+        tabs = QTabWidget()
+        self.map_t = QTableWidget(0, 2)
+        self.map_t.setHorizontalHeaderLabels(["النص في القالب", "النص الجديد"])
+        self.map_t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.map_t.setMinimumHeight(220)
+        mw = QWidget()
+        ml = QVBoxLayout(mw)
+        ml.addWidget(self.map_t)
+        hbm = QHBoxLayout()
+        b_add = QPushButton("➕ إضافة نص من القالب")
+        b_add.clicked.connect(self._add_mapping)
+        b_del = QPushButton("🗑 حذف الصف")
+        b_del.clicked.connect(lambda: self.map_t.removeRow(self.map_t.currentRow()) if self.map_t.currentRow() >= 0
+                              else None)
+        hbm.addWidget(b_add)
+        hbm.addWidget(b_del)
+        hbm.addStretch()
+        ml.addLayout(hbm)
+        tabs.addTab(mw, "استبدال نصوص الغلاف والـ Header")
+        self.img_list = QListWidget()
+        self.img_list.setIconSize(QSize(96, 48))
+        tabs.addTab(self.img_list, "صور الـ Header (أزل علامة اللوجوهات المطلوب حذفها)")
+        ow = QWidget()
+        of = QFormLayout(ow)
+        hbc = QHBoxLayout()
+        self.cover_lbl = QLabel("صورة الغلاف: بدون تغيير")
+        bc = QPushButton("🖼 اختيار صورة للغلاف")
+        bc.clicked.connect(self._pick_cover)
+        hbc.addWidget(self.cover_lbl, 1)
+        hbc.addWidget(bc)
+        of.addRow(hbc)
+        self.offset = QDoubleSpinBox()
+        self.offset.setDecimals(0)
+        self.offset.setRange(0, 10)
+        self.offset.setValue(1)
+        of.addRow("صفحات قبل الصفحة رقم 1 (مثلاً الغلاف)", self.offset)
+        self.c_screen = QCheckBox("إضافة خرائط التغطية من المحرك الداخلي (عادة لا — Detect3D هو المرجع)")
+        of.addRow(self.c_screen)
+        tabs.addTab(ow, "خيارات")
+        v3.addWidget(tabs)
+        bb = QPushButton("📝 إنشاء التقرير على القالب")
+        bb.setObjectName("accent")
+        bb.clicked.connect(self._report_template)
+        v3.addWidget(bb)
+        self.body.addWidget(f3)
         self.body.addStretch()
 
+    # ------------------------------------------------------------------ company template
+    def _tpl_settings(self) -> dict:
+        return self.project.d3d_settings.setdefault("report_template", {})
+
+    def _pick_template(self):
+        path, _ = QFileDialog.getOpenFileName(self, "قالب Word", "", "Word (*.docx)")
+        if not path:
+            return
+        from ..core import report_template as RT
+        try:
+            info = RT.inspect(path)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.critical(self, "خطأ", f"تعذر قراءة القالب:\n{e}")
+            return
+        st = self._tpl_settings()
+        st.clear()
+        st.update(path=path, mapping=[list(r) for r in RT.suggest_mapping(info, self.project)],
+                  remove=[], cover="", offset=1)
+        self.dirty()
+        self._load_template(info)
+
+    def _load_template(self, info=None):
+        from PySide6.QtGui import QIcon, QPixmap
+
+        from ..core import report_template as RT
+        st = self._tpl_settings()
+        path = st.get("path", "")
+        if not path or not os.path.exists(path):
+            self.tpl_lbl.setText("لم يتم اختيار قالب.")
+            return
+        info = info or RT.inspect(path)
+        self._tpl_info = info
+        fm = info.styles
+        self.tpl_lbl.setText(f"{path}\nتنسيقات تم التعرف عليها: " + "، ".join(
+            k for k, v in (("عنوان 1", fm.get("h1")), ("عنوان 2", fm.get("h2")), ("نص", fm.get("body")),
+                           ("نقاط", fm.get("bullet")), ("تسمية أشكال/جداول", fm.get("caption")),
+                           ("جدول", fm.get("table_style"))) if v) + ("، فهرس" if info.has_toc else ""))
+        self.map_t.setRowCount(0)
+        for a, b in st.get("mapping", []):
+            r = self.map_t.rowCount()
+            self.map_t.insertRow(r)
+            self.map_t.setItem(r, 0, QTableWidgetItem(a))
+            self.map_t.setItem(r, 1, QTableWidgetItem(b))
+        self.img_list.clear()
+        tmp = tempfile.mkdtemp(prefix="fgs_hdr_")
+        removed = {(p_, i) for p_, i in st.get("remove", [])}
+        seen_tgt = {}
+        for h in info.header_images:
+            label = f"{os.path.basename(h.part)} — {h.name}" + (f" ({os.path.basename(h.target)})" if h.target else
+                                                                 " (شكل / إطار)")
+            it = QListWidgetItem(label)
+            it.setData(Qt.UserRole, (h.part, h.index))
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked if (h.part, h.index) in removed else Qt.Checked)
+            if h.target and os.path.splitext(h.target)[1].lower() in (".png", ".jpg", ".jpeg", ".gif", ".bmp"):
+                f = seen_tgt.get(h.target) or RT.extract_media(path, h.target, tmp)
+                seen_tgt[h.target] = f
+                if f:
+                    it.setIcon(QIcon(QPixmap(f)))
+            self.img_list.addItem(it)
+        self.cover_lbl.setText(f"صورة الغلاف: {st.get('cover') or 'بدون تغيير'}")
+        self.offset.setValue(float(st.get("offset", 1)))
+
+    def _add_mapping(self):
+        info = getattr(self, "_tpl_info", None)
+        if not info:
+            return
+        t, ok = QInputDialog.getItem(self, "نص من القالب", "اختر النص:", info.texts, 0, False)
+        if ok and t:
+            r = self.map_t.rowCount()
+            self.map_t.insertRow(r)
+            self.map_t.setItem(r, 0, QTableWidgetItem(t))
+            self.map_t.setItem(r, 1, QTableWidgetItem(""))
+
+    def _pick_cover(self):
+        path, _ = QFileDialog.getOpenFileName(self, "صورة الغلاف", "", "Images (*.png *.jpg *.jpeg)")
+        if path:
+            self._tpl_settings()["cover"] = path
+            self.cover_lbl.setText(f"صورة الغلاف: {path}")
+            self.dirty()
+
+    def _collect_template(self):
+        st = self._tpl_settings()
+        st["mapping"] = [[self.map_t.item(r, 0).text() if self.map_t.item(r, 0) else "",
+                          self.map_t.item(r, 1).text() if self.map_t.item(r, 1) else ""]
+                         for r in range(self.map_t.rowCount())]
+        st["remove"] = [list(self.img_list.item(i).data(Qt.UserRole)) for i in range(self.img_list.count())
+                        if self.img_list.item(i).checkState() != Qt.Checked]
+        st["offset"] = int(self.offset.value())
+        return st
+
+    def _report_template(self):
+        from ..core import report_content as RC, report_template as RT
+        st = self._collect_template()
+        if not st.get("path") or not os.path.exists(st["path"]):
+            QMessageBox.warning(self, "تنبيه", "اختر قالب Word أولاً.")
+            return
+        p = self.project
+        out, _ = QFileDialog.getSaveFileName(self, "حفظ التقرير", f"{p.info.doc_no or 'FG_Mapping'}_Report.docx",
+                                             "Word (*.docx)")
+        if not out:
+            return
+        imgs = p.d3d_settings.get("images", []) if self.c_imgs.isChecked() else []
+        pd = QProgressDialog("جاري إنشاء التقرير على القالب (قد يستغرق دقيقة لحساب أرقام الصفحات)...", None, 0, 100,
+                             self)
+        pd.setWindowModality(Qt.WindowModal)
+        pd.setMinimumDuration(0)
+        pd.setValue(5)
+        QApplication.processEvents()
+        try:
+            opt = RT.TemplateOptions(mapping=[tuple(m) for m in st["mapping"] if m[0]],
+                                     remove_header_images=[tuple(x) for x in st["remove"]],
+                                     cover_image=st.get("cover", ""), page_offset=st["offset"])
+            r = RT.build(st["path"], RC.blocks(p, imgs, self.c_screen.isChecked()), out, opt,
+                         progress=lambda v: (pd.setValue(v), QApplication.processEvents()))
+        except PermissionError:
+            pd.close()
+            QMessageBox.critical(self, "خطأ", "الملف مفتوح في برنامج آخر — أغلقه وحاول مرة أخرى.")
+            return
+        except Exception as e:  # noqa: BLE001
+            pd.close()
+            QMessageBox.critical(self, "خطأ", str(e))
+            return
+        pd.close()
+        self.dirty()
+        msg = (f"تم: {r['headings']} عنوان، {r['figures']} شكل، {r['tables']} جدول.\n"
+               + ("أرقام صفحات الفهرس محسوبة." if r.get("pages_resolved") else
+                  "أرقام صفحات الفهرس: افتح الملف في Word واضغط تحديث الحقول (F9) — LibreOffice غير مثبت."))
+        if QMessageBox.question(self, "تم", f"{out}\n\n{msg}\n\nفتح الملف؟") == QMessageBox.Yes:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(out))
+
     def refresh(self):
+        self._load_template()
         p = self.project
         items = []
 
