@@ -117,29 +117,74 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
             f"درجة السمية {tg}: سحابة H2S قطرها {b.toxic_cloud_m:g} م (ISA §4.5)، مع التركيز على الممرات وطرق الهروب "
             "والمداخل (EGPC §8.2.2.2).",
             "ISA §4.5; EGPC §8.2.2.2", zn))
-    # Technology
-    fluids = {e.fluid for e in project.zone_equipment(zone.id)}
-    for f in sorted(fluids):
-        g = R.GASES.get(f)
-        if not g:
-            continue
-        lel, rd, ir_ok, note = g
-        if ir_ok:
+    # Technology (any fluid: built-in library or project fluids)
+    from . import fluids as F
+    for fp in F.zone_fluids(project, zone):
+        f, rd = fp.name, fp.rel_density
+        place_en = ("Heavier than air: detectors mounted low." if fp.buoyancy == "heavy" else
+                    "Lighter than air: detectors above the sources / at high points." if fp.buoyancy == "light"
+                    else "Near-neutral buoyancy: detectors at source height.")
+        place_ar = ("أثقل من الهواء: تُركّب الكواشف منخفضة." if fp.buoyancy == "heavy" else
+                    "أخف من الهواء: تُركّب الكواشف أعلى مصادر التسريب." if fp.buoyancy == "light"
+                    else "كثافة قريبة من الهواء: الكواشف على ارتفاع المصادر.")
+        if fp.toxic:
+            tech = "Electrochemical / MOS toxic point detector"
+            en = f"{f} (IDLH {fp.idlh_ppm:g} ppm): toxic hazard - gas-specific point detectors. {place_en} {fp.note}"
+            ar = f"{f}: غاز سام (IDLH {fp.idlh_ppm:g} ppm) — كواشف نقطية خاصة بالغاز. {place_ar}"
+        elif fp.ir_detectable:
             tech = "Point IR + Open-path IR" if zone.congestion != "high" else "Point IR (congested area)"
-            en = (f"{f}: IR detectable, fails safe in 100 % v/v (EGPC A.3). "
+            en = (f"{f} (MW {fp.mw:g}, RD {rd:.2f}): IR detectable, fails safe in 100 % v/v (EGPC A.3). "
                   + ("Open-path IR gives wider coverage along walkways/perimeter. " if zone.congestion != "high"
                      else "Congested area limits open-path beams (ISA B.5.2-17) - point detectors preferred. ")
-                  + note)
-            ar = (f"{f}: يُكتشف بالأشعة تحت الحمراء ويعمل في تركيز 100% (EGPC A.3). "
+                  + place_en)
+            ar = (f"{f} (MW {fp.mw:g}): يُكتشف بالأشعة تحت الحمراء ويعمل في تركيز 100% (EGPC A.3). "
                   + ("كاشف المسار المفتوح يعطي تغطية أوسع على الممرات والمحيط. " if zone.congestion != "high"
                      else "المنطقة مزدحمة وتعيق مسار الشعاع (ISA B.5.2) لذلك نفضل الكواشف النقطية. ")
-                  + ("أثقل من الهواء: تُركّب الكواشف منخفضة." if rd > 1.1 else
-                     "أخف من الهواء: تُركّب الكواشف أعلى مصادر التسريب." if rd < 0.9 else "كثافة قريبة من الهواء."))
+                  + place_ar)
         else:
             tech = "Catalytic / gas-specific point detector"
-            en = f"{f}: {note}"
-            ar = (f"{f}: لا يُكتشف بكواشف IR القياسية (EGPC A.1/A.3) — استخدم كاشف كاتاليتيك أو كاشف مخصص لهذا الغاز.")
+            en = f"{f}: {fp.note or 'not detected by standard IR'} - use catalytic or gas-specific detectors. {place_en}"
+            ar = f"{f}: لا يُكتشف بكواشف IR القياسية (EGPC A.1/A.3) — استخدم كاشف كاتاليتيك أو كاشف مخصص. {place_ar}"
         out.append(Decision(f"Gas detector technology ({f})", tech, en, ar, "EGPC Annex A; ISA B.5.2", zn))
+    # Zone extent rules (vertical) and null-zones
+    from . import zone_rules as ZR
+    if zone.hazards in ("gas", "toxic"):
+        vr = ZR.gas_vertical(project, zone)
+        if vr.basis != "none":
+            out.append(Decision("Gas zone vertical extent", f"{vr.z0:g} - {vr.z1:g} m (set {zone.floor_z:g} - "
+                                f"{zone.ceiling_z:g} m)", vr.why_en, vr.why_ar, "ISA B.5.2-12; EGPC 8.2.2", zn))
+    elif zone.hazards == "fire":
+        vr = ZR.fire_vertical(project, zone)
+        if vr.basis != "none":
+            out.append(Decision("Fire zone vertical extent", f"{vr.z0:g} - {vr.z1:g} m (set {zone.floor_z:g} - "
+                                f"{zone.ceiling_z:g} m)", vr.why_en, vr.why_ar, "EGPC 8.1; ISA B.2", zn))
+    if zone.hazards != "all":
+        typ = {"fire": "Fire Mapping Only", "gas": "Gas Mapping Only", "toxic": "Gas Mapping Only (toxic)"}[zone.hazards]
+        out.append(Decision("Zone type", typ,
+                            "Separate zones per hazard allow different extents: the fire zone covers the equipment and "
+                            "flame height, the gas zone follows the buoyancy of the released gas.",
+                            "مناطق منفصلة لكل خطر تسمح بأبعاد مختلفة: منطقة الحريق تغطي المعدات وارتفاع اللهب، "
+                            "ومنطقة الغاز تتبع كثافة الغاز المتسرب.", "EGPC 7.1; ISA B.5", zn))
+    if zone.graded_mode == "zone":
+        out.append(Decision("Graded volume", "Whole zone volume minus null-zones",
+                            "The zone box is the graded volume (Detect3D zone definition); parts with no credible "
+                            "release are excluded as null-zones.",
+                            "الحجم المُصنّف هو صندوق المنطقة كاملاً (كتعريف Detect3D)، مع استبعاد الأجزاء التي لا يوجد بها "
+                            "مصدر تسريب كـ Null-zones.", "EGPC 8.2.2.1", zn))
+    for n in project.zone_null_zones(zone.id):
+        en, ar = ZR.null_zone_text(project, n)
+        out.append(Decision("Excluded volume (null-zone)", n.name, en, ar, "EGPC 8.2.2.1", zn))
+    ls = project.zone_leak_sources(zone.id)
+    if ls:
+        kinds = {}
+        for x in ls:
+            kinds[x.kind] = kinds.get(x.kind, 0) + 1
+        kt = ", ".join(f"{v} {k.replace('_', '-')}" for k, v in kinds.items())
+        out.append(Decision("Leak sources", f"{len(ls)} confirmed ({kt})",
+                            "Leak sources were identified on the layout and confirmed by the engineer (flanged joints, "
+                            "small-bore connections, closures, seals). Welded joints are not counted as leak sources.",
+                            "تم تحديد مصادر التسريب على الرسمة وتأكيدها من المهندس (وصلات فلانشات، توصيلات صغيرة، "
+                            "أغطية، موانع تسريب). الوصلات الملحومة لا تُعتبر مصادر تسريب.", "ISA 4.6.2; EGPC Annex C(a)", zn))
     if fg != "N/A":
         tech = "Multi-spectrum IR (IR3)" if not zone.indoor else "UV/IR or IR3"
         out.append(Decision(
@@ -181,6 +226,14 @@ def philosophy_decisions(project: Project) -> list[Decision]:
                             "ignition sources, supplemented by perimeter detection (ISA Table 2).",
                             "الكواشف قرب مصادر التسريب تعطي إنذاراً مبكراً قبل انتقال الغاز لمصادر الاشتعال، مع كواشف "
                             "محيطية إضافية (EGPC Table B2).", "EGPC Annex B Table B2"))
+    if p.action_mode == "alarm_only":
+        out.append(Decision("Control philosophy", "Alarm only - no automatic executive action",
+                            "Detection raises alarms only; the operator confirms the event (e.g. CCTV) and initiates "
+                            "isolation remotely or locally. Coverage targets are therefore evaluated at >= 1ooN; "
+                            "confirmation is by the operator instead of 2ooN voting (ISA 4.4, EGPC Annex B).",
+                            "الكشف يعطي إنذاراً فقط، والمشغل يؤكد الحدث (مثلاً بالكاميرات) ويبدأ العزل عن بُعد أو محلياً. "
+                            "لذلك تُقاس أهداف التغطية عند ≥ 1ooN، والتأكيد يتم بواسطة المشغل بدلاً من تصويت 2ooN.",
+                            "ISA 4.4; EGPC Annex B"))
     out.append(Decision("Voting", f"{p.alarm_voting} alarm / {p.action_voting} executive action",
                         "1ooN for alarm gives sensitivity; 2ooN (confirmed fire/gas) for executive action avoids "
                         "spurious trips but needs more detectors to achieve coverage (ISA B.5.1-15, EGPC §8.3.1, "

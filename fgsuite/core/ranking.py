@@ -153,6 +153,9 @@ def rank_zone(project: Project, zone: Zone) -> dict:
     res = {}
     eqs = project.zone_equipment(zone.id)
     for hz in HAZARDS:
+        if not zone.covers(hz):  # zone typed for another hazard (Detect3D "Fire/Gas Mapping Only")
+            res[hz] = ZoneRank(zone.id, hz, "N/A", None, None, 0.0, "")
+            continue
         best, tag = None, ""
         for eq in eqs:
             rr = rank_equipment(eq, zone, ign_gas)[hz]

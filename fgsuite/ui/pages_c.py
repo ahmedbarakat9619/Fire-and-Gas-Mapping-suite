@@ -502,7 +502,7 @@ class Detect3DPage(Page):
                 r = zr[hz]
                 if r.grade == "N/A":
                     continue
-                vot = ph.action_voting if ph.coverage_basis == "action" else ph.alarm_voting
+                vot = ph.target_voting()
                 for x in [x for x in p.d3d_results if x.zone_id == z.id and x.hazard == hz]:
                     one, two = x.one_oo_n(), x.cov_2plus
                     val = two if vot.startswith("2") else one
@@ -621,7 +621,7 @@ class EffectivenessPage(Page):
         ph = p.philosophy
         d3 = [x for x in p.d3d_results if x.zone_id == z.id and x.hazard == c.hazard]
         if d3:
-            two = ph.coverage_basis == "action" and ph.action_voting.startswith("2")
+            two = ph.two_oo_n()
             return (d3[-1].cov_2plus if two else d3[-1].one_oo_n()), "Detect3D"
         return achieved(p, compute(p, z, c.hazard)), "المحرك الداخلي"
 

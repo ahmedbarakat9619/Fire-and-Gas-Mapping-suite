@@ -103,7 +103,9 @@ def build_grid(project: Project, zone: Zone, res: float | None = None) -> Grid:
     pts = np.stack([X.ravel(), Y.ravel(), Z.ravel()], axis=1)
     buf = project.philosophy.graded_buffer_m
     eqs = project.zone_equipment(zone.id)
-    if eqs:
+    if zone.graded_mode == "zone":  # Detect3D-style: the whole zone box is graded
+        graded = np.ones(len(pts), bool)
+    elif eqs:
         graded = np.zeros(len(pts), bool)
         for e in eqs:
             inside = ((pts[:, 0] >= e.x - buf) & (pts[:, 0] <= e.x + e.length + buf) &
@@ -112,6 +114,9 @@ def build_grid(project: Project, zone: Zone, res: float | None = None) -> Grid:
             graded |= inside
     else:
         graded = np.ones(len(pts), bool)
+    for n in project.zone_null_zones(zone.id):  # excluded volumes
+        graded &= ~((pts[:, 0] >= n.x0) & (pts[:, 0] <= n.x1) & (pts[:, 1] >= n.y0) & (pts[:, 1] <= n.y1) &
+                    (pts[:, 2] >= n.z0) & (pts[:, 2] <= n.z1))
     lo, hi = _boxes(project, zone)
     for b in range(len(lo)):  # a hazard cannot be centred inside steel
         inside = np.all((pts > lo[b]) & (pts < hi[b]), axis=1)
@@ -197,7 +202,7 @@ def detector_mask(project: Project, zone: Zone, det: Detector, hazard: str, pts:
     if hazard == "gas" and det.kind == "point_gas":
         return point_sees(det, pts, b.gas_cloud_m)
     if hazard == "gas" and det.kind == "opgd":
-        sp = ph.opgd_action_lelm if ph.coverage_basis == "action" else ph.opgd_alarm_lelm
+        sp = ph.opgd_action_lelm if ph.basis() == "action" else ph.opgd_alarm_lelm
         conc = float(project.d3d_settings.get("cloud_conc_lel", 1.0))
         return opgd_sees(det, pts, b.gas_cloud_m, sp, conc)
     if hazard == "toxic" and det.kind == "toxic":
@@ -212,8 +217,32 @@ def zone_detectors_for(project: Project, zone: Zone, hazard: str) -> list:
     for d in project.detectors:
         if d.kind not in kinds:
             continue
-        if d.zone_id == zone.id or (not d.zone_id and zone.x0 <= d.x <= zone.x1 and zone.y0 <= d.y <= zone.y1):
+        inside = zone.x0 <= d.x <= zone.x1 and zone.y0 <= d.y <= zone.y1
+        own = project.zone(d.zone_id) if d.zone_id else None
+        # a detector votes in its own zone, or in this zone when it is unassigned or assigned to a zone that does
+        # not map this hazard (e.g. an open-path detector tagged to the fire zone of the same plot)
+        if d.zone_id == zone.id or (inside and (own is None or not own.covers(hazard))):
             out.append(d)
+    return out
+
+
+def leak_source_visibility(project: Project) -> list[tuple]:
+    """Screening equivalent of Detect3D cone targets: for each confirmed leak source, the flame detectors that see a
+    point 0.5 m above it (mid-height of a 1 m pool-fire cone) - returns [(LeakSource, [detector tags])]."""
+    out = []
+    for s in project.leak_sources:
+        if not s.confirmed:
+            continue
+        z = next((zz for zz in project.zones if zz.covers("fire") and zz.x0 <= s.x <= zz.x1 and zz.y0 <= s.y <= zz.y1),
+                 None)
+        if z is None:
+            out.append((s, []))
+            continue
+        lo, hi = _boxes(project, z)
+        rf = zone_basis(project, z).fire_range_factor
+        pt = np.array([[s.x, s.y, s.z + 0.5]], float)
+        seen = [d.tag for d in project.detectors if d.kind == "flame" and flame_sees(d, pt, rf, lo, hi)[0]]
+        out.append((s, seen))
     return out
 
 
@@ -242,7 +271,7 @@ def compute(project: Project, zone: Zone, hazard: str, res: float | None = None,
 def achieved(project: Project, cr: CoverageResult) -> float:
     """Coverage measured against the philosophy's coverage basis (alarm=1ooN, action=2ooN)."""
     ph = project.philosophy
-    voting = ph.action_voting if ph.coverage_basis == "action" else ph.alarm_voting
+    voting = ph.target_voting()
     return cr.cov_2oon if voting.startswith("2") else cr.cov_1oon
 
 

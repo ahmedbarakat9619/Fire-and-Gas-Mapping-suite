@@ -247,7 +247,7 @@ class OptimiseDialog(QDialog):
         self.k.addItem("2ooN (كاشفين لكل نقطة)", 2)
         self.k.addItem("1ooN", 1)
         ph = project.philosophy
-        vot = ph.action_voting if ph.coverage_basis == "action" else ph.alarm_voting
+        vot = ph.target_voting()
         self.k.setCurrentIndex(0 if vot.startswith("2") else 1)
         f.addRow("التصويت", self.k)
         self.n = QSpinBox()

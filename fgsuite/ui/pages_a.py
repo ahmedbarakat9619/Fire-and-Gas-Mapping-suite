@@ -10,7 +10,9 @@ from matplotlib.figure import Figure
 
 from ..core import refdata as R
 from ..core.design_basis import recommend_method
-from ..core.model import Equipment, Obstacle, Zone
+from ..core import fluids as FL
+from ..core import zone_rules as ZR
+from ..core.model import Equipment, Fluid, LeakSource, NullZone, Obstacle, Zone
 from ..core.plotting import draw_plan
 from ..core.ranking import determine_phase
 from . import helptext as H
@@ -215,6 +217,10 @@ class PhilosophyPage(Page):
 
         g2 = QGroupBox("التصويت ونقاط الضبط (EGPC §8.3، Table A2)")
         f2 = QFormLayout(g2)
+        f2.addRow("فلسفة التحكم", _combo(
+            {"auto_action": "إجراء تلقائي عند الكشف المؤكد (ESD / Deluge)",
+             "alarm_only": "إنذار فقط — المشغل يؤكد (CCTV) ويعزل يدوياً / عن بُعد",
+             "mixed": "مختلط (حسب نوع الخطر — اكتب الإجراءات أعلاه)"}, ph.action_mode, setp("action_mode")))
         f2.addRow("تصويت الإنذار", _combo({"1ooN": "1ooN"}, ph.alarm_voting, setp("alarm_voting")))
         f2.addRow("تصويت الإجراء التنفيذي", _combo({"2ooN": "2ooN (حريق/غاز مؤكد)", "1ooN": "1ooN"},
                                                     ph.action_voting, setp("action_voting")))
@@ -334,12 +340,15 @@ class ZonesPage(Page):
             Col("ignition", "الاشتعال", "choice", R.IGNITION_AR, width=230),
             Col("congestion", "الحصر/الازدحام", "choice", R.CONGESTION_AR, width=200),
             Col("indoor", "داخلي؟", "bool", width=55),
+            Col("hazards", "نوع المنطقة", "choice", {"all": "حريق + غاز", "fire": "حريق فقط (Fire Mapping Only)",
+                                                   "gas": "غاز فقط (Gas Mapping Only)", "toxic": "سام فقط"}, width=190),
+            Col("graded_mode", "الحجم المُصنّف", "choice", {"equipment": "المعدات + الامتداد (EGPC)",
+                                                         "zone": "صندوق المنطقة كاملاً − Null-zones"}, width=200),
         ], factory=self._new_zone, add_label="➕ منطقة جديدة", height=230)
         self.et = DataTable([
             Col("tag", "Tag", width=75), Col("zone_id", "المنطقة", "choice", zchoices, width=80),
             Col("eq_type", "نوع المعدة", "choice", R.EQUIPMENT_AR, width=190),
-            Col("fluid", "المائع", "choice", {g: g for g in list(R.GASES) + ["Crude oil", "Condensate", "Other"]},
-                width=100),
+            Col("fluid", "المائع", "choice", lambda: {n: n for n in FL.names(self.project)}, width=110),
             Col("phase", "الطور", "choice", {"auto": "تلقائي", **R.PHASE_AR}, width=150),
             Col("temp_c", "T (°C)", "float", width=55), Col("flash_point_c", "FP (°C)", "optfloat", width=60),
             Col("nbp_c", "NBP (°C)", "optfloat", width=60), Col("pressure_psig", "P (psig)", "float", width=65),
@@ -354,12 +363,55 @@ class ZonesPage(Page):
             Col("length", "الطول", "float", width=60), Col("width", "العرض", "float", width=60),
             Col("z0", "Z من", "float", width=60), Col("z1", "Z إلى", "float", width=60),
         ], factory=lambda: Obstacle(name="Obstruction"), add_label="➕ عائق", height=200)
-        for t in (self.zt, self.et, self.ot):
+        zch = lambda: {"": "-", **{z.id: z.name for z in self.project.zones}}
+        self.nt = DataTable([
+            Col("name", "الاسم", width=110), Col("parent_id", "المنطقة الأم", "choice", zch, width=100),
+            Col("x0", "X0", "float", width=55), Col("y0", "Y0", "float", width=55), Col("z0", "Z0", "float", width=55),
+            Col("x1", "X1", "float", width=55), Col("y1", "Y1", "float", width=55), Col("z1", "Z1", "float", width=55),
+            Col("reason", "سبب الاستبعاد", width=300),
+        ], factory=self._new_null, add_label="➕ Null-zone", height=200)
+        self.lt = DataTable([
+            Col("tag", "Tag", width=70),
+            Col("kind", "النوع", "choice", {"flange": "فلانشة", "small_bore": "توصيلة صغيرة (Small-bore)",
+                                           "closure": "غطاء (Closure)", "seal": "مانع تسريب (Seal)",
+                                           "instrument": "توصيلة أجهزة", "other": "أخرى"}, width=170),
+            Col("description", "الوصف", width=170), Col("x", "X", "float", width=55), Col("y", "Y", "float", width=55),
+            Col("z", "Z", "float", width=55), Col("fluid", "المائع", "choice", lambda: {n: n for n in FL.names(self.project)},
+                                                  width=110),
+            Col("confirmed", "مؤكد؟", "bool", width=55),
+        ], factory=lambda: LeakSource(tag=f"L-{len(self.project.leak_sources) + 1:02d}",
+                                      fluid=(self.project.equipment[0].fluid if self.project.equipment else "")),
+            add_label="➕ مصدر تسريب", height=220)
+        self.ft = DataTable([
+            Col("name", "المائع", width=140), Col("mw", "الوزن الجزيئي MW", "float", width=110),
+            Col("lel_pct", "LEL %", "float", width=70), Col("idlh_ppm", "IDLH ppm", "optfloat", width=80),
+            Col("toxic", "سام؟", "bool", width=55), Col("ir_detectable", "يُكتشف بـ IR؟", "bool", width=90),
+        ], factory=Fluid, add_label="➕ مائع", height=160)
+        for t in (self.zt, self.et, self.ot, self.nt, self.lt, self.ft):
             t.changed.connect(self._changed)
         self.tabs.addTab(self.zt, "المناطق")
-        self.tabs.addTab(self.et, "المعدات (مصادر التسريب)")
+        self.tabs.addTab(self.et, "المعدات")
+        self.tabs.addTab(self.lt, "مصادر التسريب")
+        self.tabs.addTab(self.nt, "Null-zones (أحجام مستبعدة)")
         self.tabs.addTab(self.ot, "العوائق (Pipe racks, panels, walls)")
+        fw = QWidget()
+        fl = QVBoxLayout(fw)
+        lab = QLabel("مكتبة الموائع المدمجة: " + "، ".join(f"{k} (MW {v[0]:g})" for k, v in FL.BUILTIN.items())
+                     + "<br>أضف هنا أي مائع آخر خاص بالمشروع — الكثافة النسبية = MW / 28.96 تحدد هل الغاز أثقل أو أخف من الهواء.")
+        lab.setWordWrap(True)
+        fl.addWidget(lab)
+        fl.addWidget(self.ft)
+        self.tabs.addTab(fw, "الموائع")
         self.body.addWidget(self.tabs, 3)
+        hb0 = QHBoxLayout()
+        b_v = QPushButton("📐 اقتراح ارتفاع المنطقة المحددة (حسب كثافة الغاز / ارتفاع اللهب)")
+        b_v.clicked.connect(self._suggest_vertical)
+        hb0.addWidget(b_v)
+        hb0.addStretch()
+        self.body.addLayout(hb0)
+        self.issues = QLabel()
+        self.issues.setWordWrap(True)
+        self.body.addWidget(self.issues)
 
         f, v = card("معاينة المسقط الأفقي (Plot plan) — المعدات + الحجم المُصنّف")
         hb = QHBoxLayout()
@@ -385,9 +437,36 @@ class ZonesPage(Page):
         zid = self.project.zones[0].id if self.project.zones else ""
         return Equipment(tag=f"EQ-{len(self.project.equipment) + 1:02d}", zone_id=zid)
 
+    def _new_null(self):
+        z = next((z for z in self.project.zones if z.covers("gas") and z.hazards != "all"), None) or \
+            (self.project.zones[0] if self.project.zones else None)
+        if not z:
+            return NullZone()
+        return NullZone(name=f"NZ-{len(self.project.null_zones) + 1:02d}", parent_id=z.id, x0=z.x0, y0=z.y0,
+                        z0=z.floor_z, x1=(z.x0 + z.x1) / 2, y1=(z.y0 + z.y1) / 2, z1=z.ceiling_z)
+
+    def _suggest_vertical(self):
+        from PySide6.QtWidgets import QMessageBox
+        z = self.zt.current_obj()
+        if not z:
+            QMessageBox.information(self, "اقتراح", "اختر منطقة من جدول المناطق أولاً.")
+            return
+        vr = ZR.fire_vertical(self.project, z) if z.hazards == "fire" else ZR.gas_vertical(self.project, z)
+        if vr.basis == "none":
+            QMessageBox.information(self, "اقتراح", vr.why_ar)
+            return
+        if QMessageBox.question(self, "اقتراح ارتفاع المنطقة",
+                                f"{vr.why_ar}\n\nتطبيق: من {vr.z0:g} م إلى {vr.z1:g} م؟") == QMessageBox.Yes:
+            z.floor_z, z.ceiling_z = vr.z0, vr.z1
+            self.zt.reload()
+            self._changed()
+
     def _changed(self):
         self.dirty()
         self.et.refresh_ro()
+        iss = ZR.null_zone_issues(self.project)
+        self.issues.setText(("⚠ " + " | ".join(iss)) if iss else "")
+        self.issues.setStyleSheet("color:#b35c00;")
         self._draw()
 
     def _bg(self):
@@ -424,4 +503,9 @@ class ZonesPage(Page):
         self.zt.bind(p.zones)
         self.et.bind(p.equipment)
         self.ot.bind(p.obstacles)
+        self.nt.bind(p.null_zones)
+        self.lt.bind(p.leak_sources)
+        self.ft.bind(p.fluids)
+        iss = ZR.null_zone_issues(p)
+        self.issues.setText(("⚠ " + " | ".join(iss)) if iss else "")
         self._draw()

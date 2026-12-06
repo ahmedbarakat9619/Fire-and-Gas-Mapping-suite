@@ -515,10 +515,11 @@ def apply(project: Project, s: ImportSummary, zone_choice: dict | None = None, l
 
 
 def _zone_containing(project: Project, d: Detector) -> str:
-    for z in project.zones:
-        if z.x0 - 1 <= d.x <= z.x1 + 1 and z.y0 - 1 <= d.y <= z.y1 + 1:
-            return z.id
-    return ""
+    hz = {"flame": "fire", "point_gas": "gas", "opgd": "gas", "toxic": "toxic"}.get(d.kind, "fire")
+    cands = [z for z in project.zones if z.x0 - 1 <= d.x <= z.x1 + 1 and z.y0 - 1 <= d.y <= z.y1 + 1]
+    best = next((z for z in cands if z.covers(hz) and z.hazards != "all"), None) or \
+        next((z for z in cands if z.covers(hz)), None)
+    return best.id if best else ""
 
 
 def targets_summary(targets: list[TargetResult]) -> tuple[int, int]:

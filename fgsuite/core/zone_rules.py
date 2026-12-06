@@ -1,0 +1,109 @@
+"""Generic zone-definition rules (any fluid, any layout) with justifications.
+
+* Gas zone vertical extent from the buoyancy of the fluids present (ISA B.5.2-12, EGPC 8.2.2.2):
+    heavier than air  -> floor .. highest leak source + margin   (heavy gas slumps and spreads at grade)
+    lighter than air  -> lowest leak source .. zone ceiling/roof (light gas rises / collects under roofs)
+    neutral           -> full height
+* Fire zone vertical extent: floor .. highest equipment/leak source + flame allowance.
+* Null-zone checks: a null-zone must have a parent zone and must not contain a confirmed leak source.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from . import fluids as F
+from .model import Project, Zone
+
+DEFAULT_GAS_MARGIN = 0.1
+DEFAULT_FLAME_ALLOWANCE = 1.0
+
+
+@dataclass
+class VerticalRule:
+    z0: float
+    z1: float
+    basis: str  # heavy | light | neutral | fire | none
+    why_en: str
+    why_ar: str
+
+
+def _ceil_to(v: float, step: float = 0.1) -> float:
+    return round(math.ceil(v / step - 1e-9) * step, 3)
+
+
+def _source_heights(project: Project, zone: Zone) -> list[float]:
+    hs = [s.z for s in project.zone_leak_sources(zone.id)]
+    if not hs:  # fall back to equipment tops
+        hs = [e.elevation + e.height for e in project.zone_equipment(zone.id)]
+    return hs
+
+
+def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGIN) -> VerticalRule:
+    fl = [f for f in F.zone_fluids(project, zone)]
+    hs = _source_heights(project, zone)
+    if not fl or not hs:
+        return VerticalRule(zone.floor_z, zone.ceiling_z, "none",
+                            "No fluid / leak-source data: full zone height kept.",
+                            "لا توجد بيانات مائع أو مصادر تسريب: تم الإبقاء على الارتفاع الكامل للمنطقة.")
+    kinds = {f.buoyancy for f in fl}
+    names = ", ".join(f"{f.name} (MW {f.mw:g}, RD {f.rel_density:.2f})" for f in fl)
+    if kinds == {"heavy"}:
+        top = _ceil_to(max(hs) + margin)
+        return VerticalRule(zone.floor_z, top, "heavy",
+                            f"{names}: heavier than air - a release slumps and spreads at grade. Gas zone from "
+                            f"{zone.floor_z:g} m to the highest leak source ({max(hs):g} m) + {margin:g} m = {top:g} m; "
+                            "detectors are mounted low (ISA B.5.2-12).",
+                            f"{names}: أثقل من الهواء — التسريب ينزل وينتشر على مستوى الأرض. منطقة الغاز من "
+                            f"{zone.floor_z:g} م حتى أعلى مصدر تسريب ({max(hs):g} م) + {margin:g} م = {top:g} م، "
+                            "والكواشف تُركّب منخفضة (ISA B.5.2-12).")
+    if kinds == {"light"}:
+        bot = max(zone.floor_z, math.floor(min(hs) * 10) / 10)
+        return VerticalRule(bot, zone.ceiling_z, "light",
+                            f"{names}: lighter than air - a release rises and can accumulate under roofs/structures. "
+                            f"Gas zone from the lowest leak source ({min(hs):g} m) to {zone.ceiling_z:g} m; detectors "
+                            "mounted above the sources / at high points (ISA B.5.2-12).",
+                            f"{names}: أخف من الهواء — التسريب يصعد وقد يتجمع تحت الأسقف. منطقة الغاز من أدنى مصدر "
+                            f"تسريب ({min(hs):g} م) حتى {zone.ceiling_z:g} م، والكواشف فوق المصادر وفي النقاط العالية.")
+    return VerticalRule(zone.floor_z, zone.ceiling_z, "neutral",
+                        f"{names}: near-neutral or mixed buoyancy - the full zone height is kept.",
+                        f"{names}: كثافة قريبة من الهواء أو موائع مختلطة — يتم الإبقاء على الارتفاع الكامل.")
+
+
+def fire_vertical(project: Project, zone: Zone, allowance: float = DEFAULT_FLAME_ALLOWANCE) -> VerticalRule:
+    hs = [e.elevation + e.height for e in project.zone_equipment(zone.id)] + _source_heights(project, zone)
+    if not hs:
+        return VerticalRule(zone.floor_z, zone.ceiling_z, "none", "No equipment data: full height kept.",
+                            "لا توجد بيانات معدات: تم الإبقاء على الارتفاع الكامل.")
+    top = _ceil_to(max(hs) + allowance, 0.5)
+    return VerticalRule(zone.floor_z, top, "fire",
+                        f"Fire zone from {zone.floor_z:g} m to the highest equipment / leak source ({max(hs):g} m) "
+                        f"+ {allowance:g} m flame allowance = {top:g} m, so that an incipient fire on any item is "
+                        "inside the mapped volume.",
+                        f"منطقة الحريق من {zone.floor_z:g} م حتى أعلى معدة/مصدر تسريب ({max(hs):g} م) + {allowance:g} م "
+                        f"لارتفاع اللهب = {top:g} م، حتى يكون أي حريق مبكر داخل الحجم المحلل.")
+
+
+def null_zone_issues(project: Project) -> list[str]:
+    out = []
+    for n in project.null_zones:
+        parent = project.zone(n.parent_id)
+        if not parent:
+            out.append(f"Null-zone '{n.name}' has no parent zone.")
+            continue
+        inside = [s.tag for s in project.leak_sources if s.confirmed and n.contains(s.x, s.y, s.z)]
+        if inside:
+            out.append(f"Null-zone '{n.name}' contains leak source(s) {', '.join(inside)} - it would hide them.")
+        if n.x1 < parent.x0 or n.x0 > parent.x1 or n.y1 < parent.y0 or n.y0 > parent.y1:
+            out.append(f"Null-zone '{n.name}' lies outside its parent zone '{parent.name}'.")
+    return out
+
+
+def null_zone_text(project: Project, n) -> tuple[str, str]:
+    parent = project.zone(n.parent_id)
+    pn = parent.name if parent else "?"
+    en = (f"Null-zone '{n.name}' ({n.x0:g},{n.y0:g},{n.z0:g})-({n.x1:g},{n.y1:g},{n.z1:g}) excluded from zone '{pn}': "
+          f"{n.reason}. Coverage is reported for the credible release volume only.")
+    ar = (f"تم استبعاد الحجم '{n.name}' من المنطقة '{pn}': {n.reason}. التغطية محسوبة للحجم الذي يمكن أن يحدث "
+          "فيه تسريب فقط.")
+    return en, ar

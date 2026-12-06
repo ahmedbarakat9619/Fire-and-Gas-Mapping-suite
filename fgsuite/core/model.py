@@ -44,6 +44,9 @@ class Philosophy:
     alarm_voting: str = "1ooN"
     action_voting: str = "2ooN"
     coverage_basis: str = "action"  # which voting the target applies to: alarm | action
+    # alarm_only: no automatic executive action (operator confirms, e.g. CCTV + remote isolation) -> 1ooN targets
+    # auto_action: confirmed detection (2ooN) trips ESD / deluge;  mixed: per hazard (fire/gas actions text)
+    action_mode: str = "auto_action"
     point_alarm_pct: float = 25.0
     point_action_pct: float = 60.0
     opgd_alarm_lelm: float = 1.25
@@ -56,6 +59,17 @@ class Philosophy:
     gas_actions: str = "Alarm, ESD/isolation, de-energise non-Ex equipment"
     toxic_actions: str = "Alarm, evacuation/shelter, ESD"
     notes: str = ""
+
+
+    def basis(self) -> str:
+        """'alarm' or 'action': which voting the coverage targets are measured on."""
+        return "alarm" if self.action_mode == "alarm_only" else self.coverage_basis
+
+    def target_voting(self) -> str:
+        return self.action_voting if self.basis() == "action" else self.alarm_voting
+
+    def two_oo_n(self) -> bool:
+        return self.target_voting().startswith("2")
 
 
 @dataclass
@@ -101,6 +115,57 @@ class Zone:
     gas_cloud_m: Optional[float] = None
     toxic_cloud_m: Optional[float] = None
     grade_override: dict = field(default_factory=dict)  # hazard -> grade
+    # Detect3D-style zone typing: "all" | "fire" | "gas" | "toxic" (Fire Mapping Only / Gas Mapping Only ...)
+    hazards: str = "all"
+    # graded volume: "equipment" = equipment + buffer (EGPC 8.2.2.1); "zone" = whole zone box minus null-zones
+    graded_mode: str = "equipment"
+
+    def covers(self, hazard: str) -> bool:
+        return self.hazards in ("all", "", None) or self.hazards == hazard
+
+
+@dataclass
+class NullZone:
+    """Volume excluded from a parent zone (no leak sources / not credible), as Detect3D Null-Zone."""
+    id: str = field(default_factory=_uid)
+    name: str = "Null-zone"
+    parent_id: str = ""
+    x0: float = 0.0
+    y0: float = 0.0
+    z0: float = 0.0
+    x1: float = 1.0
+    y1: float = 1.0
+    z1: float = 1.0
+    reason: str = "No leak sources inside this volume"
+
+    def contains(self, x, y, z) -> bool:
+        return self.x0 <= x <= self.x1 and self.y0 <= y <= self.y1 and self.z0 <= z <= self.z1
+
+
+@dataclass
+class LeakSource:
+    """Potential release point confirmed by the engineer (flange, small-bore connection, closure, seal...)."""
+    id: str = field(default_factory=_uid)
+    tag: str = ""
+    kind: str = "flange"  # flange | small_bore | closure | seal | instrument | other
+    description: str = ""
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 1.0
+    fluid: str = ""
+    zone_id: str = ""
+    confirmed: bool = True
+
+
+@dataclass
+class Fluid:
+    """User-defined fluid (merged with the built-in library)."""
+    name: str = "New fluid"
+    mw: float = 16.0
+    lel_pct: float = 5.0
+    idlh_ppm: Optional[float] = None
+    toxic: bool = False
+    ir_detectable: bool = True
 
 
 @dataclass
@@ -235,6 +300,9 @@ class Project:
     obstacles: list = field(default_factory=list)
     d3d_results: list = field(default_factory=list)
     d3d_targets: list = field(default_factory=list)  # TargetResult entries
+    null_zones: list = field(default_factory=list)  # NullZone entries
+    leak_sources: list = field(default_factory=list)  # LeakSource entries
+    fluids: list = field(default_factory=list)  # Fluid entries (project-specific additions)
     scenarios: list = field(default_factory=list)
     effectiveness: list = field(default_factory=list)
     assumptions: list = field(default_factory=list)
@@ -248,7 +316,26 @@ class Project:
         return next((z for z in self.zones if z.id == zid), None)
 
     def zone_equipment(self, zid: str) -> list:
-        return [e for e in self.equipment if e.zone_id == zid]
+        """Equipment assigned to the zone; for a zone with none assigned (e.g. a separate gas zone over the
+        same plot as the fire zone), the equipment whose plan centre lies inside the zone footprint."""
+        own = [e for e in self.equipment if e.zone_id == zid]
+        if own:
+            return own
+        z = self.zone(zid)
+        if not z:
+            return []
+        return [e for e in self.equipment
+                if z.x0 <= e.x + e.length / 2 <= z.x1 and z.y0 <= e.y + e.width / 2 <= z.y1]
+
+    def zone_leak_sources(self, zid: str) -> list:
+        z = self.zone(zid)
+        if not z:
+            return []
+        return [s for s in self.leak_sources if s.confirmed and
+                (s.zone_id == zid or (z.x0 <= s.x <= z.x1 and z.y0 <= s.y <= z.y1))]
+
+    def zone_null_zones(self, zid: str) -> list:
+        return [n for n in self.null_zones if n.parent_id == zid]
 
     def zone_detectors(self, zid: str, kinds=None) -> list:
         return [d for d in self.detectors
@@ -269,6 +356,9 @@ class Project:
         p.obstacles = [_from_dict(Obstacle, x) for x in d.get("obstacles", [])]
         p.d3d_results = [_from_dict(Detect3DResult, x) for x in d.get("d3d_results", [])]
         p.d3d_targets = [_from_dict(TargetResult, x) for x in d.get("d3d_targets", [])]
+        p.null_zones = [_from_dict(NullZone, x) for x in d.get("null_zones", [])]
+        p.leak_sources = [_from_dict(LeakSource, x) for x in d.get("leak_sources", [])]
+        p.fluids = [_from_dict(Fluid, x) for x in d.get("fluids", [])]
         p.scenarios = [_from_dict(Scenario, x) for x in d.get("scenarios", [])]
         p.effectiveness = [_from_dict(EffectivenessCase, x) for x in d.get("effectiveness", [])]
         p.assumptions = list(d.get("assumptions", []))

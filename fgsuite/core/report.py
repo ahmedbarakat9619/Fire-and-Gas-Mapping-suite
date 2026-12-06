@@ -147,7 +147,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     _table(doc, ["Parameter", "Value", "Reference"], [
         ("Alarm voting", ph.alarm_voting, "EGPC §8.3.1"),
         ("Executive action voting", ph.action_voting, "EGPC §8.3.1, definition 'Confirmed fire'"),
-        ("Coverage target evaluated on", f"{ph.action_voting if ph.coverage_basis == 'action' else ph.alarm_voting} coverage", "ISA B.2.1 / B.3.1"),
+        ("Coverage target evaluated on", f"{ph.target_voting()} coverage", "ISA B.2.1 / B.3.1"),
         ("Point gas set points", f"{ph.point_alarm_pct:g} % LEL / {ph.point_action_pct:g} % LEL", "EGPC Table A2"),
         ("Open path set points", f"{ph.opgd_alarm_lelm:g} / {ph.opgd_action_lelm:g} LEL.m", "EGPC Table A2"),
         ("Toxic set points", f"{ph.toxic_alarm_ppm:g} / {ph.toxic_action_ppm:g} ppm", "EGPC §8.3.3"),
@@ -176,6 +176,28 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                      "-" if e.nbp_c is None else f"{e.nbp_c:g}", f"{e.h2s_ppm:g}"))
     _table(doc, ["Tag", "Zone", "Type", "Fluid", "P (psig)", "T (°C)", "FP (°C)", "NBP (°C)", "H2S (ppm)"], rows,
            font=7)
+    if project.leak_sources:
+        doc.add_heading("4.2 Leak sources", 2)
+        doc.add_paragraph("Potential release points identified on the layout and confirmed by the engineer. Welded "
+                          "joints are not considered leak sources.")
+        kind_en = {"flange": "Flanged joint", "small_bore": "Small-bore connection", "closure": "Closure",
+                   "seal": "Seal", "instrument": "Instrument connection", "other": "Other"}
+        _table(doc, ["Tag", "Type", "Description", "X (m)", "Y (m)", "Z (m)", "Fluid", "Status"],
+               [(x.tag, kind_en.get(x.kind, x.kind), x.description, f"{x.x:g}", f"{x.y:g}", f"{x.z:g}", x.fluid,
+                 "Confirmed" if x.confirmed else "Rejected") for x in project.leak_sources], font=7)
+    zrows = [(z.name, {"all": "Fire & gas", "fire": "Fire only", "gas": "Gas only", "toxic": "Toxic only"}[z.hazards],
+              f"({z.x0:g}, {z.y0:g}, {z.floor_z:g}) - ({z.x1:g}, {z.y1:g}, {z.ceiling_z:g})",
+              "Zone box minus null-zones" if z.graded_mode == "zone" else f"Equipment + {ph.graded_buffer_m:g} m")
+             for z in project.zones]
+    doc.add_heading("4.3 Mapping zone extents", 2)
+    _table(doc, ["Zone", "Type", "Extent (m)", "Graded volume"], zrows, font=7)
+    if project.null_zones:
+        from .zone_rules import null_zone_text
+        doc.add_heading("4.4 Excluded volumes (null-zones)", 2)
+        _table(doc, ["Null-zone", "Parent zone", "Extent (m)", "Justification"],
+               [(n.name, (project.zone(n.parent_id).name if project.zone(n.parent_id) else "-"),
+                 f"({n.x0:g}, {n.y0:g}, {n.z0:g}) - ({n.x1:g}, {n.y1:g}, {n.z1:g})", n.reason)
+                for n in project.null_zones], font=7)
 
     # ------------------------------------------------------------------ 5 methodology
     doc.add_heading("5. Mapping Methodology (EGPC §8)", 1)
@@ -284,7 +306,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
             for x in d3:
                 one = x.one_oo_n()
                 two = x.cov_2plus
-                val = two if (ph.action_voting.startswith("2") and ph.coverage_basis == "action") else one
+                val = two if ph.two_oo_n() else one
                 src = (f"Detect3D {x.d3d_version}".strip() + (f" - {x.d3d_zone}" if x.d3d_zone else f" ({x.method})")
                        + (f", grade {x.grade} row" if x.grade else ""))
                 rows.append((z.name, HAZARD_EN[hz], src, _pct(x.cov_0), _pct(x.cov_1),
@@ -294,6 +316,16 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
            rows, font=7)
     doc.add_paragraph("PASS = target achieved; MARGINAL = below target but >= EGPC §8.5 minimum acceptable 80 % "
                       "(A*/A only); FAIL = layout to be modified (add / re-aim / relocate detectors) and re-verified.")
+    if not project.d3d_targets and project.leak_sources and any(d.kind == "flame" for d in project.detectors):
+        from .coverage import leak_source_visibility
+        vis = leak_source_visibility(project)
+        doc.add_heading("9.1 Leak-source visibility (screening)", 2)
+        ns = sum(1 for _, v in vis if v)
+        doc.add_paragraph(f"Screening check with the built-in engine: {ns} of {len(vis)} leak sources are seen by at "
+                          "least one flame detector (point 0.5 m above the source). To be confirmed with Detect3D "
+                          "cone targets.")
+        _table(doc, ["Leak source", "Seen by", "Result"],
+               [(s_.tag, ", ".join(v) or "-", "PASS" if v else "FAIL") for s_, v in vis], widths=[5, 8, 3], font=7)
     if project.d3d_targets:
         from .d3d_native import targets_summary
         doc.add_heading("9.1 Target visibility (Detect3D targets)", 2)
@@ -336,7 +368,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
             if z and c.use_mapping_coverage:
                 d3 = [x for x in project.d3d_results if x.zone_id == z.id and x.hazard == c.hazard]
                 if d3:
-                    cov = d3[-1].cov_2plus if ph.coverage_basis == "action" and ph.action_voting.startswith("2") else d3[-1].one_oo_n()
+                    cov = d3[-1].cov_2plus if ph.two_oo_n() else d3[-1].one_oo_n()
                 else:
                     cov = achieved(project, compute(project, z, c.hazard))
             er = evaluate(c, cov)

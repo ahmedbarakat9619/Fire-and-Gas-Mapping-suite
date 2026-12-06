@@ -179,7 +179,7 @@ def export_handover(project: Project, path: str) -> str:
             "Toxic grade", "Toxic target", "Toxic cloud dia. (m)", "Coverage voting basis"]
     ws.append(cols)
     ph = project.philosophy
-    vot = ph.action_voting if ph.coverage_basis == "action" else ph.alarm_voting
+    vot = ph.target_voting()
     for z in project.zones:
         zr = rank_zone(project, z)
         b = zone_basis(project, z)
@@ -215,6 +215,15 @@ def export_handover(project: Project, path: str) -> str:
     ws.column_dimensions["C"].width = 55
     ws.column_dimensions["D"].width = 28
 
+    from .d3d_setup import COLUMNS, items
+    ws = wb.create_sheet("Detect3D items")
+    ws.append(COLUMNS)
+    for r in items(project):
+        ws.append(r)
+    _style_header(ws, len(COLUMNS))
+    for col, w in (("B", 22), ("C", 26), ("D", 22), ("F", 18), ("G", 18), ("J", 16), ("K", 18), ("L", 70)):
+        ws.column_dimensions[col].width = w
+
     ws = wb.create_sheet("Coverage results (fill)")
     hc = headers(project, COV_FIELDS)
     ws.append([hc[k] for k, _ in COV_FIELDS])
@@ -242,7 +251,7 @@ def export_detectors_csv(project: Project, path: str) -> str:
 def setup_checklist(project: Project) -> list[tuple]:
     ph = project.philosophy
     t = Transform.from_settings(project.d3d_settings)
-    vot = ph.action_voting if ph.coverage_basis == "action" else ph.alarm_voting
+    vot = ph.target_voting()
     zones = "; ".join(z.name for z in project.zones) or "-"
     return [
         ("Import / build the 3D geometry (CAD .nwd/.rvm/.dwg or Detect3D geometry tool from plot plan).",

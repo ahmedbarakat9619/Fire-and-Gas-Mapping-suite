@@ -60,6 +60,18 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
             continue
         ax.add_patch(Rectangle((o.x, o.y), o.length, o.width, fc="#495057", ec="black", hatch="///", lw=0.6,
                                alpha=0.8, zorder=4))
+    for n in project.null_zones:
+        if zone and n.parent_id != zone.id:
+            continue
+        ax.add_patch(Rectangle((n.x0, n.y0), n.x1 - n.x0, n.y1 - n.y0, fill=True, fc="#adb5bd", ec="#495057",
+                               hatch="xx", alpha=0.35, lw=0.8, zorder=3))
+        ax.text((n.x0 + n.x1) / 2, (n.y0 + n.y1) / 2, n.name, ha="center", va="center", fontsize=6, color="#343a40",
+                zorder=6)
+    for s_ in project.leak_sources:
+        if not s_.confirmed or (zone and not (zone.x0 <= s_.x <= zone.x1 and zone.y0 <= s_.y <= zone.y1)):
+            continue
+        ax.plot([s_.x], [s_.y], marker="*", color="#c92a2a", ms=10, mec="white", mew=0.6, zorder=8)
+        ax.text(s_.x + 0.3, s_.y - 0.5, s_.tag, fontsize=6, color="#c92a2a", zorder=8)
     kinds = None
     if hazard == "fire":
         kinds = ("flame",)
