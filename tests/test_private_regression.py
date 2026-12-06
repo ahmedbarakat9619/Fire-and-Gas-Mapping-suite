@@ -63,3 +63,25 @@ def test_cad_clean_regression(private, tmp_path):
     assert stats["audit_errors"] == 0 and stats["audit_fixes"] == 0 and stats["kept"] >= c["min_kept"]
     ext = ezdxf.bbox.extents(ezdxf.readfile(out).modelspace())
     assert -2 < ext.extmin.x and ext.extmax.x < 26 and -2 < ext.extmin.y and ext.extmax.y < 32
+
+
+def test_detector_dxf_original_coordinates(private, tmp_path):
+    """Detectors imported from the real Detect3D exports, written back to the original drawing (mm) and read back."""
+    from fgsuite.core import cad_export as X
+    from fgsuite.core.cad import CadSettings
+    exp = json.loads((private / "expected.json").read_text(encoding="utf-8"))
+    c = exp.get("cad")
+    if not c:
+        pytest.skip("no cad expectations")
+    p = _project(exp)
+    N.apply(p, N.scan(sorted(str(f) for f in (private / "detect3d_exports").glob("*.xlsx")), p))
+    p.cad = CadSettings(source="x.dxf", units=c["units"], origin_x=c["origin_x"], origin_y=c["origin_y"]).to_dict()
+    out = tmp_path / "det.dxf"
+    X.export_detectors(p, str(out))
+    back = X.read_back(p, str(out))
+    for e in exp["detect3d"]["detectors"]:
+        if e["kind"] == "flame":
+            assert any(b[0] == "FG_FLAME_DETECTOR" and b[1:] == pytest.approx((e["x"], e["y"]), abs=1e-3) for b in back)
+        if e["kind"] == "opgd":
+            assert any(b[0] == "FG_GAS_OPEN_PATH" and b[1:] == pytest.approx((e["x"], e["y"], e["x2"], e["y2"]), abs=1e-3)
+                       for b in back)

@@ -224,8 +224,11 @@ class Detect3DPage(Page):
         b1.clicked.connect(self._export)
         b2 = QPushButton("📄 قائمة الكواشف CSV")
         b2.clicked.connect(self._export_csv)
+        b2b = QPushButton("📐 توزيع الكواشف DXF بإحداثيات الرسمة الأصلية (PASTEORIG)")
+        b2b.clicked.connect(self._export_cad)
         h2.addWidget(b1)
         h2.addWidget(b2)
+        h2.addWidget(b2b)
         h2.addStretch()
         self.body.addWidget(g2)
 
@@ -416,6 +419,22 @@ class Detect3DPage(Page):
         if path:
             D3.export_handover(self.project, path)
             QMessageBox.information(self, "تم", f"تم حفظ ملف التسليم:\n{path}\n\nاتبع ورقة 'Detect3D set-up' داخل الملف.")
+
+    def _export_cad(self):
+        from ..core import cad_export as CX
+        path, _ = QFileDialog.getSaveFileName(self, "DXF توزيع الكواشف",
+                                              f"{self.project.info.doc_no or 'FG'}_Detectors.dxf", "DXF (*.dxf)")
+        if not path:
+            return
+        try:
+            r = CX.export_detectors(self.project, path)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.critical(self, "خطأ", str(e))
+            return
+        note = ("بإحداثيات ووحدات الرسمة الأصلية (" + r["units"] + "). في AutoCAD: افتح الملف، انسخ الكل، ثم في الرسمة "
+                "الأصلية استخدم PASTEORIG.") if self.project.cad else \
+            "لا توجد رسمة CAD في المشروع: الإحداثيات بالمتر المحلي (حدد الرسمة ونقطة الأصل في الخطوة 3)."
+        QMessageBox.information(self, "تم", f"{path}\n\n{note}")
 
     def _export_csv(self):
         path, _ = QFileDialog.getSaveFileName(self, "CSV", "detectors.csv", "CSV (*.csv)")
