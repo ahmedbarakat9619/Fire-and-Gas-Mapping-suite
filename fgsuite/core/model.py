@@ -93,6 +93,8 @@ class Equipment:
     height: float = 2.0
     elevation: float = 0.0
     notes: str = ""
+    # False = footprint only (e.g. a piping area used for hazard ranking): not a solid obstruction
+    solid: bool = True
 
 
 @dataclass

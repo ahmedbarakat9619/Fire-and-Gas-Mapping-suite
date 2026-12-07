@@ -32,13 +32,7 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
                       origin="upper", alpha=0.55, zorder=0)
         except Exception:
             pass
-    try:  # imported CAD drawing (local metres) under the study
-        from .cad import local_segments
-        for _lay, pts in local_segments(project):
-            xs, ys = zip(*pts)
-            ax.plot(xs, ys, lw=0.35, color="#868e96", zorder=0.5)
-    except Exception:  # noqa: BLE001 - background is optional
-        pass
+    add_cad_background(ax, project)
     if cov is not None:
         g = cov.grid
         data = cov.worst_plan() if level is None else cov.slice_counts(level)
@@ -59,9 +53,20 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
         if cov is None:
             ax.add_patch(Rectangle((e.x - buf, e.y - buf), e.length + 2 * buf, e.width + 2 * buf, fill=True,
                                    fc="#ffd8a8", ec="none", alpha=0.35, zorder=1))
-        ax.add_patch(Rectangle((e.x, e.y), e.length, e.width, fc="#868e96", ec="#212529", lw=0.8, zorder=4))
+        if getattr(e, "solid", True):
+            ax.add_patch(Rectangle((e.x, e.y), e.length, e.width, fc="#868e96", ec="#212529", lw=0.8, zorder=4))
+        else:  # footprint only (piping area): outline, not a solid block
+            ax.add_patch(Rectangle((e.x, e.y), e.length, e.width, fill=False, ec="#495057", lw=0.8, ls=":", zorder=4))
         ax.text(e.x + e.length / 2, e.y + e.width / 2, e.tag, ha="center", va="center", fontsize=6,
-                color="white", zorder=5)
+                color="white" if getattr(e, "solid", True) else "#495057", zorder=5)
+    for r in getattr(project, "pipe_runs", []):
+        if r.include:
+            ax.plot([r.x1, r.x2], [r.y1, r.y2], color="#1971c2", lw=max(0.8, r.od * 8), alpha=0.6,
+                    solid_capstyle="butt", zorder=3.5)
+    for f in getattr(project, "fittings", []):
+        if f.include:
+            ax.add_patch(Rectangle((f.x - f.lx / 2, f.y - f.ly / 2), f.lx, f.ly, fc="#d7263d", ec="none", alpha=0.6,
+                                   zorder=3.6))
     for o in project.obstacles:
         if zone and (o.x > zone.x1 or o.x + o.length < zone.x0 or o.y > zone.y1 or o.y + o.width < zone.y0):
             continue
@@ -126,6 +131,24 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
     ax.grid(True, lw=0.3, alpha=0.5)
     if title:
         ax.set_title(title, fontsize=10)
+
+
+def add_lines(ax, polys, color="#868e96", lw=0.35, zorder=0.5):
+    """Draw many polylines as ONE LineCollection (thousands of separate ax.plot calls are very slow)."""
+    if not polys:
+        return None
+    from matplotlib.collections import LineCollection
+    lc = LineCollection(polys, colors=color, linewidths=lw, zorder=zorder)
+    ax.add_collection(lc)
+    return lc
+
+
+def add_cad_background(ax, project, color="#868e96", lw=0.35):
+    try:
+        from .cad import local_segments
+        return add_lines(ax, local_segments(project), color, lw)
+    except Exception:  # noqa: BLE001 - background is optional
+        return None
 
 
 def coverage_legend(ax, cov: CoverageResult | None):

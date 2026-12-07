@@ -24,10 +24,14 @@ def test_heavy_gas_zone_is_low():
     assert vr.basis == "heavy" and vr.z0 == 0 and vr.z1 == pytest.approx(1.3)
 
 
-def test_light_gas_zone_goes_to_roof():
+def test_light_gas_zone_goes_to_roof_indoors_and_disperses_outdoors():
     p, fz, gz = _plot("Methane", sources_z=(2.0, 3.0), ceiling=8)
+    gz.indoor = True
     vr = ZR.gas_vertical(p, gz)
-    assert vr.basis == "light" and vr.z0 == pytest.approx(2.0) and vr.z1 == 8
+    assert vr.basis == "light" and vr.z0 == pytest.approx(2.0) and vr.z1 == 8  # collects under the roof
+    gz.indoor = False
+    vr = ZR.gas_vertical(p, gz)
+    assert vr.z0 == pytest.approx(2.0) and vr.z1 == pytest.approx(5.0)  # highest item 3 m + 2 m
 
 
 def test_neutral_and_custom_fluid():
@@ -128,3 +132,16 @@ def test_project_roundtrip_new_fields(tmp_path):
     q = Project.load(str(tmp_path / "x.fgs"))
     assert q.zones[1].hazards == "gas" and q.null_zones[0].parent_id == gz.id and len(q.leak_sources) == 2
     assert q.philosophy.action_mode == "alarm_only"
+
+
+def test_non_solid_footprint_and_pipes_as_obstructions():
+    from fgsuite.core.model import PipeRun
+    p, fz, gz = _plot("Propane")
+    p.detectors = [Detector(tag="FD", kind="flame", zone_id=fz.id, x=0.2, y=0.2, z=3, pan_deg=45, tilt_deg=-15)]
+    c_solid = compute(p, fz, "fire")
+    p.equipment[0].solid = False  # e.g. piping-area footprint: must not block views nor remove graded volume
+    c_open = compute(p, fz, "fire")
+    assert c_open.n_points > c_solid.n_points and c_open.cov_1oon >= c_solid.cov_1oon
+    # a 1 m high wall of pipe across the zone now shadows part of it
+    p.pipe_runs = [PipeRun(x1=0, y1=5, z1=0.8, x2=10, y2=5, z2=0.8, od=1.6)]
+    assert compute(p, fz, "fire").cov_1oon < c_open.cov_1oon

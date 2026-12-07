@@ -59,6 +59,16 @@ def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGI
                             "والكواشف تُركّب منخفضة (ISA B.5.2-12).")
     if kinds == {"light"}:
         bot = max(zone.floor_z, math.floor(min(hs) * 10) / 10)
+        if not zone.indoor:  # open air: no roof to trap the gas - top of the highest item + 2 m
+            tops = [e.elevation + e.height for e in project.zone_equipment(zone.id)] + hs
+            top = _ceil_to(max(tops) + 2.0, 0.5)
+            return VerticalRule(bot, top, "light",
+                                f"{names}: lighter than air - in open air a release rises and disperses. Gas zone "
+                                f"from the lowest leak source ({min(hs):g} m) to the highest equipment / source "
+                                f"({max(tops):g} m) + 2 m = {top:g} m; detectors above the sources.",
+                                f"{names}: أخف من الهواء — في الهواء الطلق التسريب يصعد ويتشتت. منطقة الغاز من أدنى مصدر "
+                                f"({min(hs):g} م) حتى أعلى معدة/مصدر ({max(tops):g} م) + 2 م = {top:g} م، والكواشف فوق "
+                                "المصادر.")
         return VerticalRule(bot, zone.ceiling_z, "light",
                             f"{names}: lighter than air - a release rises and can accumulate under roofs/structures. "
                             f"Gas zone from the lowest leak source ({min(hs):g} m) to {zone.ceiling_z:g} m; detectors "

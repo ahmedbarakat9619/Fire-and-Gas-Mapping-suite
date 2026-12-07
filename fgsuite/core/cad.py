@@ -349,19 +349,87 @@ def project_overlays(project) -> dict:
 
 
 # ----------------------------------------------------------------------------- background cache for plan views
-_CACHE: dict = {}
+# ----------------------------------------------------------------------------- fast drawing index (performance)
+class DrawingIndex:
+    """The drawing flattened ONCE into numpy polylines (drawing units) with their layer and bounding box.
+
+    Every preview / plan view / window change works on these arrays (vectorised filter + transform) instead of
+    re-reading and re-flattening the DXF entities, which made large drawings unusably slow.
+    """
+
+    def __init__(self, path: str):
+        import numpy as np
+        self.path = path
+        self.doc = read(path)
+        self.info = inspect(self.doc)
+        polys, layers = [], []
+        for lay, pts in segments(geometry_entities(self.doc)):
+            if len(pts) > 1:
+                polys.append(np.asarray(pts, float))
+                layers.append(lay)
+        self.polys = polys
+        self.layers = np.array(layers, dtype=object)
+        if polys:
+            self.bbox = np.array([[q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max()] for q in polys])
+        else:
+            self.bbox = np.zeros((0, 4))
+        self._cache = {}
+
+    def mask(self, skip_layers=(), window=None):
+        import numpy as np
+        m = np.ones(len(self.polys), bool)
+        skip = {str(x).lower() for x in skip_layers or ()} | DEFAULT_SKIP_LAYERS
+        if skip and len(self.layers):
+            m &= np.array([str(l).lower() not in skip for l in self.layers], bool)
+        if window:
+            x0, y0, x1, y1 = window
+            x0, x1 = min(x0, x1), max(x0, x1)
+            y0, y1 = min(y0, y1), max(y0, y1)
+            b = self.bbox
+            m &= (b[:, 0] >= x0) & (b[:, 2] <= x1) & (b[:, 1] >= y0) & (b[:, 3] <= y1)
+        return m
+
+    def polylines(self, skip_layers=(), window=None, transform: CadTransform | None = None, limit: int | None = None):
+        import numpy as np
+        key = (tuple(sorted(skip_layers or ())), tuple(window or ()), None if transform is None else
+               (transform.origin_x, transform.origin_y, transform.scale, transform.rot_deg), limit)
+        if key in self._cache:
+            return self._cache[key]
+        idx = np.nonzero(self.mask(skip_layers, window))[0]
+        if limit and len(idx) > limit:  # very large drawings: keep the longest items for the preview
+            size = (self.bbox[idx, 2] - self.bbox[idx, 0]) + (self.bbox[idx, 3] - self.bbox[idx, 1])
+            idx = idx[np.argsort(-size)[:limit]]
+        out = [self.polys[i] for i in idx]
+        if transform is not None:
+            c, s_ = math.cos(math.radians(transform.rot_deg)), math.sin(math.radians(transform.rot_deg))
+            R_ = np.array([[c, s_], [-s_, c]]) * transform.scale
+            o = np.array([transform.origin_x, transform.origin_y])
+            out = [(q - o) @ R_ for q in out]
+        if len(self._cache) > 12:
+            self._cache.clear()
+        self._cache[key] = out
+        return out
+
+
+_INDEX: dict = {}
+
+
+def get_index(path: str) -> DrawingIndex:
+    """Cached DrawingIndex per file (re-built only when the file changes)."""
+    key = (path, os.path.getmtime(path))
+    if key not in _INDEX:
+        if len(_INDEX) >= 2:
+            _INDEX.clear()
+        _INDEX[key] = DrawingIndex(path)
+    return _INDEX[key]
 
 
 def local_segments(project) -> list:
-    """Plot-window geometry in local metres for drawing under the study plan (cached by file/settings)."""
+    """Plot-window geometry in local metres (list of (N,2) arrays) for drawing under the study plan views."""
     st = CadSettings.from_dict(getattr(project, "cad", None))
     if not st.source or not os.path.exists(st.source):
         return []
-    key = (st.source, os.path.getmtime(st.source), tuple(st.window), st.origin_x, st.origin_y, st.units, st.rot_deg,
-           tuple(st.skip_layers))
-    if key not in _CACHE:
-        doc = read(st.source)
-        ents = [e for e in geometry_entities(doc, st.skip_layers) if entity_in_window(e, st.window)]
-        _CACHE.clear()
-        _CACHE[key] = segments(ents, st.transform())
-    return _CACHE[key]
+    try:
+        return get_index(st.source).polylines(st.skip_layers, st.window, st.transform())
+    except Exception:  # noqa: BLE001 - background only
+        return []

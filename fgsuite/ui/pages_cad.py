@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout,
                                QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
                                QTabWidget, QVBoxLayout, QWidget)
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
@@ -13,11 +13,90 @@ from matplotlib.widgets import RectangleSelector
 
 from ..core import cad as C
 from ..core import fluids as FL
+from ..core import refdata as R
 from ..core import model3d as M3
 from ..core.model import Fitting, LeakSource, PipeRun
 from . import helptext as H
 from .base import Page
 from .widgets import Col, DataTable
+
+
+class ProcessDialog(QDialog):
+    """Process data needed once to turn the drawing into equipment, leak sources and zones."""
+
+    def __init__(self, parent, project):
+        super().__init__(parent)
+        self.setWindowTitle("بيانات العملية للتحليل التلقائي")
+        f = QFormLayout(self)
+        f.addRow(QLabel("هذه البيانات تُستخدم لإنشاء المعدات (لتصنيف الخطورة) ومصادر التسريب وارتفاع منطقة الغاز. "
+                        "يمكنك تعديل كل شيء بعد ذلك."))
+        self.fluid = QComboBox()
+        for n in FL.names(project):
+            self.fluid.addItem(n)
+        cur = next((e.fluid for e in project.equipment if e.fluid), "Natural gas")
+        self.fluid.setCurrentIndex(max(self.fluid.findText(cur), 0))
+        f.addRow("المائع", self.fluid)
+        hb = QHBoxLayout()
+        self.pres = QDoubleSpinBox()
+        self.pres.setRange(0, 2000)
+        self.pres.setValue(10)
+        self.punit = QComboBox()
+        self.punit.addItem("bar(g)", "barg")
+        self.punit.addItem("psig", "psig")
+        hb.addWidget(self.pres)
+        hb.addWidget(self.punit)
+        f.addRow("ضغط التشغيل", hb)
+        self.temp = QDoubleSpinBox()
+        self.temp.setRange(-200, 600)
+        self.temp.setValue(30)
+        self.temp.setSuffix(" °C")
+        f.addRow("الحرارة", self.temp)
+        self.h2s = QDoubleSpinBox()
+        self.h2s.setRange(0, 1e6)
+        self.h2s.setSuffix(" ppm")
+        f.addRow("تركيز H2S", self.h2s)
+        self.occ = QComboBox()
+        for k, v in R.OCCUPANCY_AR.items():
+            self.occ.addItem(v, k)
+        self.occ.setCurrentIndex(self.occ.findData("rare" if project.info.manned == "unmanned" else "moderate"))
+        f.addRow("التواجد", self.occ)
+        self.ign = QComboBox()
+        for k, v in R.IGNITION_AR.items():
+            self.ign.addItem(v, k)
+        self.ign.setCurrentIndex(self.ign.findData("low"))
+        f.addRow("احتمال الاشتعال", self.ign)
+        self.cong = QComboBox()
+        for k, v in R.CONGESTION_AR.items():
+            self.cong.addItem(v, k)
+        self.cong.setCurrentIndex(self.cong.findData("low"))
+        f.addRow("الحصر / الازدحام", self.cong)
+        self.nps = QComboBox()
+        for n in ('2"', '3"', '4"', '6"', '8"', '10"', '12"', '16"', '20"', '24"'):
+            self.nps.addItem(n)
+        self.nps.setCurrentText('4"')
+        f.addRow("قطر افتراضي (لو المواسير مرسومة بخط واحد)", self.nps)
+        self.zones = QCheckBox("إنشاء منطقة حريق ومنطقة غاز حول شبكة المواسير")
+        self.zones.setChecked(True)
+        f.addRow(self.zones)
+        self.replace = QCheckBox("استبدال المناطق الموجودة")
+        self.replace.setChecked(not project.zones)
+        f.addRow(self.replace)
+        self.confirm = QCheckBox("اعتبار مصادر التسريب المقترحة مؤكدة مبدئياً (راجعها لاحقاً)")
+        f.addRow(self.confirm)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("تحليل")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def data(self):
+        from ..core.cad_study import ProcessData
+        return ProcessData(fluid=self.fluid.currentText(), pressure=self.pres.value(),
+                           pressure_unit=self.punit.currentData(), temp_c=self.temp.value(), h2s_ppm=self.h2s.value(),
+                           occupancy=self.occ.currentData(), ignition=self.ign.currentData(),
+                           congestion=self.cong.currentData(), single_line_nps=self.nps.currentText(),
+                           create_zones=self.zones.isChecked(), replace_zones=self.replace.isChecked(),
+                           confirm_leaks=self.confirm.isChecked())
 
 
 class CadPage(Page):
@@ -124,6 +203,10 @@ class CadPage(Page):
         b_out.clicked.connect(self._export)
         hb3.addWidget(b_apply)
         hb3.addWidget(b_out)
+        b_auto = QPushButton("⚡ تحليل الرسمة تلقائياً (مواسير + مصادر تسريب + معدات + مناطق)")
+        b_auto.setObjectName("primary")
+        b_auto.clicked.connect(self._auto)
+        hb3.addWidget(b_auto)
         hb3.addStretch()
         v.addLayout(hb3)
         self.status = QLabel()
@@ -150,12 +233,8 @@ class CadPage(Page):
         from matplotlib.patches import Polygon, Rectangle
         fig.clear()
         ax = fig.add_subplot(111)
-        try:
-            for _l, pts in C.local_segments(self.project):
-                xs, ys = zip(*pts)
-                ax.plot(xs, ys, lw=0.35, color="#868e96")
-        except Exception:  # noqa: BLE001
-            pass
+        from ..core.plotting import add_cad_background
+        add_cad_background(ax, self.project)
         for it in M3.build_items(self.project, include_equipment=False):
             if it["shape"] == "cyl":
                 (x1, y1, _), (x2, y2, _), r = it["p1"], it["p2"], it["r"]
@@ -275,8 +354,11 @@ class CadPage(Page):
         b.clicked.connect(self._add_candidates)
         b2 = QPushButton("🗑 حذف كل غير المؤكد")
         b2.clicked.connect(self._drop_unconfirmed)
+        b3 = QPushButton("✔ تأكيد الكل")
+        b3.clicked.connect(self._confirm_all)
         hb.addWidget(b)
         hb.addWidget(b2)
+        hb.addWidget(b3)
         hb.addStretch()
         v.addLayout(hb)
         self.lt = DataTable([
@@ -310,6 +392,13 @@ class CadPage(Page):
         self.lt.bind(self.project.leak_sources)
         self._redraw_overlays()
         QMessageBox.information(self, "اقتراح", f"تمت إضافة {n} مصدر غير مؤكد — راجع وأكّد.")
+
+    def _confirm_all(self):
+        for x in self.project.leak_sources:
+            x.confirmed = True
+        self.dirty()
+        self.lt.bind(self.project.leak_sources)
+        self._redraw_overlays()
 
     def _drop_unconfirmed(self):
         self.project.leak_sources[:] = [s for s in self.project.leak_sources if s.confirmed]
@@ -398,8 +487,8 @@ class CadPage(Page):
             return
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
-            doc = C.read(path)
-            info = C.inspect(doc)
+            idx = C.get_index(path)  # read + flatten ONCE; every later view uses the cached arrays
+            doc, info = idx.doc, idx.info
         except Exception as e:  # noqa: BLE001
             QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, "تعذر فتح الرسمة", str(e))
@@ -443,8 +532,17 @@ class CadPage(Page):
         self._changed()
 
     def _changed(self, *_):
+        """Debounced: typing in a field restarts a short timer, the redraw happens once typing stops."""
         if getattr(self, "_loading", False):
             return
+        if not hasattr(self, "_timer"):
+            from PySide6.QtCore import QTimer
+            self._timer = QTimer(self)
+            self._timer.setSingleShot(True)
+            self._timer.timeout.connect(self._changed_now)
+        self._timer.start(400)
+
+    def _changed_now(self):
         self.project.cad = {**self.project.cad, **self._settings().to_dict()}
         self.dirty()
         self._draw()
@@ -456,6 +554,56 @@ class CadPage(Page):
         self.status.setText("✔ تم اعتماد الإعدادات: كل الإحداثيات في الدراسة بالمتر من نقطة الأصل المختارة، "
                             "وكل التصدير لـ CAD يرجع لإحداثيات الرسمة الأصلية.")
         self.status.setStyleSheet("color:#2e933c;")
+        if not self.project.pipe_runs and QMessageBox.question(
+                self, "التحليل التلقائي", "هل تريد تحليل الرسمة الآن لاستخراج المواسير ومصادر التسريب والمعدات "
+                                         "والمناطق تلقائياً؟") == QMessageBox.Yes:
+            self._auto()
+
+    def _auto(self):
+        from ..core import cad_study as CS
+        st = self._settings()
+        if not st.source or not os.path.exists(st.source):
+            QMessageBox.warning(self, "تنبيه", "افتح رسمة DXF أولاً.")
+            return
+        self.project.cad = st.to_dict()
+        if self.info and st.window:
+            ex = (self.info.extmin[0], self.info.extmin[1], self.info.extmax[0], self.info.extmax[1])
+            full = all(abs(a - b) <= 1e-6 * max(1.0, abs(b)) + 1e-6 for a, b in zip(st.window, ex))
+            if full and QMessageBox.question(
+                    self, "حدود الموقع", "حدود الموقع = الرسمة كلها. لو الملف فيه أكثر من رسمة أو جداول/إطار، حدد "
+                                         "الموقع أولاً بزر «حدد الموقع بالسحب».\n\nمتابعة التحليل على الرسمة كلها؟") \
+                    != QMessageBox.Yes:
+                return
+        dlg = ProcessDialog(self, self.project)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            r = CS.auto_from_cad(self.project, dlg.data())
+        except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, "خطأ في التحليل", str(e))
+            return
+        QApplication.restoreOverrideCursor()
+        self.dirty()
+        self.rt.bind(self.project.pipe_runs)
+        self.ft.bind(self.project.fittings)
+        self.lt.bind(self.project.leak_sources)
+        self._draw()
+        lines = [f"المواسير: {r.runs} (+ {r.runs_excluded} مستبعدة مشكوك فيها: سور/طريق — راجعها في التبويب ②)",
+                 f"المحابس / Fittings: {r.fittings}",
+                 f"مصادر تسريب مقترحة: {r.leaks} — " + ("مؤكدة مبدئياً" if dlg.confirm.isChecked() else
+                                                        "غير مؤكدة: أكّدها في التبويب ③"),
+                 f"معدات (لتصنيف الخطورة): {r.equipment}",
+                 f"مناطق: {'، '.join(r.zones) if r.zones else 'لم تُنشأ'}"]
+        if r.single_line:
+            lines.append("⚠ المواسير مرسومة بخط واحد: تم استخدام القطر الافتراضي — راجع الأقطار والمناسيب.")
+        lines += [f"• {n}" for n in r.notes]
+        self.status.setText("✔ " + " | ".join(lines[:5]))
+        self.status.setStyleSheet("color:#2e933c;")
+        if QMessageBox.question(self, "نتيجة التحليل", "\n".join(lines) +
+                                "\n\nالانتقال لتبويب مصادر التسريب لتأكيدها؟") == QMessageBox.Yes:
+            self.tabs.setCurrentIndex(2)
 
     def _export(self):
         st = self._settings()
@@ -488,11 +636,14 @@ class CadPage(Page):
         if st.source and os.path.exists(st.source) and (self.doc is None or self.info is None or
                                                          getattr(self, "_src", "") != st.source):
             try:
-                self.doc = C.read(st.source)
-                self.info = C.inspect(self.doc)
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                idx = C.get_index(st.source)
+                self.doc, self.info = idx.doc, idx.info
                 self._src = st.source
             except Exception:  # noqa: BLE001
                 self.doc = self.info = None
+            finally:
+                QApplication.restoreOverrideCursor()
         if not st.source:
             self.doc = self.info = None
         self.src.setText(st.source or "لم يتم تحميل رسمة. (ملفات DWG: احفظها من AutoCAD بصيغة DXF أولاً)")
@@ -528,21 +679,18 @@ class CadPage(Page):
             self.ax.text(0.5, 0.5, "افتح رسمة DXF", ha="center", transform=self.ax.transAxes)
             self.canvas.draw_idle()
             return
-        ents = list(C.geometry_entities(self.doc, st.skip_layers))
-        for lay, pts in C.segments(ents)[:20000]:
-            xs, ys = zip(*pts)
-            self.ax.plot(xs, ys, lw=0.3, color="#495057")
+        from ..core.plotting import add_lines
+        idx = C.get_index(st.source)
+        add_lines(self.ax, idx.polylines(st.skip_layers, None, None, limit=60000), "#495057", 0.3)
+        self.ax.autoscale_view()
         if st.window:
             x0, y0, x1, y1 = st.window
             self.ax.plot([x0, x1, x1, x0, x0], [y0, y0, y1, y1, y0], color="#e8590c", lw=1.5, ls="--")
         self.ax.plot([st.origin_x], [st.origin_y], marker="+", color="#d7263d", ms=16, mew=2)
         self.ax.set_aspect("equal")
         self.ax.set_title("Drawing (drawing units)", fontsize=9)
-        tf = st.transform()
-        inwin = [e for e in ents if C.entity_in_window(e, st.window)]
-        for lay, pts in C.segments(inwin, tf):
-            xs, ys = zip(*pts)
-            self.ax2.plot(xs, ys, lw=0.4, color="#212529")
+        add_lines(self.ax2, idx.polylines(st.skip_layers, st.window, st.transform()), "#212529", 0.4)
+        self.ax2.autoscale_view()
         for z in self.project.zones:
             self.ax2.plot([z.x0, z.x1, z.x1, z.x0, z.x0], [z.y0, z.y0, z.y1, z.y1, z.y0], color="#2e933c", ls="--", lw=1)
         self.ax2.plot([0], [0], marker="+", color="#d7263d", ms=14, mew=2)

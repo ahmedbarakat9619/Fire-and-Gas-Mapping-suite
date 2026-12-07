@@ -120,6 +120,8 @@ def build_items(project, include_equipment: bool = True) -> list[dict]:
                           "p2": (f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)})
     if include_equipment:
         for e in project.equipment:
+            if not getattr(e, "solid", True):
+                continue
             items.append({"name": e.tag, "shape": "box", "layer": "D3D_EQUIPMENT", "p1": (e.x, e.y, e.elevation),
                           "p2": (e.x + e.length, e.y + e.width, e.elevation + e.height)})
         for o in project.obstacles:
@@ -186,12 +188,10 @@ def overlay_png(project, path: str, title: str = "3D model footprint over the 2D
     from matplotlib.figure import Figure
     from matplotlib.patches import Polygon, Rectangle
 
-    from .cad import local_segments
+    from .plotting import add_cad_background
     fig = Figure(figsize=(9, 10), dpi=120)
     ax = fig.add_subplot(111)
-    for _l, pts in local_segments(project):
-        xs, ys = zip(*pts)
-        ax.plot(xs, ys, lw=0.35, color="#868e96")
+    add_cad_background(ax, project)
     col = {"D3D_PIPES": "#1971c2", "D3D_VALVES": "#d7263d", "D3D_FITTINGS": "#ae3ec9", "D3D_EQUIPMENT": "#f08c00",
            "D3D_OBSTRUCTIONS": "#495057"}
     for it in build_items(project):

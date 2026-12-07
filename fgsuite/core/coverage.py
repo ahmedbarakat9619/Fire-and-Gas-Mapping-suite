@@ -79,8 +79,31 @@ def _boxes(project: Project, zone: Zone):
     """Solid boxes (equipment + obstacles) as arrays (M,3) lo/hi, used for line of sight."""
     lo, hi = [], []
     for e in project.zone_equipment(zone.id):
+        if not getattr(e, "solid", True):
+            continue
         lo.append((e.x, e.y, e.elevation))
         hi.append((e.x + e.length, e.y + e.width, e.elevation + e.height))
+
+    def touches(a0, b0, a1, b1):
+        return not (a1[0] < zone.x0 or a0[0] > zone.x1 or a1[1] < zone.y0 or a0[1] > zone.y1)
+    for r in getattr(project, "pipe_runs", []):  # pipes block flame-detector views (axis-aligned bounding box)
+        if not r.include:
+            continue
+        rr = r.od / 2
+        a0 = (min(r.x1, r.x2) - rr, min(r.y1, r.y2) - rr, min(r.z1, r.z2) - rr)
+        a1 = (max(r.x1, r.x2) + rr, max(r.y1, r.y2) + rr, max(r.z1, r.z2) + rr)
+        horizontal_diag = abs(r.x1 - r.x2) > 1e-6 and abs(r.y1 - r.y2) > 1e-6
+        if touches(a0, None, a1, None) and not horizontal_diag:  # slanted runs would make huge boxes: skipped
+            lo.append(a0)
+            hi.append(a1)
+    for f in getattr(project, "fittings", []):
+        if not f.include:
+            continue
+        a0 = (f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2)
+        a1 = (f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)
+        if touches(a0, None, a1, None):
+            lo.append(a0)
+            hi.append(a1)
     for o in project.obstacles:
         # include obstacles intersecting the zone
         if o.x > zone.x1 or o.x + o.length < zone.x0 or o.y > zone.y1 or o.y + o.width < zone.y0:

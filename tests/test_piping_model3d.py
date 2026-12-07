@@ -96,3 +96,43 @@ def test_rotated_pipe_detected(tmp_path):
     doc.saveas(tmp_path / "r.dxf")
     rec = PP.recognise(C.read(str(tmp_path / "r.dxf")), C.CadSettings(units="m"))
     assert len(rec.runs) == 1 and rec.runs[0].nps == '12"' and rec.runs[0].angle == pytest.approx(30)
+
+
+def test_wide_polyline_pipe(tmp_path):
+    doc = ezdxf.new()
+    m = doc.modelspace()
+    m.add_lwpolyline([(0, 0), (8000, 0), (8000, 5000)], dxfattribs={"const_width": 168.3})  # 6" drawn as width
+    doc.saveas(tmp_path / "w.dxf")
+    rec = PP.recognise(C.read(str(tmp_path / "w.dxf")), C.CadSettings(units="mm"))
+    assert sorted(r.nps for r in rec.runs) == ['6"', '6"']
+
+
+def test_auto_from_cad_creates_everything(tmp_path):
+    from fgsuite.core import cad_study as CS
+    from fgsuite.core.ranking import rank_zone
+    p = Project()
+    p.cad = C.CadSettings(source=str(_plan(tmp_path / "p.dxf")), units="mm", window=[0, 0, 20000, 20000]).to_dict()
+    r = CS.auto_from_cad(p, CS.ProcessData(fluid="Propane", pressure=38, temp_c=30))
+    assert r.runs == 2 and r.leaks >= 1 and r.equipment >= 1
+    assert [z.hazards for z in p.zones] == ["fire", "gas"]
+    gz = p.zones[1]
+    assert gz.ceiling_z < p.zones[0].ceiling_z  # heavy gas: low gas zone
+    assert rank_zone(p, p.zones[0])["fire"].grade != "N/A" and rank_zone(p, gz)["gas"].grade != "N/A"
+    assert all(not s.confirmed for s in p.leak_sources)
+    # pressure converted from barg
+    assert p.equipment[0].pressure_psig == pytest.approx(38 * 14.5038, rel=1e-3)
+
+
+def test_auto_flags_boundary_lines(tmp_path):
+    from fgsuite.core import cad_study as CS
+    doc = ezdxf.new()
+    m = doc.modelspace()
+    for y in (9000 - 161.95, 9000 + 161.95):
+        m.add_line((2000, y), (14000, y))
+    for y in (100 - 254, 100 + 254):  # 20" "pipe" along the plot boundary = road / fence edge
+        m.add_line((0, y), (19000, y))
+    doc.saveas(tmp_path / "b.dxf")
+    p = Project()
+    p.cad = C.CadSettings(source=str(tmp_path / "b.dxf"), units="mm", window=[0, -200, 20000, 20000]).to_dict()
+    r = CS.auto_from_cad(p, CS.ProcessData())
+    assert r.runs_excluded == 1 and r.runs == 1

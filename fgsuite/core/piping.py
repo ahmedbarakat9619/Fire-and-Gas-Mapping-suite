@@ -103,7 +103,7 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
     """Straight segments, circles and texts of the plot window, in local metres."""
     tf = settings.transform()
     skip = {s.lower() for s in settings.skip_layers}
-    segs, circles, texts = [], [], []
+    segs, circles, texts, wide = [], [], [], []
     for e in doc.modelspace():
         lay = e.dxf.get("layer", "0")
         if lay.lower() in skip or not entity_in_window(e, settings.window):
@@ -136,15 +136,31 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
                     continue
                 if closed and len(pts) > 2:
                     pts = pts + pts[:1]
+                # pipe drawn as ONE wide polyline (width = OD): keep it as a pipe directly
+                width = 0.0
+                if t == "LWPOLYLINE":
+                    try:
+                        width = float(v.dxf.get("const_width", 0.0) or 0.0)
+                        if not width:
+                            ws = [max(p[2], p[3]) for p in v.get_points("xyseb")]
+                            width = max(ws) if ws and min(ws) == max(ws) else 0.0
+                    except Exception:  # noqa: BLE001
+                        width = 0.0
+                w_m = width * tf.scale
                 for p, q in zip(pts, pts[1:]):
                     sg = Seg(*p, *q, lay, closed_poly=closed)
-                    if sg.length >= min_len:
+                    if sg.length < min_len:
+                        continue
+                    if 0.015 <= w_m <= 1.0 and not closed:
+                        wide.append((sg, w_m))
+                    else:
                         segs.append(sg)
             elif t == "CIRCLE":
                 c = v.dxf.center
                 if abs(v.dxf.get("extrusion", (0, 0, 1))[2] - 1) > 1e-6:
                     c = v.ocs().to_wcs(c)
                 circles.append((*tf.to_local(c[0], c[1]), v.dxf.radius * tf.scale, lay))
+    extract.wide = wide  # pipes drawn as wide polylines (segment, width in m)
     return segs, circles, texts
 
 
@@ -184,26 +200,41 @@ def _project(segs, angle, join_tol: float = 0.02):
 
 
 def _drop_centrelines(lines):
+    """Remove lines lying midway between two overlapping parallel lines (pipe centre lines). Lines are sorted by v;
+    neighbours are found by bisection, so the cost is ~n log n instead of n^3 on large drawings."""
+    import bisect
+    vs = [l[0] for l in lines]
     cl = set()
     for i, c in enumerate(lines):
-        for a in lines:
-            if a is c or a[0] >= c[0] or c[0] - a[0] > 0.5:
-                continue
-            for b in lines:
-                if b[0] <= c[0] or abs((b[0] - c[0]) - (c[0] - a[0])) > 0.004:
-                    continue
-                if min(a[2], b[2], c[2]) - max(a[1], b[1], c[1]) > 0.2:
+        lo = bisect.bisect_left(vs, c[0] - 0.5)
+        for j in range(lo, i):
+            a = lines[j]
+            if a[0] >= c[0]:
+                break
+            target = 2 * c[0] - a[0]
+            k0 = bisect.bisect_left(vs, target - 0.004)
+            k1 = bisect.bisect_right(vs, target + 0.004)
+            for k in range(k0, k1):
+                bb = lines[k]
+                if bb[0] > c[0] and min(a[2], bb[2], c[2]) - max(a[1], bb[1], c[1]) > 0.2:
                     cl.add(i)
+                    break
+            if i in cl:
+                break
     return [l for i, l in enumerate(lines) if i not in cl]
 
 
 def _runs_in_group(lines, angle, min_len=0.5):
+    import bisect
     out = []
     lines = _drop_centrelines([l for l in lines if not l[4]])  # closed polylines = buildings / supports / symbols
+    vs = [l[0] for l in lines]
+    max_sp = max(NPS_OD) + OD_TOL
     for i, a in enumerate(lines):
-        for b in lines[i + 1:]:
+        for j in range(i + 1, len(lines)):
+            b = lines[j]
             sp = b[0] - a[0]
-            if sp > max(NPS_OD) + OD_TOL:
+            if sp > max_sp:
                 break
             od, nps = _match_od(sp)
             if not od:
@@ -213,7 +244,8 @@ def _runs_in_group(lines, angle, min_len=0.5):
                 continue
             # a real parallel line between the two edges means they are not one pipe (small marks are ignored)
             lim = max(0.5, 0.25 * (ov1 - ov0))
-            between = any(a[0] < c[0] < b[0] and min(c[2], ov1) - max(c[1], ov0) > lim for c in lines)
+            k0, k1 = bisect.bisect_right(vs, a[0]), bisect.bisect_left(vs, b[0])
+            between = any(min(lines[k][2], ov1) - max(lines[k][1], ov0) > lim for k in range(k0, k1))
             if not between:
                 out.append(Run(angle, round((a[0] + b[0]) / 2, 4), round(ov0, 4), round(ov1, 4), od, nps, a[3]))
     return out
@@ -269,6 +301,14 @@ def recognise(doc, settings: CadSettings) -> Recognition:
     runs = []
     for ang, gsegs in _groups(segs).items():
         runs += _runs_in_group(_project(gsegs, ang), ang)
+    for sg, w in getattr(extract, "wide", []):  # wide-polyline pipes
+        od, nps = _match_od(w)
+        if not od:
+            od, nps = round(w, 4), f"OD {w:.3f} m"
+        ang = sg.angle
+        lines = _project([sg], ang)
+        v, u0, u1 = lines[0][0], lines[0][1], lines[0][2]
+        runs.append(Run(round(ang, 3), v, round(u0, 4), round(u1, 4), od, nps, sg.layer))
     runs, gaps = _merge(runs)
     from .cad import UNITS
     elev = parse_elevations(texts, UNITS.get(settings.units, 1.0))
