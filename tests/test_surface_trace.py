@@ -377,3 +377,18 @@ def test_real_drawing_trace(name, window, origin, tmp_path):
                for k, f in enumerate(found[:10])]
     res = K.export_all(s, str(tmp_path / "out"))
     assert res["ok"], res["checks"]
+
+
+def test_second_copy_never_shares_a_busy_port(tmp_path):
+    """An older copy still listening on the port must not answer for the new one (Windows SO_REUSEADDR trap)."""
+    from fgsuite.web.server import serve
+    a, _, url_a = serve(port=8851, workdir=str(tmp_path / "a"), open_browser=False, block=False)
+    try:
+        b, _, url_b = serve(port=8851, workdir=str(tmp_path / "b"), open_browser=False, block=False)
+        try:
+            assert url_a != url_b
+            assert a.server_address[1] != b.server_address[1]
+        finally:
+            b.shutdown(); b.server_close()
+    finally:
+        a.shutdown(); a.server_close()

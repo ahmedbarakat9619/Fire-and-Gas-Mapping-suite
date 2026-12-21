@@ -77,7 +77,7 @@ a{color:var(--acc2)}
 #closed{display:none;position:fixed;inset:0;background:#1f2933;color:#fff;z-index:20;align-items:center;justify-content:center;font-size:18px;text-align:center}
 </style></head><body>
 <div id="app">
-<header><b>F&G Mapping Suite</b><span class="sub">DXF &rarr; Detect3D (2D + 3D) &middot; local tool</span><span class="grow"></span>
+<header><b>F&G Mapping Suite</b><span class="sub">DXF &rarr; Detect3D (2D + 3D) &middot; local tool &middot; v4.1 (surface tracing)</span><span class="grow"></span>
 <span class="sub" id="hdrfile">no drawing</span><button onclick="undo()" title="Undo (Ctrl+Z)">&#8630; Undo</button><button onclick="redo()" title="Redo (Ctrl+Y)">&#8631; Redo</button>
 <button class="x" onclick="closeTool()" title="Save the session and stop the local tool">&#10005; Close tool</button></header>
 

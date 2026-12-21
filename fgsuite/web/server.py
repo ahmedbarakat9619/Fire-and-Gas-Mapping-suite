@@ -298,6 +298,25 @@ def make_handler(st: State):
     return H
 
 
+TOOL_VERSION = "4.1"
+
+
+class _Server(ThreadingHTTPServer):
+    """Never share a port with another (older) running copy of the tool.
+
+    HTTPServer sets SO_REUSEADDR, which on Windows lets a second server bind a port that is already listening;
+    the browser then talks to the old copy. Ask for exclusive use instead and move on to the next port."""
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        import socket
+        excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if excl is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
+        super().server_bind()
+
+
 def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = True, drawing: str | None = None,
           block: bool = True):
     st = State(workdir or os.path.join(os.path.expanduser("~"), "FG_Converter"))
@@ -306,7 +325,7 @@ def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = Tru
     srv = None
     for p in range(port, port + 20):
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", p), make_handler(st))
+            srv = _Server(("127.0.0.1", p), make_handler(st))
             port = p
             break
         except OSError:
@@ -315,7 +334,7 @@ def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = Tru
         raise SystemExit("No free port found.")
     st.server = srv
     url = f"http://127.0.0.1:{port}/"
-    print(f"F&G Mapping Suite - DXF -> Detect3D converter running at {url}  (Ctrl+C to stop)")
+    print(f"F&G Mapping Suite v{TOOL_VERSION} - DXF -> Detect3D converter running at {url}  (Ctrl+C to stop)")
     print(f"Work folder: {st.workdir}")
     if open_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
