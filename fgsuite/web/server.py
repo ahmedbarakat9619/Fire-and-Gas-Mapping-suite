@@ -37,6 +37,9 @@ class State:
         self.graphs = {}         # purpose -> (key, PlanarGraph, build seconds)
         self.server = None
         self.study = SY.Study(self.workdir)
+        self.study.drawing_state = self
+        self.progress = {"pct": 100, "msg": ""}  # of the drawing being opened (read by /api/progress)
+        self.export_sig = ""
         self.last_ping = time.time()
         self.app_mode = False    # launched as the desktop app: exit when the window has been closed for a while
         self.url = ""
@@ -79,6 +82,8 @@ class State:
                 "roles_all": K.ROLES, "role_help": K.ROLE_HELP, "units_all": list(K.C.UNITS),
                 "items": [self.item_json(it) for it in s.items], "leaks": [asdict(l) for l in s.leaks],
                 "zones": s.zones, "last_export": self.last_export, "classes": K.SURFACE_CLASSES, "modes": K.MODES,
+                "levels": s.levels, "issues": K.all_issues(s),
+                "export_stale": bool(self.last_export) and self.export_sig != K.signature(s),
                 "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR, "kinds": K.KINDS, "kind_help": K.KIND_HELP,
                 "version": TOOL_VERSION}
 
@@ -87,7 +92,11 @@ class State:
 
     # ------------------------------------------------------------------ actions
     def open(self, path: str):
-        self.s = K.open_drawing(path)
+        self.progress = {"pct": 1, "msg": "starting"}
+        try:
+            self.s = K.open_drawing(path, lambda pct, msg="": self.progress.update(pct=pct, msg=msg))
+        finally:
+            self.progress = {"pct": 100, "msg": ""}
         self.graphs = {}
         self.out_dir = self.default_out()
         self.last_export = None
@@ -152,6 +161,8 @@ def make_handler(st: State):
                     return self._study("GET", u.path, {})
                 if u.path == "/favicon.ico":
                     return self._send(204, b"", "image/x-icon")
+                if u.path == "/api/progress":
+                    return self._json(st.progress)
                 if u.path == "/api/state":
                     return self._json(st.summary())
                 if u.path == "/api/geometry":
@@ -332,11 +343,20 @@ def make_handler(st: State):
                                    for x in d.get("leaks", [])]
                     elif u.path == "/api/zones":
                         s.zones = d.get("zones", [])
+                    elif u.path == "/api/levels":
+                        s.levels = sorted(({"name": str(x["name"])[:40], "z": float(x["z"])}
+                                           for x in d.get("levels", [])), key=lambda x: x["z"])
+                    elif u.path == "/api/items/repair":
+                        ids = set(d.get("ids", []))
+                        done = [K.repair_item(s, it) for it in list(s.items) if it.id in ids]
+                        st.autosave()
+                        return self._json({**st.summary(), "repaired": [m for m in done if m]})
                     elif u.path == "/api/export":
                         if d.get("out_dir"):
                             st.out_dir = os.path.abspath(d["out_dir"])
                         res = K.export_all(s, st.out_dir)
                         st.last_export = res
+                        st.export_sig = K.signature(s)
                         out = st.summary()
                         out["export"] = res
                         return self._json(out)
@@ -354,7 +374,7 @@ def make_handler(st: State):
     return H
 
 
-TOOL_VERSION = "5.1"
+TOOL_VERSION = "6.0"
 
 
 class _Server(ThreadingHTTPServer):

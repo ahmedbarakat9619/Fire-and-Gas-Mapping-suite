@@ -14,6 +14,7 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from . import numbers as N
 from .cad import ANNOTATION_TYPES, CadSettings, entity_in_window, flatten, read
 
 NPS_OD = {0.0213: '1/2"', 0.0334: '1"', 0.0483: '1-1/2"', 0.0603: '2"', 0.0889: '3"', 0.1143: '4"', 0.1683: '6"',
@@ -272,26 +273,31 @@ def _merge(runs, gap_min=0.2, gap_max=2.5):
     return keep, gaps
 
 
+_VAL = r"[=:]?\s*(?:\(?\s*([+\-])\s*\)?)?\s*(" + N.NUM + ")" + N.UNIT
 ELEV_PATTERNS = [
-    ("grade", re.compile(r"\b(?:HPFS|FGL|HPP|TOG|GRADE)\b[^0-9+\-]*([+\-]?\d+(?:\.\d+)?)", re.I)),
-    ("cl", re.compile(r"\bC\.?\s?L\.?\s*EL\.?\s*([+\-]?\d+(?:\.\d+)?)", re.I)),
-    ("bop", re.compile(r"\bB\.?\s?O\.?\s?P\.?\s*(?:EL\.?)?\s*([+\-]?\d+(?:\.\d+)?)", re.I)),
-    ("top", re.compile(r"\bT\.?\s?O\.?\s?P\.?\s*(?:EL\.?)?\s*([+\-]?\d+(?:\.\d+)?)", re.I)),
-    ("el", re.compile(r"\bEL\.?\s*([+\-]?\d+(?:\.\d+)?)", re.I)),
+    ("grade", re.compile(r"\b(?:HPFS|FGL|HPP|TOG|GRADE)\b[^0-9+\-]*?" + _VAL, re.I)),
+    ("cl", re.compile(r"\bC\.?\s?L\.?\s*EL\.?\s*" + _VAL, re.I)),
+    ("bop", re.compile(r"\bB\.?\s?O\.?\s?P\.?\s*(?:EL\.?)?\s*" + _VAL, re.I)),
+    ("top", re.compile(r"\bT\.?\s?O\.?\s?P\.?\s*(?:EL\.?)?\s*" + _VAL, re.I)),
+    ("el", re.compile(r"\bEL\.?\s*" + _VAL, re.I)),
 ]
 
 
+def level_value(m, unit_scale: float) -> float:
+    """Metres from a match of a pattern built with ``_VAL`` (sign, number, unit)."""
+    v = N.level_metres(m.group(2), m.group(3), unit_scale)
+    return -v if m.group(1) == "-" else v
+
+
 def parse_elevations(texts, units_scale: float) -> list[Elevation]:
-    """Values above 50 are read in drawing units (usually mm), small values as metres."""
+    """Levels written on the drawing, in metres (unit suffix, decimal comma and Arabic digits understood)."""
     out = []
     for txt, x, y in texts:
-        t = " ".join(str(txt).split())
+        t = N.normalise(txt)
         for kind, rx in ELEV_PATTERNS:
             m = rx.search(t)
             if m:
-                v = float(m.group(1))
-                vm = v * units_scale if abs(v) > 50 else v
-                out.append(Elevation(kind, round(vm, 4), x, y, t))
+                out.append(Elevation(kind, round(level_value(m, units_scale), 4), x, y, t))
                 break
     return out
 

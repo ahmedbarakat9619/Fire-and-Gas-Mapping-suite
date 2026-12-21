@@ -81,9 +81,9 @@ class _Writer:
     def box(self, lo, hi, layer):
         X, Y, Z = (lo[0], hi[0]), (lo[1], hi[1]), (lo[2], hi[2])
         v = lambda i, j, k: (X[i], Y[j], Z[k])  # noqa: E731
-        for q in ((v(0, 0, 0), v(1, 0, 0), v(1, 1, 0), v(0, 1, 0)), (v(0, 0, 1), v(1, 0, 1), v(1, 1, 1), v(0, 1, 1)),
-                  (v(0, 0, 0), v(1, 0, 0), v(1, 0, 1), v(0, 0, 1)), (v(0, 1, 0), v(1, 1, 0), v(1, 1, 1), v(0, 1, 1)),
-                  (v(0, 0, 0), v(0, 1, 0), v(0, 1, 1), v(0, 0, 1)), (v(1, 0, 0), v(1, 1, 0), v(1, 1, 1), v(1, 0, 1))):
+        for q in ((v(0, 0, 0), v(0, 1, 0), v(1, 1, 0), v(1, 0, 0)), (v(0, 0, 1), v(1, 0, 1), v(1, 1, 1), v(0, 1, 1)),
+                  (v(0, 0, 0), v(1, 0, 0), v(1, 0, 1), v(0, 0, 1)), (v(0, 1, 0), v(0, 1, 1), v(1, 1, 1), v(1, 1, 0)),
+                  (v(0, 0, 0), v(0, 0, 1), v(0, 1, 1), v(0, 1, 0)), (v(1, 0, 0), v(1, 1, 0), v(1, 1, 1), v(1, 0, 1))):
             self.face(q, layer)
 
     def cyl(self, p1, p2, r, layer, n=16):
@@ -101,8 +101,34 @@ class _Writer:
         for k in range(n):
             t0, t1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
             self.face((ring(p1, t0), ring(p1, t1), ring(p2, t1), ring(p2, t0)), layer)
-            self.face((tuple(p1), ring(p1, t0), ring(p1, t1), ring(p1, t1)), layer)
+            self.face((tuple(p1), ring(p1, t1), ring(p1, t0), ring(p1, t0)), layer)
             self.face((tuple(p2), ring(p2, t0), ring(p2, t1), ring(p2, t1)), layer)
+
+
+    def obstacle(self, o, layer):
+        """Real shape of an obstacle that came from the drawing (the CAD-tool box table keeps its bounding box)."""
+        from . import shapes as SH
+        from . import surface_graph as SG
+        from .occlusion import Prism, Tube, obstacle_solid
+        sd, F = obstacle_solid(o), []
+        if isinstance(sd, Tube):
+            return self.cyl(tuple(map(float, sd.a)), tuple(map(float, sd.b)), sd.r, layer)
+        if o.shape == "sphere":
+            SH.sphere_faces(tuple(map(float, sd.c)), float(min(sd.h)), F)
+        elif isinstance(sd, Prism):
+            rings = [[(float(x), float(y)) for x, y in r] for r in sd.rings]
+            for k, r in enumerate(rings):
+                if (SG.area(r) < 0) != (k > 0):
+                    r = r[::-1]
+                for a, b in zip(r, r[1:] + r[:1]):
+                    F.append(((*a, o.z0), (*b, o.z0), (*b, o.z1), (*a, o.z1)))
+            for t in SG.triangulate(rings[0], rings[1:]):
+                F.append(tuple((*p[:2], o.z1) for p in t))
+                F.append(tuple((*p[:2], o.z0) for p in t[::-1]))
+        else:
+            return self.box((o.x, o.y, o.z0), (o.x + o.length, o.y + o.width, o.z1), layer)
+        for f in F:
+            self.face(f if len(f) == 4 else (*f, f[-1]), layer)
 
 
 def build_items(project, include_equipment: bool = True) -> list[dict]:
@@ -126,7 +152,7 @@ def build_items(project, include_equipment: bool = True) -> list[dict]:
                           "p2": (e.x + e.length, e.y + e.width, e.elevation + e.height)})
         for o in project.obstacles:
             items.append({"name": o.name, "shape": "box", "layer": "D3D_OBSTRUCTIONS", "p1": (o.x, o.y, o.z0),
-                          "p2": (o.x + o.length, o.y + o.width, o.z1)})
+                          "p2": (o.x + o.length, o.y + o.width, o.z1), "real": o if o.shape != "box" else None})
     return items
 
 
@@ -134,7 +160,9 @@ def write_3d_dxf(project, path: str, include_equipment: bool = True) -> dict:
     w = _Writer()
     items = build_items(project, include_equipment)
     for it in items:
-        if it["shape"] == "cyl":
+        if it.get("real") is not None:
+            w.obstacle(it["real"], it["layer"])
+        elif it["shape"] == "cyl":
             w.cyl(it["p1"], it["p2"], it["r"], it["layer"])
         else:
             w.box(it["p1"], it["p2"], it["layer"])

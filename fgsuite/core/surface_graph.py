@@ -223,6 +223,55 @@ def _bridge(outer, hole):
     return outer[:pick + 1] + ring + outer[pick:]
 
 
+def self_crossing(pts):
+    """First pair of edges (i, j) of a closed outline that cross, or None."""
+    n = len(pts)
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            if _segs_cross(a, b, pts[j], pts[(j + 1) % n]):
+                return i, j
+    return None
+
+
+def untangle(pts) -> list:
+    """Simple outlines (no crossing) that cover the same area as a self-crossing / self-touching one."""
+    P = [tuple(map(float, p)) for p in simplify(pts)]
+    if len(P) < 3:
+        return []
+    x0, y0, x1, y1 = bbox(P)
+    tol = max(math.hypot(x1 - x0, y1 - y0) * 1e-7, 1e-7)
+    g = PlanarGraph([[*P[i], *P[(i + 1) % len(P)]] for i in range(len(P))], snap=tol, gap=0.0, close_gaps=False)
+    out = []
+    for f in range(g.n_faces):
+        if g.face_area[f] <= tol:
+            continue
+        ring = simplify([tuple(map(float, g.nodes[g.he_org[h]])) for h in g.face_ring(f)], tol=tol)
+        tris = triangulate(ring) if len(ring) >= 3 else []
+        if not tris:
+            continue
+        t = max(tris, key=lambda t: abs(area(t)))
+        cx, cy = sum(p[0] for p in t) / 3, sum(p[1] for p in t) / 3
+        if winding(cx, cy, P) != 0:
+            out.append([[round(p[0], 4), round(p[1], 4)] for p in ring])
+    return out
+
+
+def winding(x, y, pts) -> int:
+    """How many times the outline goes around the point."""
+    w, n = 0, len(pts)
+    for i in range(n):
+        (x1, y1), (x2, y2) = pts[i][:2], pts[(i + 1) % n][:2]
+        c = (x2 - x1) * (y - y1) - (x - x1) * (y2 - y1)
+        if y1 <= y < y2 and c > 0:
+            w += 1
+        elif y2 <= y < y1 and c < 0:
+            w -= 1
+    return w
+
+
 def triangulate(outer, holes=()):
     """Triangles (list of 3 points) of a polygon with optional holes (any orientation in)."""
     O = [tuple(p) for p in simplify(outer)]

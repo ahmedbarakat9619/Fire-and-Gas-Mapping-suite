@@ -153,10 +153,10 @@ def tube_faces(path, r: float, F: list, n: int = 16, caps: bool = True):
         for k in range(n):
             k2 = (k + 1) % n
             F.append((A[k], A[k2], B[k2], B[k]))
-    if caps:
-        for ring, p in ((rings[0], P[0]), (rings[-1], P[-1])):
-            for k in range(n):
-                F.append((p, ring[k], ring[(k + 1) % n]))
+    if caps:  # both caps face outwards (the rings run counter-clockwise seen along the path)
+        for k in range(n):
+            F.append((P[0], rings[0][(k + 1) % n], rings[0][k]))
+            F.append((P[-1], rings[-1][k], rings[-1][(k + 1) % n]))
 
 
 def _rot(v, k, ang):

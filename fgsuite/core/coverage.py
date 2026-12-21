@@ -19,6 +19,7 @@ import numpy as np
 
 from .design_basis import zone_basis
 from .model import Detector, Project, Zone
+from .occlusion import Solids, project_solids
 
 FIRE_KINDS = ("flame",)
 GAS_KINDS = ("point_gas", "opgd")
@@ -75,47 +76,7 @@ class CoverageResult:
 
 
 # ---------------------------------------------------------------------------- geometry
-def _boxes(project: Project, zone: Zone):
-    """Solid boxes (equipment + obstacles) as arrays (M,3) lo/hi, used for line of sight."""
-    lo, hi = [], []
-    for e in project.zone_equipment(zone.id):
-        if not getattr(e, "solid", True):
-            continue
-        lo.append((e.x, e.y, e.elevation))
-        hi.append((e.x + e.length, e.y + e.width, e.elevation + e.height))
-
-    def touches(a0, b0, a1, b1):
-        return not (a1[0] < zone.x0 or a0[0] > zone.x1 or a1[1] < zone.y0 or a0[1] > zone.y1)
-    for r in getattr(project, "pipe_runs", []):  # pipes block flame-detector views (axis-aligned bounding box)
-        if not r.include:
-            continue
-        rr = r.od / 2
-        a0 = (min(r.x1, r.x2) - rr, min(r.y1, r.y2) - rr, min(r.z1, r.z2) - rr)
-        a1 = (max(r.x1, r.x2) + rr, max(r.y1, r.y2) + rr, max(r.z1, r.z2) + rr)
-        horizontal_diag = abs(r.x1 - r.x2) > 1e-6 and abs(r.y1 - r.y2) > 1e-6
-        if touches(a0, None, a1, None) and not horizontal_diag:  # slanted runs would make huge boxes: skipped
-            lo.append(a0)
-            hi.append(a1)
-    for f in getattr(project, "fittings", []):
-        if not f.include:
-            continue
-        a0 = (f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2)
-        a1 = (f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)
-        if touches(a0, None, a1, None):
-            lo.append(a0)
-            hi.append(a1)
-    for o in project.obstacles:
-        # include obstacles intersecting the zone
-        if o.x > zone.x1 or o.x + o.length < zone.x0 or o.y > zone.y1 or o.y + o.width < zone.y0:
-            continue
-        lo.append((o.x, o.y, o.z0))
-        hi.append((o.x + o.length, o.y + o.width, o.z1))
-    if not lo:
-        return np.zeros((0, 3)), np.zeros((0, 3))
-    return np.array(lo, float), np.array(hi, float)
-
-
-def build_grid(project: Project, zone: Zone, res: float | None = None) -> Grid:
+def build_grid(project: Project, zone: Zone, res: float | None = None, solids: Solids | None = None) -> Grid:
     res = res or project.grid_res_m or 1.0
     xs = np.arange(zone.x0 + res / 2, zone.x1, res)
     ys = np.arange(zone.y0 + res / 2, zone.y1, res)
@@ -140,34 +101,11 @@ def build_grid(project: Project, zone: Zone, res: float | None = None) -> Grid:
     for n in project.zone_null_zones(zone.id):  # excluded volumes
         graded &= ~((pts[:, 0] >= n.x0) & (pts[:, 0] <= n.x1) & (pts[:, 1] >= n.y0) & (pts[:, 1] <= n.y1) &
                     (pts[:, 2] >= n.z0) & (pts[:, 2] <= n.z1))
-    lo, hi = _boxes(project, zone)
-    for b in range(len(lo)):  # a hazard cannot be centred inside steel
-        inside = np.all((pts > lo[b]) & (pts < hi[b]), axis=1)
-        graded &= ~inside
+    graded &= ~(solids or project_solids(project)).inside(pts)  # a hazard cannot be centred inside steel
     return Grid(xs, ys, zs, pts, graded, (len(zs), len(ys), len(xs)))
 
 
-def _segment_blocked(p0: np.ndarray, pts: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
-    """True where the segment p0->pts intersects any box (slab method, vectorised over pts)."""
-    blocked = np.zeros(len(pts), bool)
-    if len(lo) == 0:
-        return blocked
-    d = pts - p0
-    with np.errstate(divide="ignore", invalid="ignore"):
-        inv = 1.0 / d
-    for b in range(len(lo)):
-        # skip boxes containing the detector itself (detector mounted on structure)
-        if np.all(p0 >= lo[b]) and np.all(p0 <= hi[b]):
-            continue
-        t1 = (lo[b] - p0) * inv
-        t2 = (hi[b] - p0) * inv
-        tmin = np.nanmax(np.minimum(t1, t2), axis=1)
-        tmax = np.nanmin(np.maximum(t1, t2), axis=1)
-        blocked |= (tmax >= np.maximum(tmin, 1e-6)) & (tmin < 1.0 - 1e-6)
-    return blocked
-
-
-def flame_sees(det: Detector, pts: np.ndarray, range_factor: float, lo, hi) -> np.ndarray:
+def flame_sees(det: Detector, pts: np.ndarray, range_factor: float, solids: Solids) -> np.ndarray:
     p0 = np.array([det.x, det.y, det.z], float)
     v = pts - p0
     pan, tilt = np.radians(det.pan_deg), np.radians(det.tilt_deg)
@@ -185,7 +123,7 @@ def flame_sees(det: Detector, pts: np.ndarray, range_factor: float, lo, hi) -> n
     ok = in_cone & (dist <= rng)
     if ok.any():
         idx = np.where(ok)[0]
-        ok[idx] = ~_segment_blocked(p0, pts[idx], lo, hi)
+        ok[idx] = ~solids.blocked(p0, pts[idx])
     return ok
 
 
@@ -215,13 +153,11 @@ def opgd_sees(det: Detector, pts: np.ndarray, cloud_d: float, setpoint_lelm: flo
 
 
 def detector_mask(project: Project, zone: Zone, det: Detector, hazard: str, pts: np.ndarray,
-                  lo=None, hi=None) -> np.ndarray:
+                  solids: Solids | None = None) -> np.ndarray:
     b = zone_basis(project, zone)
     ph = project.philosophy
     if hazard == "fire" and det.kind == "flame":
-        if lo is None:
-            lo, hi = _boxes(project, zone)
-        return flame_sees(det, pts, b.fire_range_factor, lo, hi)
+        return flame_sees(det, pts, b.fire_range_factor, solids if solids is not None else project_solids(project))
     if hazard == "gas" and det.kind == "point_gas":
         return point_sees(det, pts, b.gas_cloud_m)
     if hazard == "gas" and det.kind == "opgd":
@@ -253,6 +189,7 @@ def leak_source_visibility(project: Project) -> list[tuple]:
     """Screening equivalent of Detect3D cone targets: for each confirmed leak source, the flame detectors that see a
     point 0.5 m above it (mid-height of a 1 m pool-fire cone) - returns [(LeakSource, [detector tags])]."""
     out = []
+    solids = project_solids(project)
     for s in project.leak_sources:
         if not s.confirmed:
             continue
@@ -261,24 +198,23 @@ def leak_source_visibility(project: Project) -> list[tuple]:
         if z is None:
             out.append((s, []))
             continue
-        lo, hi = _boxes(project, z)
         rf = zone_basis(project, z).fire_range_factor
         pt = np.array([[s.x, s.y, s.z + 0.5]], float)
-        seen = [d.tag for d in project.detectors if d.kind == "flame" and flame_sees(d, pt, rf, lo, hi)[0]]
+        seen = [d.tag for d in project.detectors if d.kind == "flame" and flame_sees(d, pt, rf, solids)[0]]
         out.append((s, seen))
     return out
 
 
 def compute(project: Project, zone: Zone, hazard: str, res: float | None = None,
             grid: Grid | None = None) -> CoverageResult:
-    grid = grid or build_grid(project, zone, res)
-    lo, hi = _boxes(project, zone)
+    solids = project_solids(project)
+    grid = grid or build_grid(project, zone, res, solids)
     counts = np.zeros(len(grid.pts), np.int16)
     per = {}
     g = grid.graded
     ng = max(int(g.sum()), 1)
     for d in zone_detectors_for(project, zone, hazard):
-        m = detector_mask(project, zone, d, hazard, grid.pts, lo, hi)
+        m = detector_mask(project, zone, d, hazard, grid.pts, solids)
         counts += m.astype(np.int16)
         per[d.tag or d.id] = float((m & g).sum()) / ng
     cg = counts[g]

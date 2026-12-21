@@ -15,7 +15,8 @@ from dataclasses import replace
 import numpy as np
 
 from . import refdata as R
-from .coverage import _boxes, build_grid, detector_mask, zone_detectors_for
+from .coverage import build_grid, detector_mask, zone_detectors_for
+from .occlusion import project_solids
 from .model import Detector, Project, Zone
 
 
@@ -61,14 +62,14 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     n = len(pts)
     if n == 0:
         return [], []
-    lo, hi = _boxes(project, zone)
+    solids = project_solids(project)
     counts = np.zeros(n, np.int16)
     for d in zone_detectors_for(project, zone, hazard):
-        counts += detector_mask(project, zone, d, hazard, pts, lo, hi)
+        counts += detector_mask(project, zone, d, hazard, pts, solids)
     cands = _candidates(project, zone, hazard, template, spacing)
     masks = []
     for i, c in enumerate(cands):
-        masks.append(detector_mask(project, zone, c, hazard, pts, lo, hi))
+        masks.append(detector_mask(project, zone, c, hazard, pts, solids))
         if progress and i % 25 == 0:
             progress(int(60 * i / max(len(cands), 1)))
     masks = np.array(masks, bool) if masks else np.zeros((0, n), bool)

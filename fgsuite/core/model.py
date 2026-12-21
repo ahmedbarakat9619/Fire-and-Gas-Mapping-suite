@@ -243,6 +243,13 @@ class Obstacle:
     width: float = 2.0
     z0: float = 0.0
     z1: float = 3.0
+    # real shape inside the box (fractions 0..1 of the box, so it follows when the box is moved / resized);
+    # shape "box" and no rings = old projects: the box itself
+    shape: str = "box"  # box | prism (rings) | sphere (inscribed) | tube (axis + r)
+    rings: list = field(default_factory=list)  # prism: [outline, hole, ...] each [[fx, fy], ...]
+    axis: list = field(default_factory=list)   # tube: [[fx, fy, fz], [fx, fy, fz]]
+    r: float = 0.0                             # tube: outside radius (m)
+    blocks: bool = True                        # False: open item (grating, fence) - does not stop the detector view
 
 
 @dataclass

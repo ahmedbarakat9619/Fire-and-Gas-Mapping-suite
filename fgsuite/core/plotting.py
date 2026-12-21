@@ -6,11 +6,13 @@ import os
 
 import numpy as np
 from matplotlib.colors import ListedColormap
-from matplotlib.patches import Polygon, Rectangle
+from matplotlib.patches import PathPatch, Polygon, Rectangle
+from matplotlib.path import Path
 
 from .coverage import CoverageResult
 from .design_basis import zone_basis
 from .model import Project, Zone
+from .occlusion import outline_rings
 
 # ISA Fig D.4 convention: red = not covered, yellow = 1 detector, green = >= 2 detectors
 COV_CMAP = ListedColormap(["#d7263d", "#f6c90e", "#2e933c"])
@@ -70,8 +72,13 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
     for o in project.obstacles:
         if zone and (o.x > zone.x1 or o.x + o.length < zone.x0 or o.y > zone.y1 or o.y + o.width < zone.y0):
             continue
-        ax.add_patch(Rectangle((o.x, o.y), o.length, o.width, fc="#495057", ec="black", hatch="///", lw=0.6,
-                               alpha=0.8, zorder=4))
+        kw = dict(fc="#495057", ec="black", hatch="///", lw=0.6, alpha=0.8, zorder=4)
+        rings = outline_rings(o)
+        if rings:
+            codes = [c for r in rings for c in [Path.MOVETO] + [Path.LINETO] * (len(r) - 1) + [Path.CLOSEPOLY]]
+            ax.add_patch(PathPatch(Path([p for r in rings for p in [*r, r[0]]], codes), **kw))
+        else:
+            ax.add_patch(Rectangle((o.x, o.y), o.length, o.width, **kw))
     for n in project.null_zones:
         if zone and n.parent_id != zone.id:
             continue

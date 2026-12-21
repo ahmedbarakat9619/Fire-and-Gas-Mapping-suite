@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field
 import ezdxf
 
 from . import cad as C
+from . import numbers as N
 from . import piping as P
 from . import shapes as SH
 from . import surface_graph as SG
@@ -149,6 +150,8 @@ class Item:
     bend: float = 0.0
     group: str = ""          # items of one configuration move / select / hide together
     outline: list = field(default_factory=list)  # traced outline kept when the shape is changed (to go back)
+    occlude: bool = True     # False: open item (grating, fence, open rack) - modelled, but detectors see through it
+    lock: bool = False       # cannot be selected / changed on the canvas until unlocked
 
     @classmethod
     def from_dict(cls, d):
@@ -214,7 +217,8 @@ class Session:
     defaults: dict = field(default_factory=lambda: asdict(Defaults()))
     items: list = field(default_factory=list)         # list[Item]
     leaks: list = field(default_factory=list)         # list[Leak]
-    zones: list = field(default_factory=list)         # optional [{name,x0,y0,x1,y1}]
+    zones: list = field(default_factory=list)         # [{id,name,kind: zone|null,x0,y0,x1,y1,z0,z1,hazards}]
+    levels: list = field(default_factory=list)        # named work levels [{name, z}]
     info: dict = field(default_factory=dict)
 
     # ------------------------------------------------------------------ persistence
@@ -225,7 +229,7 @@ class Session:
     @classmethod
     def from_json(cls, d: dict) -> "Session":
         s = cls()
-        for k in ("source", "name", "settings", "roles", "defaults", "zones", "info"):
+        for k in ("source", "name", "settings", "roles", "defaults", "zones", "levels", "info"):
             if k in d:
                 setattr(s, k, d[k])
         s.items = [Item.from_dict(x) for x in d.get("items", [])]
@@ -233,8 +237,11 @@ class Session:
         return s
 
     def save(self, path: str):
-        with open(path, "w", encoding="utf8") as fh:
+        """Written to a side file first: a crash or a full disk never leaves a half-written session."""
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf8") as fh:
             json.dump(self.to_json(), fh, indent=1)
+        os.replace(tmp, path)
         return path
 
     @classmethod
@@ -258,16 +265,32 @@ class Session:
 
 
 # ============================================================================ open
-def open_drawing(path: str) -> Session:
-    doc = C.read(path)
-    info = C.inspect(doc)
+def open_drawing(path: str, progress=None) -> Session:
+    idx = C.get_index(os.path.abspath(path), progress)
+    info = idx.info
     s = Session(source=os.path.abspath(path), name=os.path.splitext(os.path.basename(path))[0])
     s.settings = C.CadSettings(source=s.source, units=info.suggested_units).to_dict()
-    layers = sorted(info.layers)
-    s.roles = {l: guess_role(l) for l in layers}
+    count = {}
+    for l in idx.layers:
+        count[str(l)] = count.get(str(l), 0) + 1
+    for t in idx.texts:
+        count[t[5]] = count.get(t[5], 0) + 1
+    hidden = idx.frozen | idx.off
+    names = sorted(set(info.layers) | set(count))
+    s.roles = {l: "hide" if l.lower() in hidden or l.endswith(C.HATCH_SUFFIX) else guess_role(l) for l in names}
+    warn = idx.warnings()
+    x0, y0, x1, y1 = *info.extmin, *info.extmax
+    k = C.UNITS[info.suggested_units]
+    if max(abs(x0), abs(y0), abs(x1), abs(y1)) * k > C.FAR_ORIGIN_M + max(x1 - x0, y1 - y0) * k:
+        # plant / UTM coordinates: work near 0,0 (3D cards and rounding need it); exports go back exactly
+        step = 10 / k
+        s.settings["origin_x"], s.settings["origin_y"] = math.floor(x0 / step) * step, math.floor(y0 / step) * step
+        warn.append({"code": "origin", "level": "info", "names": [],
+                     "text": f"The drawing is far from 0,0 (plant / UTM coordinates): the local origin was put at "
+                             f"{s.settings['origin_x']:.3f}, {s.settings['origin_y']:.3f}. Pick another one any time."})
     s.info = {"insunits": info.insunits, "extmin": list(info.extmin), "extmax": list(info.extmax),
-              "n_entities": info.n_entities, "layers": info.layers, "suggested_units": info.suggested_units,
-              "units_reason": info.units_reason, "dxfversion": doc.dxfversion}
+              "n_entities": info.n_entities, "layers": count or info.layers, "suggested_units": info.suggested_units,
+              "units_reason": info.units_reason, "dxfversion": idx.doc.dxfversion, "warnings": warn}
     return s
 
 
@@ -582,9 +605,8 @@ def _loops(loose, tol=0.01, max_len=40):
     return loops
 
 
-_H_RX = [(re.compile(r"\b(?:H|HT|HEIGHT)\s*[=:]?\s*([+]?\d+(?:\.\d+)?)", re.I), "height"),
-         (re.compile(r"\b(?:T\.?O\.?S\.?|TOP\s*(?:OF\s*\w+\s*)?EL\.?|T\.?O\.?C\.?)\s*[=:+]?\s*([+]?\d+(?:\.\d+)?)", re.I),
-          "top")]
+_H_RX = [(re.compile(r"\b(?:HEIGHT|HT|H)\s*" + P._VAL, re.I), "height"),
+         (re.compile(r"\b(?:T\.?O\.?S\.?|TOP\s*(?:OF\s*\w+\s*)?EL\.?|T\.?O\.?C\.?)\s*" + P._VAL, re.I), "top")]
 
 
 def _height_from_text(texts, pts, default_h, unit_scale):
@@ -592,12 +614,11 @@ def _height_from_text(texts, pts, default_h, unit_scale):
     for txt, x, y in texts:
         if not (bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]) or not _pip(x, y, pts):
             continue
-        t = " ".join(str(txt).split())
+        t = N.normalise(txt)
         for rx, kind in _H_RX:
             m = rx.search(t)
             if m:
-                v = float(m.group(1))
-                v = v * unit_scale if v > 50 else v
+                v = P.level_value(m, unit_scale)
                 if 0.1 <= v <= 60:
                     return v, f"height from text '{t}'"
     return default_h, f"default height {default_h} m - CHECK"
@@ -632,7 +653,18 @@ def viewer_geometry(s: Session, limit: int = 60000, ndp: int = 3) -> dict:
         x0, y0, x1, y1 = st.window
         corners = [tf.to_local(x, y) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
         win = [[round(a, ndp), round(b, ndp)] for a, b in corners]
-    return {"layers": layers, "polys": out, "window": win, "truncated": int(m.sum()) > limit}
+    circles = []  # centres / quadrants for the snaps: [cx, cy, r, 1 = full circle | 0 = arc]
+    k = tf.scale
+    cand = [(*idx.circles[i], 1) for i in ids if idx.circles[i] is not None] + \
+           [(a[0], a[1], a[2], 0) for a in idx.arcs if str(a[3]).lower() not in hide]
+    for cx, cy, r, full in cand[:20000]:
+        lx, ly = tf.to_local(cx, cy)
+        circles.append([round(lx, 4), round(ly, 4), round(r * k, 4), full])
+    b = np.array([[*idx.info.extmin, *idx.info.extmax]], float)[0]  # core of the drawing (stray items left out)
+    co = [tf.to_local(x, y) for x, y in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3]))]
+    ext = [min(p[0] for p in co), min(p[1] for p in co), max(p[0] for p in co), max(p[1] for p in co)]
+    return {"layers": layers, "polys": out, "window": win, "truncated": int(m.sum()) > limit, "circles": circles,
+            "extents": [round(v, 3) for v in ext], "colors": C.layer_colors(idx.doc)}
 
 
 # ============================================================================ surface tracing
@@ -729,20 +761,18 @@ def pick_entity(s: Session, x: float, y: float, r: float):
 
 def parse_level_text(text: str, unit_scale: float):
     """'EL +1.200' / 'TOS 2500' / 'H=3000' / 'CL EL 1162' / 'B.O.P' / 'T.O.P' -> {'kind', 'value' (m), 'text'}."""
-    t = " ".join(str(text).split())
+    t = N.normalise(text)
     for rx, kind in _H_RX:
         m = rx.search(t)
         if m:
-            v = float(m.group(1))
-            return {"kind": "height" if kind == "height" else "tos", "value": round(v * unit_scale if abs(v) > 50
-                                                                                      else v, 4), "text": t}
+            return {"kind": "height" if kind == "height" else "tos", "value": round(P.level_value(m, unit_scale), 4),
+                    "text": t}
     el = P.parse_elevations([(t, 0.0, 0.0)], unit_scale)
     if el:
         return {"kind": el[0].kind, "value": el[0].value_m, "text": t}
-    m = re.fullmatch(r"[+\-]?\d+(?:\.\d+)?", t.replace(" ", ""))
+    m = re.fullmatch(P._VAL, t)
     if m:
-        v = float(t.replace(" ", ""))
-        return {"kind": "number", "value": round(v * unit_scale if abs(v) > 50 else v, 4), "text": t}
+        return {"kind": "number", "value": round(P.level_value(m, unit_scale), 4), "text": t}
     return None
 
 
@@ -760,7 +790,8 @@ def local_texts(s: Session, limit: int = 8000):
         if w and not (min(w[0], w[2]) <= x <= max(w[0], w[2]) and min(w[1], w[3]) <= y <= max(w[1], w[3])):
             continue
         lx, ly = tf.to_local(x, y)
-        out.append([txt, round(lx, 3), round(ly, 3), round(h * tf.scale, 4), round(rot - tf.rot_deg, 2)])
+        out.append([txt, round(lx, 3), round(ly, 3), round(h * tf.scale, 4),
+                    round(tf.angle_to_local(rot), 2)])
         if len(out) >= limit:
             break
     return out
@@ -873,26 +904,45 @@ def set_rotation(s: Session, rot_deg: float):
 
 
 def _shift_study(s, dx, dy):
-    for it in s.items:
-        it.x1 += dx; it.x2 += dx; it.x += dx; it.y1 += dy; it.y2 += dy; it.y += dy  # noqa: E702
-        it.pts = [[p[0] + dx, p[1] + dy] for p in it.pts]
-        it.closures = [[c[0] + dx, c[1] + dy, c[2] + dx, c[3] + dy] for c in it.closures]
-    for lk in s.leaks:
-        lk.x += dx; lk.y += dy  # noqa: E702
-    for z in s.zones:
-        z["x0"] += dx; z["x1"] += dx; z["y0"] += dy; z["y1"] += dy  # noqa: E702
+    _transform_study(s, lambda x, y: (x + dx, y + dy))
 
 
 def _remap_study(s, old, new):
-    f = lambda x, y: new.to_local(*old.to_drawing(x, y))  # noqa: E731
-    k = new.scale / old.scale
+    """Keep the study on the drawing when units / rotation change."""
+    _transform_study(s, lambda x, y: new.to_local(*old.to_drawing(x, y)), new.scale / old.scale,
+                     new.rot_deg - old.rot_deg)
+
+
+def _transform_study(s, f, k=1.0, rot=0.0):
     for it in s.items:
-        it.x1, it.y1 = f(it.x1, it.y1); it.x2, it.y2 = f(it.x2, it.y2); it.x, it.y = f(it.x, it.y)  # noqa: E702
-        it.pts = [list(f(*p)) for p in it.pts]
-        it.closures = [[*f(c[0], c[1]), *f(c[2], c[3])] for c in it.closures]
-        it.od *= k; it.r *= k; it.lx *= k; it.ly *= k  # noqa: E702
+        transform_item(it, f, k, rot)
     for lk in s.leaks:
-        lk.x, lk.y = f(lk.x, lk.y)
+        lk.x, lk.y = (round(v, 4) for v in f(lk.x, lk.y))
+    for z in s.zones:  # zones are axis-aligned: the box around the moved corners
+        c = [f(x, y) for x in (z["x0"], z["x1"]) for y in (z["y0"], z["y1"])]
+        z["x0"], z["x1"] = min(p[0] for p in c), max(p[0] for p in c)
+        z["y0"], z["y1"] = min(p[1] for p in c), max(p[1] for p in c)
+
+
+def transform_item(it: Item, f, k: float = 1.0, rot: float = 0.0):
+    """Every plan coordinate of an item through ``f(x, y)``; plan sizes x ``k``. Heights are typed metres: kept.
+
+    The ONE place that knows which fields hold coordinates (frame changes, move, rotate)."""
+    def F(x, y):
+        p = f(x, y)
+        return round(p[0], 4), round(p[1], 4)
+    it.x1, it.y1 = F(it.x1, it.y1)
+    it.x2, it.y2 = F(it.x2, it.y2)
+    it.x, it.y = F(it.x, it.y)
+    it.pts = [list(F(p[0], p[1])) for p in it.pts]
+    it.outline = [list(F(p[0], p[1])) for p in it.outline]
+    it.path = [[*F(p[0], p[1]), round(p[2] if len(p) > 2 else it.z, 4)] for p in it.path]
+    it.closures = [[*F(c[0], c[1]), *F(c[2], c[3])] for c in it.closures]
+    if k != 1.0:
+        for n in ("od", "r", "lx", "ly", "bend"):
+            setattr(it, n, getattr(it, n) * k)
+    if it.kind == "valve" and abs(math.sin(math.radians(rot))) > 0.7:
+        it.lx, it.ly = it.ly, it.lx
 
 
 # ============================================================================ export
@@ -1006,6 +1056,7 @@ def surface_mesh(s: Session) -> list:
 
     Surfaces: walls + lids; a 'raise' / 'hole' child cuts its outline out of the parent's lids (no two lids on the
     same area at the same height); a 'stack' child has no bottom lid (it sits on the parent's top lid).
+    Every face is wound counter-clockwise seen from outside the solid (normals point outwards).
     """
     out = []
     items = [it for it in s.items if _exported(it)]
@@ -1014,17 +1065,19 @@ def surface_mesh(s: Session) -> list:
         if it.parent and it.mode in ("raise", "hole") and it.kind == "prism":
             kids.setdefault(it.parent, []).append(it)
 
-    def walls(pts, z0, z1, F):
+    def walls(pts, z0, z1, F, inward=False):
         if z1 - z0 <= 1e-9:
             return
         n = len(pts)
+        if (SG.area(pts) < 0) != inward:  # counter-clockwise ring -> outward walls
+            pts = pts[::-1]
         for i in range(n):
             a, b = pts[i], pts[(i + 1) % n]
             F.append(((a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1)))
 
-    def lid(pts, holes, z, F):
-        for t in SG.triangulate(pts, holes):
-            F.append(tuple((p[0], p[1], z) for p in t))
+    def lid(pts, holes, z, F, up=True):
+        for t in SG.triangulate(pts, holes):  # counter-clockwise triangles
+            F.append(tuple((p[0], p[1], z) for p in (t if up else t[::-1])))
     for it in items:
         F = []
         lay = layer_for(it.cls)
@@ -1038,7 +1091,7 @@ def surface_mesh(s: Session) -> list:
             r = [(it.x - it.lx / 2, it.y - it.ly / 2), (it.x + it.lx / 2, it.y - it.ly / 2),
                  (it.x + it.lx / 2, it.y + it.ly / 2), (it.x - it.lx / 2, it.y + it.ly / 2)]
             walls(r, it.z - it.lz / 2, it.z + it.lz / 2, F)
-            lid(r, (), it.z - it.lz / 2, F)
+            lid(r, (), it.z - it.lz / 2, F, up=False)
             lid(r, (), it.z + it.lz / 2, F)
         elif it.kind == "vcyl":
             _cyl_faces((it.x, it.y, it.z0), (it.x, it.y, it.z1), it.r, F, n=24)
@@ -1048,25 +1101,117 @@ def surface_mesh(s: Session) -> list:
                 continue
             if it.mode == "hole":
                 top = it.z1
-                walls(pts, it.z0, top, F)
+                walls(pts, it.z0, top, F, inward=True)
                 lid(pts, (), it.z0, F)
             else:
                 if it.z1 <= it.z0:
                     continue
                 ch = kids.get(it.id, [])
                 holes = [[tuple(p) for p in c.pts] for c in ch]
+                if not ch and SG.self_crossing(pts):  # reported by item_issues; still a valid solid meanwhile
+                    for q in SG.untangle(pts):
+                        q = [tuple(p) for p in q]
+                        walls(q, it.z0, it.z1, F)
+                        lid(q, (), it.z1, F)
+                        lid(q, (), it.z0, F, up=False)
+                    out.append({"id": it.id, "cls": it.cls, "layer": lay, "faces": F})
+                    continue
                 walls(pts, it.z0, it.z1, F)
                 for c in ch:  # step walls where a lowered part meets this surface
                     if c.mode == "raise" and c.z1 < it.z1 - 1e-9:
-                        walls([tuple(p) for p in c.pts], max(c.z1, it.z0), it.z1, F)
+                        walls([tuple(p) for p in c.pts], max(c.z1, it.z0), it.z1, F, inward=True)
                 lid(pts, holes, it.z1, F)
                 if it.mode != "stack":
-                    lid(pts, holes, it.z0, F)
+                    lid(pts, holes, it.z0, F, up=False)
         else:
             continue
         if F:
             out.append({"id": it.id, "cls": it.cls, "layer": lay, "faces": F})
     return out
+
+
+MIN_SIZE_M = 0.001  # anything thinner than 1 mm is a mistake, not an obstruction
+
+
+def item_issues(it: Item) -> list:
+    """Why this item would be missing or wrong in the 3D model: [{code, text, fix}] (fix: one-click repair or '')."""
+    out = []
+
+    def add(code, text, fix=""):
+        out.append({"code": code, "text": text, "fix": fix})
+    if it.kind == "prism":
+        pts = SG.simplify(it.pts) if len(it.pts) >= 3 else []
+        if len(pts) < 3 or not SG.self_crossing(pts) and abs(SG.area(pts)) < MIN_SIZE_M ** 2:
+            add("degenerate", "The outline has no area.", "delete")
+        elif SG.self_crossing(pts):
+            add("crossing", "The outline crosses itself.", "untangle")
+        elif abs(sum(abs(SG.area(t)) for t in SG.triangulate(pts)) / abs(SG.area(pts)) - 1) > 0.001:
+            add("mesh", "The outline touches itself: the top cannot be filled completely.", "untangle")
+        if it.z1 - it.z0 < MIN_SIZE_M:
+            add("flat", "The height is zero or negative.", "height")
+    elif it.kind == "vcyl":
+        if it.z1 - it.z0 < MIN_SIZE_M:
+            add("flat", "The height is zero or negative.", "height")
+        if it.r < MIN_SIZE_M:
+            add("degenerate", "The radius is zero.", "delete")
+    elif it.kind == "sphere" and it.r < MIN_SIZE_M:
+        add("degenerate", "The radius is zero.", "delete")
+    elif it.kind in ("run", "pipe"):
+        P_ = it.run_path() if it.kind == "run" else [(it.x1, it.y1, it.z), (it.x2, it.y2, it.z)]
+        if len(P_) < 2 or SH.path_length(P_) < MIN_SIZE_M:
+            add("degenerate", "The pipe has no length.", "delete")
+        elif it.od < MIN_SIZE_M:
+            add("degenerate", "The pipe has no diameter.")
+    elif it.kind == "valve" and min(it.lx, it.ly, it.lz) < MIN_SIZE_M:
+        add("degenerate", "The valve body has a zero side.")
+    return out
+
+
+def all_issues(s: Session) -> dict:
+    return {it.id: q for it in s.items if not it.candidate and it.include for q in [item_issues(it)] if q}
+
+
+def signature(s: Session) -> str:
+    """Changes whenever anything that goes into the exports / the study changes (geometry, frame, leaks, zones)."""
+    import hashlib
+    d = {"items": [asdict(i) for i in s.items if i.include and not i.candidate],
+         "leaks": [asdict(k) for k in s.leaks if k.confirmed], "zones": s.zones,
+         "frame": [s.settings.get(k) for k in ("units", "origin_x", "origin_y", "rot_deg", "window")]}
+    for i in d["items"]:  # looks only
+        for k in ("color", "lock", "note", "outline", "closures", "group", "src"):
+            i.pop(k, None)
+    return hashlib.sha1(json.dumps(d, sort_keys=True, default=str).encode("utf8")).hexdigest()[:16]
+
+
+def repair_item(s: Session, it: Item) -> str:
+    """One-click repair of the first issue; returns what was done ('' = nothing to repair)."""
+    q = item_issues(it)
+    if not q:
+        return ""
+    fix = q[0]["fix"]
+    if fix == "delete":
+        s.items.remove(it)
+        resolve_relations(s)
+        return f"{it.id} removed (it had no size)"
+    if fix == "height":
+        d = s.d()
+        h = {"building": d.building_h, "structure": d.structure_h, "slab": d.slab_h, "pit": d.pit_depth,
+             "roof": d.roof_h, "vessel": d.vessel_h, "custom": d.custom_h}.get(it.cls, d.equipment_h)
+        if it.z1 < it.z0 - MIN_SIZE_M:
+            it.z0, it.z1 = it.z1, it.z0
+        else:
+            it.z1 = round(it.z0 + h, 4)
+        resolve_relations(s)
+        return f"{it.id}: height is now {it.z1 - it.z0:.2f} m"
+    if fix == "untangle":
+        pieces = SG.untangle(it.pts)
+        if not pieces:
+            return ""
+        if len(pieces) == 1:
+            it.pts, it.outline = pieces[0], []
+            return f"{it.id}: outline repaired"
+        return f"{it.id}: split into {len(split_item(s, it, pieces))} clean surfaces"
+    return ""
 
 
 def _cyl_faces(p1, p2, r, F, n=16):
@@ -1084,7 +1229,7 @@ def _cyl_faces(p1, p2, r, F, n=16):
     for k in range(n):
         t0, t1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
         F.append((ring(p1, t0), ring(p1, t1), ring(p2, t1), ring(p2, t0)))
-        F.append((tuple(p1), ring(p1, t0), ring(p1, t1)))
+        F.append((tuple(p1), ring(p1, t1), ring(p1, t0)))
         F.append((tuple(p2), ring(p2, t0), ring(p2, t1)))
 
 
@@ -1112,16 +1257,20 @@ def mesh_json(s: Session) -> dict:
                 for p in t:
                     tri += [round(p[0], 4), round(p[1], 4), round(p[2], 4)]
         out.append({"id": m["id"], "cls": m["cls"], "tri": tri})
-    return {"items": out}
+    return {"items": out, "issues": all_issues(s)}
 
 
 def write_2d(s: Session, path: str) -> dict:
     doc = C.read(s.source)
     st = s.cad_settings()
-    ov = {"zones": s.zones, "null_zones": [],
+    ov = {"zones": [z for z in s.zones if z.get("kind", "zone") == "zone"],
+          "null_zones": [z for z in s.zones if z.get("kind") == "null"],
           "leaks": [{"tag": l.tag, "x": l.x, "y": l.y} for l in s.leaks if l.confirmed]}
     stats = C.clean_to_local(doc, st, path, overlays=ov)
     return {**stats, **strict_check(path)}
+
+
+DIAGONAL = "diagonal in plan: a box would block a whole rectangle; modelled in the 3D obstructions DXF"
 
 
 def box_rows(s: Session) -> list:
@@ -1148,6 +1297,10 @@ def box_rows(s: Session) -> list:
             dx, dy = abs(it.x2 - it.x1), abs(it.y2 - it.y1)
             L = math.hypot(dx, dy) or 1.0
             r = it.od / 2
+            if min(dx, dy) > r:
+                d3.append([it.name, "use 3D DXF import", "", "", round(it.z - r, 4), "", "", round(it.z + r, 4), round(r, 4),
+                           "", lay, DIAGONAL])
+                continue
             ex, ey = r * math.sqrt(max(0, 1 - (dx / L) ** 2)), r * math.sqrt(max(0, 1 - (dy / L) ** 2))
             rows.append([it.name, "Box", round(min(it.x1, it.x2) - ex, 4), round(min(it.y1, it.y2) - ey, 4),
                          round(it.z - r, 4), round(max(it.x1, it.x2) + ex, 4), round(max(it.y1, it.y2) + ey, 4),
@@ -1188,6 +1341,10 @@ def _run_rows(it: Item, lay: str):
                          round(r, 4), round(abs(dz), 3), lay, "vertical leg (riser)"])
         elif abs(dz) < 1e-6:
             dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
+            if min(dx, dy) > r:
+                d3.append([nm, "use 3D DXF import", "", "", round(a[2] - r, 4), "", "", round(a[2] + r, 4), round(r, 4),
+                           "", lay, DIAGONAL])
+                continue
             ex, ey = r * math.sqrt(max(0, 1 - (dx / h) ** 2)), r * math.sqrt(max(0, 1 - (dy / h) ** 2))
             rows.append([nm, "Box", round(min(a[0], b[0]) - ex, 4), round(min(a[1], b[1]) - ey, 4), round(a[2] - r, 4),
                          round(max(a[0], b[0]) + ex, 4), round(max(a[1], b[1]) + ey, 4), round(a[2] + r, 4), "", "",
@@ -1200,34 +1357,16 @@ def _run_rows(it: Item, lay: str):
 
 def move_item(it: Item, dx: float, dy: float, dz: float = 0.0):
     """Translate any item in place."""
-    it.x1 += dx; it.x2 += dx; it.y1 += dy; it.y2 += dy  # noqa: E702
-    it.x += dx; it.y += dy  # noqa: E702
-    it.z += dz
-    it.z0 += dz; it.z1 += dz  # noqa: E702
-    it.pts = [[round(p[0] + dx, 4), round(p[1] + dy, 4)] for p in it.pts]
-    it.path = [[round(p[0] + dx, 4), round(p[1] + dy, 4), round((p[2] if len(p) > 2 else 0.0) + dz, 4)] for p in it.path]
-    it.closures = [[c[0] + dx, c[1] + dy, c[2] + dx, c[3] + dy] for c in it.closures]
-    it.outline = [[round(p[0] + dx, 4), round(p[1] + dy, 4)] for p in it.outline]
-    for k in ("x1", "x2", "y1", "y2", "x", "y", "z", "z0", "z1"):
-        setattr(it, k, round(getattr(it, k), 4))
+    transform_item(it, lambda x, y: (x + dx, y + dy))
+    for n in ("z", "z0", "z1"):
+        setattr(it, n, round(getattr(it, n) + dz, 4))
+    it.path = [[p[0], p[1], round(p[2] + dz, 4)] for p in it.path]
 
 
 def rotate_item(it: Item, deg: float, cx: float, cy: float):
     """Rotate any item in plan about (cx, cy)."""
-    a = math.radians(deg)
-    c, s_ = math.cos(a), math.sin(a)
-
-    def R(x, y):
-        return (round(cx + (x - cx) * c - (y - cy) * s_, 4), round(cy + (x - cx) * s_ + (y - cy) * c, 4))
-    it.x1, it.y1 = R(it.x1, it.y1)
-    it.x2, it.y2 = R(it.x2, it.y2)
-    it.x, it.y = R(it.x, it.y)
-    it.pts = [list(R(p[0], p[1])) for p in it.pts]
-    it.path = [[*R(p[0], p[1]), p[2] if len(p) > 2 else 0.0] for p in it.path]
-    it.closures = [[*R(q[0], q[1]), *R(q[2], q[3])] for q in it.closures]
-    it.outline = [list(R(p[0], p[1])) for p in it.outline]
-    if it.kind == "valve" and abs(s_) > 0.7:
-        it.lx, it.ly = it.ly, it.lx
+    c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    transform_item(it, lambda x, y: (cx + (x - cx) * c - (y - cy) * s_, cy + (x - cx) * s_ + (y - cy) * c), 1.0, deg)
 
 
 def convert_item(it: Item, shape: str) -> Item:

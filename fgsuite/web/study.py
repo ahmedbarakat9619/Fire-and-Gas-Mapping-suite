@@ -96,8 +96,9 @@ class Study:
             method = asdict(m)
         except Exception:  # noqa: BLE001
             method = None
+        link = self.drawing_link()
         return {"ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
-                "method": method, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
+                "drawing": link, "method": method, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
 
     def readiness(self, ranking) -> list:
         p = self.p
@@ -118,6 +119,9 @@ class Study:
                 out.append([has, f"{z.name} / {hz}: grade {g} - " + ("Detect3D results imported" if has else
                                                                      "no Detect3D results yet (built-in engine only)"),
                             f"{z.name} / {hz}: الدرجة {g} - " + ("نتائج Detect3D مستوردة" if has else "لا توجد نتائج Detect3D بعد")])
+        if self.drawing_link()["results_stale"]:
+            out.append([False, "The 3D model changed after the Detect3D results were imported: run Detect3D again",
+                        "الموديل 3D اتغير بعد استيراد نتائج Detect3D: شغّل Detect3D تاني"])
         out.append([bool(p.info.prepared_by), "Prepared by", "اسم المُعد"])
         return out
 
@@ -206,6 +210,10 @@ class Study:
         if opts.get("leaks", True):
             p.leak_sources = [l for l in p.leak_sources if not l.description.startswith("[drawing]")]
         n = {"runs": 0, "fittings": 0, "obstacles": 0, "leaks": 0}
+        kids = {}
+        for it in sess.items:
+            if it.parent and it.mode in ("raise", "hole") and it.kind == "prism" and it.include and not it.candidate:
+                kids.setdefault(it.parent, []).append(it)
         for it in sess.items:
             if not it.include or it.candidate:
                 continue
@@ -221,26 +229,10 @@ class Study:
                 p.fittings.append(Fitting(name="[drw] " + it.name, kind="valve", x=it.x, y=it.y, z=it.z, lx=it.lx,
                                           ly=it.ly, lz=it.lz))
                 n["fittings"] += 1
-            else:
-                fp = it.footprint()
-                if len(fp) < 3:
-                    continue
-                xs, ys = [q[0] for q in fp], [q[1] for q in fp]
-                z0, z1 = it.zrange()
-                if it.mode == "hole" or z1 - z0 <= 1e-6:
-                    continue
-                if it.kind == "run" and len(it.path) > 2:  # bent tube of another class: one box per leg
-                    for k, (a, b) in enumerate(zip(it.path[:-1], it.path[1:])):
-                        rr = it.od / 2
-                        p.obstacles.append(Obstacle(name=f"[drw] {it.name}-{k + 1}", x=_r(min(a[0], b[0]) - rr),
-                                                    y=_r(min(a[1], b[1]) - rr), length=_r(abs(b[0] - a[0]) + 2 * rr),
-                                                    width=_r(abs(b[1] - a[1]) + 2 * rr), z0=_r(min(a[2], b[2]) - rr),
-                                                    z1=_r(max(a[2], b[2]) + rr)))
-                        n["obstacles"] += 1
-                    continue
-                p.obstacles.append(Obstacle(name=f"[drw] {it.name} ({it.cls})", x=_r(min(xs)), y=_r(min(ys)),
-                                            length=_r(max(xs) - min(xs)), width=_r(max(ys) - min(ys)), z0=_r(z0), z1=_r(z1)))
-                n["obstacles"] += 1
+            elif it.mode != "hole":
+                new = obstacles_of(it, kids.get(it.id, ()))
+                p.obstacles += new
+                n["obstacles"] += len(new)
         if opts.get("leaks", True):
             for lk in sess.leaks:
                 if not lk.confirmed:
@@ -255,9 +247,61 @@ class Study:
                 p.leak_sources.append(LeakSource(tag=lk.tag, kind=kind, description="[drawing] " + (lk.note or ""),
                                                  x=lk.x, y=lk.y, z=lk.z, zone_id=zid))
                 n["leaks"] += 1
+        n["zones"] = self._zones_from_drawing(sess)
         if sess.settings:
-            p.cad = dict(sess.settings)
+            p.cad = {**dict(sess.settings), "linked": True}
+        p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess)}
         self.dirty = True
+        return n
+
+    def drawing_link(self) -> dict:
+        """Is the study still the same as the drawing it was filled from, and the Detect3D results still valid?"""
+        from ..core import cad_convert as K
+        ln = self.p.d3d_settings.get("drawing") or {}
+        res = self.p.d3d_settings.get("results_sig")
+        s = getattr(self.drawing_state, "s", None)
+        same = bool(ln and s is not None and s.source == ln.get("source"))
+        sig = K.signature(s) if same else ln.get("sig")
+        return {"linked": same, "changed": same and sig != ln.get("sig"),
+                "results_stale": bool(self.p.d3d_results and res and ln and res != sig)}
+
+    def _results_in(self):
+        """Results were imported now: remember which geometry they belong to."""
+        ln = self.p.d3d_settings.get("drawing")
+        if ln:
+            self.p.d3d_settings["results_sig"] = ln.get("sig")
+
+    def _zones_from_drawing(self, sess) -> int:
+        """Zones / null-zones drawn on the plan: created or updated by their drawing id (ranking data is kept)."""
+        from ..core.model import NullZone, Zone
+        p, n = self.p, 0
+        rect = ("x0", "y0", "x1", "y1")
+        for z in sess.zones:
+            zid = str(z.get("id") or "")
+            if not zid:
+                continue
+            null = z.get("kind") == "null"
+            lst = p.null_zones if null else p.zones
+            o = next((q for q in lst if q.id == "drw-" + zid), None)
+            if o is None:
+                o = NullZone(id="drw-" + zid) if null else Zone(id="drw-" + zid)
+                if not null:
+                    o.hazards = z.get("hazards", "all")
+                lst.append(o)
+            o.name = z.get("name") or o.name
+            for k in rect:
+                setattr(o, k, _r(float(z[k])))
+            if null:
+                o.z0, o.z1 = float(z.get("z0", 0)), float(z.get("z1", 3))
+                cx, cy = (o.x0 + o.x1) / 2, (o.y0 + o.y1) / 2
+                home = next((q for q in p.zones if q.x0 <= cx <= q.x1 and q.y0 <= cy <= q.y1), None)
+                o.parent_id = home.id if home else o.parent_id
+            else:
+                o.floor_z, o.ceiling_z = float(z.get("z0", 0)), float(z.get("z1", 6))
+            n += 1
+        keep = {"drw-" + str(z.get("id")) for z in sess.zones}
+        p.zones = [q for q in p.zones if not q.id.startswith("drw-") or q.id in keep]
+        p.null_zones = [q for q in p.null_zones if not q.id.startswith("drw-") or q.id in keep]
         return n
 
     # ------------------------------------------------------------------ helpers for files
@@ -265,6 +309,51 @@ class Study:
         base = os.path.dirname(self.path) if self.path else os.path.join(self.workdir, "outputs")
         os.makedirs(base, exist_ok=True)
         return os.path.join(base, name)
+
+
+def obstacles_of(it, kids=()) -> list:
+    """Study obstacles with the real shape of a drawn item (the same solid as its 3D mesh)."""
+    z0, z1 = it.zrange()
+    if z1 - z0 <= 1e-6:
+        return []
+    name = f"[drw] {it.name} ({it.cls})"
+
+    def boxed(x0, y0, x1, y1, z0, z1, nm=name, **kw):
+        return Obstacle(name=nm, x=_r(x0), y=_r(y0), length=_r(x1 - x0), width=_r(y1 - y0), z0=_r(z0), z1=_r(z1),
+                        blocks=it.occlude, **kw)
+
+    def prism(rings, z0, z1, nm=name):
+        xs, ys = [q[0] for q in rings[0]], [q[1] for q in rings[0]]
+        x0, y0, w, h = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+        if w <= 0 or h <= 0:
+            return []
+        fr = [[[round((q[0] - x0) / w, 6), round((q[1] - y0) / h, 6)] for q in r] for r in rings]
+        plain = len(rings) == 1 and sorted(fr[0]) == [[0, 0], [0, 1], [1, 0], [1, 1]]
+        return [boxed(x0, y0, x0 + w, y0 + h, z0, z1, nm, **({} if plain else {"shape": "prism", "rings": fr}))]
+    if it.kind == "prism":
+        out = prism([it.pts] + [k.pts for k in kids], z0, z1)
+        for k in kids:  # under the bottom of a pit the parent is still solid
+            if k.mode == "hole" and k.z0 > z0:
+                out += prism([k.pts], z0, k.z0, name + " under " + k.name)
+        return out
+    if it.kind == "vcyl":
+        return [boxed(it.x - it.r, it.y - it.r, it.x + it.r, it.y + it.r, z0, z1, shape="tube", r=it.r,
+                      axis=[[0.5, 0.5, 0], [0.5, 0.5, 1]])]
+    if it.kind == "sphere":
+        return [boxed(it.x - it.r, it.y - it.r, it.x + it.r, it.y + it.r, z0, z1, shape="sphere")]
+    out, P = [], it.run_path()
+    r = it.od / 2
+    for k, (a, b) in enumerate(zip(P[:-1], P[1:])):
+        L = math.dist(a, b)
+        if L < 1e-3 or r <= 0:
+            continue
+        e = [max(r * math.sqrt(max(0.0, 1 - ((b[i] - a[i]) / L) ** 2)), 1e-4) for i in range(3)]
+        lo = [min(a[i], b[i]) - e[i] for i in range(3)]
+        hi = [max(a[i], b[i]) + e[i] for i in range(3)]
+        ax = [[round((q[i] - lo[i]) / (hi[i] - lo[i]), 6) for i in range(3)] for q in (a, b)]
+        out.append(boxed(lo[0], lo[1], hi[0], hi[1], lo[2], hi[2], name if len(P) == 2 else f"[drw] {it.name}-{k + 1}",
+                         shape="tube", r=round(r, 4), axis=ax))
+    return out
 
 
 def _safe(s: str) -> str:
@@ -393,6 +482,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                 raise ValueError("Scan the Detect3D files first.")
             zc = {(c["hazard"], c["d3d_zone"]): c["zone_id"] for c in d.get("zone_choice", [])}
             counts = N.apply(p, st.pending_scan, zc or None, d.get("layout_mode", "merge"))
+            st._results_in()
             st.pending_scan = None
             st.dirty = True
             return {"counts": counts, **st.state()}
@@ -415,6 +505,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             else:
                 res = D3.import_coverage(p, rows, d["mapping"], d.get("hazard", "fire"), d["path"], d.get("method", "geographic"))
                 n = len(res)
+                st._results_in()
             st.dirty = True
             return {"imported": n, **st.state()}
         # ---------------------------------------------------------------- reports
@@ -461,6 +552,8 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             n = st.from_drawing(sess, d)
             st.autosave()
             return {"synced": n, **st.state()}
+        if path == "/study/drawing_link":
+            return st.drawing_link()
         if path == "/study/auto_cad":
             from ..core import cad_study as CS
             if drawing_state is None or drawing_state.s is None:

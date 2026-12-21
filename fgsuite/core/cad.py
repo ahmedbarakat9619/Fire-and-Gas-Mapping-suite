@@ -22,9 +22,15 @@ from ezdxf import bbox
 from ezdxf import path as dxfpath
 
 UNITS = {  # label: metres per drawing unit
-    "mm": 0.001, "cm": 0.01, "m": 1.0, "in": 0.0254, "ft": 0.3048,
+    "mm": 0.001, "cm": 0.01, "m": 1.0, "in": 0.0254, "ft": 0.3048, "dm": 0.1, "yd": 0.9144, "km": 1000.0,
 }
-INSUNITS_CODE = {4: "mm", 5: "cm", 6: "m", 1: "in", 2: "ft"}
+INSUNITS_CODE = {4: "mm", 5: "cm", 6: "m", 1: "in", 2: "ft", 14: "dm", 10: "yd", 7: "km", 21: "ft"}
+CURVE_TOL = 1e-4        # chord error of curves, as a fraction of the size of the drawing (5 mm on a 50 m plot)
+FAR_ORIGIN_M = 10000.0  # a drawing farther than this from 0,0 (UTM / plant grid) gets a local origin at its corner
+HATCH_SUFFIX = " (hatch)"  # outlines of hatches: a layer of their own, hidden until the user shows it
+UNSUPPORTED = {"3DSOLID", "BODY", "REGION", "SURFACE", "EXTRUDEDSURFACE", "LOFTEDSURFACE", "REVOLVEDSURFACE",
+               "SWEPTSURFACE", "PLANESURFACE", "HELIX", "RAY", "XLINE", "ACAD_TABLE", "PDFUNDERLAY", "DWFUNDERLAY",
+               "DGNUNDERLAY", "UNDERLAY", "OLE2FRAME", "IMAGE"}
 ANNOTATION_TYPES = {"TEXT", "MTEXT", "DIMENSION", "HATCH", "LEADER", "MULTILEADER", "ATTRIB", "ATTDEF", "TOLERANCE",
                     "VIEWPORT", "IMAGE", "WIPEOUT", "OLE2FRAME"}
 DEFAULT_SKIP_LAYERS = {"defpoints"}
@@ -94,6 +100,14 @@ def read(path: str):
         raise ValueError("DWG files cannot be read directly. In AutoCAD use SAVEAS -> 'AutoCAD 2018 DXF' and load "
                          "the DXF.")
     try:
+        with open(path, "rb") as fh:
+            escaped = b"\\U+" in fh.read()
+        if escaped:  # files older than AutoCAD 2007 store Arabic names and texts as \U+062D...
+            import io
+
+            from ezdxf.filemanagement import dxf_file_info
+            with open(path, encoding=dxf_file_info(path).encoding, errors="surrogateescape") as fh:
+                return ezdxf.read(io.StringIO(ezdxf.decode_dxf_unicode(fh.read())))
         return ezdxf.readfile(path)
     except ezdxf.DXFStructureError:
         from ezdxf import recover
@@ -101,14 +115,53 @@ def read(path: str):
         return doc
 
 
-def flatten(entity, depth: int = 0):
-    """Yield primitive entities, exploding INSERTs recursively (nested blocks)."""
-    if entity.dxftype() == "INSERT" and depth < 12:
+def layer_states(doc) -> tuple[set, set]:
+    """(frozen, switched off) layer names in lower case. Locked layers are visible in AutoCAD: used as normal."""
+    frozen, off = set(), set()
+    for l in doc.layers:
+        try:
+            if l.is_frozen():
+                frozen.add(l.dxf.name.lower())
+            elif l.is_off():
+                off.add(l.dxf.name.lower())
+        except Exception:  # noqa: BLE001
+            continue
+    return frozen, off
+
+
+def flatten(entity, depth: int = 0, log=None, frozen=frozenset()):
+    """Yield primitive entities, exploding INSERTs recursively (nested blocks, block arrays, attribute texts).
+
+    AutoCAD rules kept: geometry on layer 0 of a block takes the layer of the INSERT; everything of an INSERT on a
+    frozen layer is invisible (it is given that layer, so it shows / hides with it). ``log`` (a Counter) collects
+    what could not be read: nothing is dropped silently."""
+    t = entity.dxftype()
+    if t == "INSERT":
+        if depth >= 16:
+            if log is not None:
+                log["block nested too deep / circular"] += 1
+            return
+        lay = entity.dxf.get("layer", "0")
+        try:
+            parts = list(entity.multi_insert()) if entity.mcount > 1 else [entity]
+            for ins in parts:
+                for v in list(ins.virtual_entities()) + list(ins.attribs):
+                    if lay.lower() in frozen or v.dxf.get("layer", "0") == "0":
+                        v.dxf.layer = lay
+                    yield from flatten(v, depth + 1, log, frozen)
+        except Exception:  # noqa: BLE001 - broken block reference: reported, the rest of the drawing is kept
+            if log is not None:
+                log[f"broken block '{entity.dxf.get('name', '?')}'"] += 1
+    elif t in ("MLINE", "ACAD_PROXY_ENTITY") or t == "POLYLINE" and (entity.is_poly_face_mesh or
+                                                                     entity.is_polygon_mesh):
         try:
             for v in entity.virtual_entities():
-                yield from flatten(v, depth + 1)
-        except Exception:  # noqa: BLE001 - broken block reference: skip it
-            return
+                if v.dxf.get("layer", "0") == "0":
+                    v.dxf.layer = entity.dxf.get("layer", "0")
+                yield from flatten(v, depth + 1, log, frozen)
+        except Exception:  # noqa: BLE001
+            if log is not None:
+                log[t] += 1
     else:
         yield entity
 
@@ -135,29 +188,93 @@ class DrawingInfo:
     units_reason: str
 
 
-def inspect(doc) -> DrawingInfo:
+def core_extents(boxes):
+    """Extents (x0, y0, x1, y1) of the main drawing and the number of stray items left out.
+
+    A few items very far away (a forgotten point at 1e9, a title at 0,0 of a UTM drawing) must not decide units, zoom
+    or origin: the boxes are grouped where an axis has an empty gap larger than 10 x the bigger neighbour group, and
+    the group with the most items wins (the larger one on a tie)."""
+    import numpy as np
+    B = np.asarray(boxes, float).reshape(-1, 4)
+    ok = np.isfinite(B).all(1)
+    B = B[ok]
+    n0 = len(B)
+    if not n0:
+        return (0.0, 0.0, 1.0, 1.0), 0
+    for _ in range(4):
+        n = len(B)
+        for ax in (0, 1):
+            o = np.argsort(B[:, ax], kind="stable")
+            lo, hi = B[o, ax], np.maximum.accumulate(B[o, ax + 2])
+            gaps = lo[1:] - hi[:-1]
+            cuts = np.nonzero(gaps > 0)[0]
+            if not len(cuts):
+                continue
+            span = float(np.hypot(B[:, 2] - B[:, 0], B[:, 3] - B[:, 1]).max())
+            groups, start = [], 0
+            for c in cuts.tolist() + [len(o) - 1]:
+                groups.append([start, c + 1, float(lo[start]), float(hi[c])])
+                start = c + 1
+            merged = [groups[0]]
+            for g in groups[1:]:
+                p = merged[-1]
+                if g[2] - p[3] > 10 * max(p[3] - p[2], g[3] - g[2], span, 1e-12):
+                    merged.append(g)
+                else:
+                    p[1], p[3] = g[1], g[3]
+            if len(merged) > 1:
+                g = max(merged, key=lambda g: (g[1] - g[0], g[3] - g[2]))
+                B = B[o[g[0]:g[1]]]
+        if len(B) == n:
+            break
+    return (float(B[:, 0].min()), float(B[:, 1].min()), float(B[:, 2].max()), float(B[:, 3].max())), n0 - len(B)
+
+
+def make_info(doc, boxes, text_heights=()) -> DrawingInfo:
     from collections import Counter
-    ents = list(geometry_entities(doc))
-    ext = bbox.extents(ents) if ents else None
-    lo = (ext.extmin.x, ext.extmin.y) if ext and ext.has_data else (0.0, 0.0)
-    hi = (ext.extmax.x, ext.extmax.y) if ext and ext.has_data else (1.0, 1.0)
-    layers = Counter(e.dxf.get("layer", "0") for e in doc.modelspace())
-    code = doc.header.get("$INSUNITS", 0)
-    declared = INSUNITS_CODE.get(code, "")
-    sug, why = infer_units(hi[0] - lo[0], hi[1] - lo[1], declared)
-    return DrawingInfo(declared or "unitless", lo, hi, len(ents), dict(layers), sug, why)
+    e, _ = core_extents(boxes)
+    declared = INSUNITS_CODE.get(doc.header.get("$INSUNITS", 0), "")
+    sug, why = infer_units(e[2] - e[0], e[3] - e[1], declared, text_heights)
+    layers = Counter(x.dxf.get("layer", "0") for x in doc.modelspace())
+    return DrawingInfo(declared or "unitless", e[:2], e[2:], len(boxes), dict(layers), sug, why)
 
 
-def infer_units(width: float, height: float, declared: str = "") -> tuple[str, str]:
-    """Pick the unit that makes the drawing a plausible plant size (2 m .. 3 km)."""
+def inspect(doc) -> DrawingInfo:
+    boxes, hs = [], []
+    for e in doc.modelspace():
+        for v in flatten(e):
+            if v.dxftype() in ("TEXT", "MTEXT"):
+                hs.append(float(v.dxf.get("char_height" if v.dxftype() == "MTEXT" else "height", 0) or 0))
+    for v in geometry_entities(doc):
+        b = bbox.extents([v])
+        if b.has_data:
+            boxes.append((b.extmin.x, b.extmin.y, b.extmax.x, b.extmax.y))
+    return make_info(doc, boxes, hs)
+
+
+def infer_units(width: float, height: float, declared: str = "", text_heights=()) -> tuple[str, str]:
+    """Pick the unit that makes the drawing a plausible plant size (2 m .. 3 km); when several do, units
+    that would make the texts taller than 3 m are left out."""
     size = max(width, height)
     plausible = [u for u, f in UNITS.items() if 2.0 <= size * f <= 3000.0]
     if declared and declared in plausible:
         return declared, f"Declared units ({declared}) give a plausible size ({size * UNITS[declared]:.1f} m)."
-    for u in ("mm", "m", "ft", "in", "cm"):
-        if u in plausible:
-            note = f" Declared $INSUNITS ({declared}) would give {size * UNITS[declared]:.4g} m - ignored." if declared else ""
-            return u, f"Extents {size:.4g} units -> {size * UNITS[u]:.1f} m in {u}.{note}"
+    order = [u for u in ("mm", "m", "ft", "in", "cm") if u in plausible]
+    note = ""
+    hs = sorted(h for h in text_heights if h > 0)
+    if len(order) > 1 and hs:
+        h = hs[len(hs) // 2]
+        fit = [u for u in order if h * UNITS[u] <= 3.0]  # small texts prove nothing (style height left at 2.5)
+        if fit and len(fit) < len(order):
+            order, note = fit, f" Text height {h:.4g} units agrees."
+    if order:
+        u = order[0]
+        if declared:
+            note += f" Declared $INSUNITS ({declared}) would give {size * UNITS[declared]:.4g} m - ignored."
+        elif len(order) > 1:
+            note += " The file does not say its units: also possible " + ", ".join(
+                f"{k} ({size * UNITS[k]:.1f} m)" for k in order[1:]) + " - check one known dimension."
+        return u, f"Extents {size:.4g} units -> {size * UNITS[u]:.1f} m in {u}.{note}"
     return declared or "m", "Could not infer units from the extents; please check."
 
 
@@ -173,8 +290,9 @@ def entity_in_window(e, window) -> bool:
 
 
 # ----------------------------------------------------------------------------- polylines for previews / analysis
-def segments(entities, transform: CadTransform | None = None, arc_step_deg: float = 10.0) -> list:
-    """Return [(layer, [(x, y), ...]), ...] polylines (local coords if a transform is given)."""
+def segments(entities, transform: CadTransform | None = None, cap: float | None = None) -> list:
+    """Return [(layer, [(x, y), ...]), ...] polylines (local coords if a transform is given).
+    ``cap``: largest chord error of curves in drawing units."""
     tf = (lambda x, y: transform.to_local(x, y)) if transform else (lambda x, y: (x, y))
     out = []
     for e in entities:
@@ -185,22 +303,52 @@ def segments(entities, transform: CadTransform | None = None, arc_step_deg: floa
                 s, f = e.dxf.start, e.dxf.end
                 out.append((lay, [tf(s.x, s.y), tf(f.x, f.y)]))
             elif t in ("LWPOLYLINE", "POLYLINE", "SPLINE", "ELLIPSE", "ARC", "CIRCLE"):
-                pts = _flat(e)
+                pts = _flat(e, cap=cap)
                 if len(pts) > 1:
                     out.append((lay, [tf(x, y) for x, y in pts]))
             elif t in ("SOLID", "TRACE", "3DFACE"):
                 v = [e.dxf.get(k) for k in ("vtx0", "vtx1", "vtx3", "vtx2")]
-                v = [p for p in v if p is not None]
+                v = [p if t == "3DFACE" else e.ocs().to_wcs(p) for p in v if p is not None]
                 out.append((lay, [tf(p.x, p.y) for p in v + v[:1]]))
         except Exception:  # noqa: BLE001
             continue
     return out
 
 
-def _flat(e, rel: float = 0.01) -> list:
-    """WCS points of a curve entity (handles OCS / mirrored extrusion, bulges, splines, ellipses)."""
+def _flat(e, rel: float = 0.01, cap: float | None = None) -> list:
+    """WCS points of a curve entity (handles OCS / mirrored extrusion, bulges, splines, ellipses). The chord error
+    is ``rel`` x the size of the entity, never more than ``cap`` (so big arcs stay round)."""
+    tol = rel * _size(e)
+    if cap:
+        tol = min(tol, cap)
     p = dxfpath.make_path(e)
-    return [(v.x, v.y) for v in p.flattening(max(rel * _size(e), 1e-9))]
+    return [(v.x, v.y) for v in p.flattening(max(tol, 1e-9))]
+
+
+def _plan_circle(e):
+    """(x, y, r) of a CIRCLE that is a circle in plan too (mirrored blocks included), else None."""
+    ex = e.dxf.get("extrusion", None)
+    if ex is not None and (abs(ex[0]) > 1e-9 or abs(ex[1]) > 1e-9):
+        return None
+    c = e.ocs().to_wcs(e.dxf.center)
+    return float(c.x), float(c.y), float(e.dxf.radius)
+
+
+def _text_place(v):
+    """Insertion point (WCS) and rotation (deg) of a text, mirrored blocks included."""
+    if v.dxftype() == "MTEXT":
+        return v.dxf.insert, float(v.get_rotation())
+    a = math.radians(float(v.dxf.get("rotation", 0) or 0))
+    d = v.ocs().to_wcs((math.cos(a), math.sin(a), 0))
+    return v.ocs().to_wcs(v.dxf.insert), math.degrees(math.atan2(d[1], d[0]))
+
+
+def _hatch_outlines(h):
+    """Boundary paths of a HATCH as plan polylines."""
+    for p in dxfpath.from_hatch(h):
+        pts = [(v.x, v.y) for v in p.flattening(max(0.002 * _size(h), 1e-9))]
+        if len(pts) > 2:
+            yield pts + [pts[0]] if pts[0] != pts[-1] else pts
 
 
 def _standard_extrusion(e) -> bool:
@@ -357,56 +505,164 @@ class DrawingIndex:
     re-reading and re-flattening the DXF entities, which made large drawings unusably slow.
     """
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, progress=None):
         import numpy as np
+        from collections import Counter
+        prog = progress or (lambda pct, msg="": None)
         self.path = path
+        prog(2, "reading the file")
         self.doc = read(path)
-        self.info = inspect(self.doc)
-        polys, layers, closed, circles, texts = [], [], [], [], []
-        for e in self.doc.modelspace():
-            if e.dxf.get("layer", "0").lower() in DEFAULT_SKIP_LAYERS:
+        self.frozen, self.off = layer_states(self.doc)
+        self.log = Counter()       # what could not be read
+        msp = list(self.doc.modelspace())
+        prog(30, "reading the blocks")
+        flat, texts, n = [], [], max(len(msp), 1)
+        for k, e in enumerate(msp):
+            if k % 500 == 0:
+                prog(30 + int(35 * k / n), "reading the entities")
+            if e.dxf.get("layer", "0").lower() in DEFAULT_SKIP_LAYERS or e.dxf.get("invisible", 0):
                 continue
-            for v in flatten(e):
+            for v in flatten(e, log=self.log, frozen=self.frozen):
                 t = v.dxftype()
+                if v.dxf.get("invisible", 0) or v.dxf.get("layer", "0").lower() in DEFAULT_SKIP_LAYERS:
+                    continue
                 if t in ("TEXT", "MTEXT", "ATTRIB"):
                     try:
                         txt = v.plain_text() if t == "MTEXT" else v.dxf.text
-                        ins = v.dxf.insert
-                        h = float(v.dxf.get("char_height" if t == "MTEXT" else "height", 0) or 0)
-                        rot = float(v.dxf.get("rotation", 0) or 0)
                         if txt and str(txt).strip():
+                            ins, rot = _text_place(v)
+                            h = float(v.dxf.get("char_height" if t == "MTEXT" else "height", 0) or 0)
                             texts.append((" ".join(str(txt).split()), float(ins.x), float(ins.y), h, rot,
                                           v.dxf.get("layer", "0")))
                     except Exception:  # noqa: BLE001
-                        pass
+                        self.log["unreadable text"] += 1
                     continue
-                if t in ANNOTATION_TYPES:
+                if t == "HATCH":
+                    flat.append(v)
+                elif t in UNSUPPORTED:
+                    self.log[t] += 1
+                elif t not in ANNOTATION_TYPES:
+                    flat.append(v)
+        # size of the drawing first (from the defining points, no curves needed) -> chord error of the curves
+        rough = []
+        for v in flat:
+            try:
+                if v.dxftype() == "LINE":
+                    a, b = v.dxf.start, v.dxf.end
+                    rough.append((min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
+                elif v.dxftype() == "LWPOLYLINE" and len(v):
+                    q = np.asarray(v.get_points("xy"), float)
+                    rough.append((*q.min(0), *q.max(0)))
+                elif v.dxftype() in ("CIRCLE", "ARC"):
+                    c, r = v.dxf.center, v.dxf.radius
+                    rough.append((c.x - r, c.y - r, c.x + r, c.y + r))
+            except Exception:  # noqa: BLE001
+                continue
+        x = core_extents(rough)[0]
+        cap = CURVE_TOL * max(x[2] - x[0], x[3] - x[1]) if rough else None
+        polys, layers, closed, circles = [], [], [], []
+        seen, n = set(), max(len(flat), 1)
+        self.duplicates = self.zero_length = self.hatches = 0
+        for k, v in enumerate(flat):
+            if k % 2000 == 0:
+                prog(65 + int(30 * k / n), "building the geometry")
+            t = v.dxftype()
+            if t == "HATCH":
+                try:
+                    for pts in _hatch_outlines(v):
+                        polys.append(np.asarray(pts, float))
+                        layers.append(v.dxf.get("layer", "0") + HATCH_SUFFIX)
+                        closed.append(True)
+                        circles.append(None)
+                        self.hatches += 1
+                except Exception:  # noqa: BLE001
+                    self.log["HATCH"] += 1
+                continue
+            segs = segments([v], cap=cap)
+            if not segs and t != "POINT":
+                self.log[t] += 1
+            for lay, pts in segs:
+                if len(pts) < 2:
                     continue
-                for lay, pts in segments([v]):
-                    if len(pts) > 1:
-                        q = np.asarray(pts, float)
-                        polys.append(q)
-                        layers.append(lay)
-                        cl = t in ("CIRCLE", "SOLID", "TRACE", "3DFACE") or bool(getattr(v, "closed", False)) \
-                            or bool(getattr(v, "is_closed", False)) or \
-                            (len(q) > 3 and abs(q[0, 0] - q[-1, 0]) + abs(q[0, 1] - q[-1, 1]) < 1e-9 * (1 + abs(q).max()))
-                        closed.append(cl)
-                        if t == "CIRCLE":
-                            c = v.dxf.center
-                            circles.append((float(c.x), float(c.y), float(v.dxf.radius)) if _standard_extrusion(v)
-                                           else None)
-                        else:
-                            circles.append(None)
+                q = np.asarray(pts, float)
+                if not np.isfinite(q).all():
+                    self.log["bad coordinates"] += 1
+                    continue
+                if float(np.ptp(q, 0).max()) <= 1e-12 * (1 + float(np.abs(q).max())):
+                    self.zero_length += 1
+                    continue
+                key = (lay, q.tobytes())
+                if key in seen:
+                    self.duplicates += 1
+                    continue
+                seen.add(key)
+                polys.append(q)
+                layers.append(lay)
+                closed.append(t in ("CIRCLE", "SOLID", "TRACE", "3DFACE") or bool(getattr(v, "closed", False))
+                              or bool(getattr(v, "is_closed", False)) or
+                              (len(q) > 3 and abs(q[0, 0] - q[-1, 0]) + abs(q[0, 1] - q[-1, 1]) < 1e-9 * (1 + abs(q).max())))
+                circles.append(_plan_circle(v) if t == "CIRCLE" else None)
         self.polys = polys
         self.layers = np.array(layers, dtype=object)
         self.closed = np.array(closed, bool)
         self.circles = circles
+        self.arcs = []  # (cx, cy, r, layer): centres of arcs, for the centre snap
+        for v in flat:
+            if v.dxftype() == "ARC":
+                c = _plan_circle(v)
+                if c is not None:
+                    self.arcs.append((c[0], c[1], c[2], v.dxf.get("layer", "0")))
         self.texts = texts  # (text, x, y, height, rotation, layer) in drawing units
         if polys:
             self.bbox = np.array([[q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max()] for q in polys])
         else:
             self.bbox = np.zeros((0, 4))
+        real = np.array([not str(l).endswith(HATCH_SUFFIX) for l in layers], bool)
+        bb = self.bbox[real] if len(polys) else self.bbox
+        self.info = make_info(self.doc, bb, [t[3] for t in texts])
+        self.stray = core_extents(bb)[1]
         self._cache = {}
+        prog(100, "done")
+
+    def warnings(self) -> list:
+        """What the user should know about this file: [{code, level, text, names}]."""
+        out = []
+
+        def add(code, level, text, names=()):
+            out.append({"code": code, "level": level, "text": text, "names": sorted(set(names))[:30]})
+        inf = self.info
+        if not len(self.polys):
+            paper = sum(len(l) for l in self.doc.layouts if l.name != "Model")
+            add("empty", "error", "No geometry in model space." + (
+                f" There are {paper} items in paper space: in AutoCAD use EXPORTLAYOUT and open that file." if paper
+                else ""))
+        if inf.insunits == "unitless" or "ignored" in inf.units_reason:
+            add("units", "warn", inf.units_reason)
+        used = {str(l).lower(): str(l) for l in self.layers}
+        hid = [used[l] for l in self.frozen | self.off if l in used]
+        if hid:
+            add("hidden_layers", "info", f"{len(hid)} layer(s) are frozen / off in the file and start hidden here.", hid)
+        xr = [b.name for b in self.doc.blocks if getattr(b.block, "is_xref", False) or
+              getattr(b.block, "is_xref_overlay", False)]
+        if xr:
+            add("xref", "warn", f"{len(xr)} external reference(s) are not inside this file. In AutoCAD: XREF -> Bind, "
+                "then save the DXF again.", xr)
+        if self.stray:
+            add("stray", "info", f"{self.stray} item(s) lie very far from the drawing; they are ignored for units, "
+                "zoom and origin.")
+        if self.duplicates or self.zero_length:
+            add("cleaned", "info", f"Cleaned on reading: {self.duplicates} duplicate and {self.zero_length} zero-length "
+                "item(s).")
+        if self.log:
+            add("unread", "warn", "Not read: " + ", ".join(f"{k} x{v}" for k, v in self.log.most_common(12)) +
+                ". Explode them in AutoCAD if they matter.")
+        if self.hatches:
+            add("hatch", "info", f"{self.hatches} hatch outline(s) are available on layers named '...{HATCH_SUFFIX}' "
+                "(hidden; show them to trace a filled area).",
+                [str(l) for l in self.layers if str(l).endswith(HATCH_SUFFIX)])
+        if self.duplicates or self.zero_length:
+            add("cleaned", "info", f"Cleaned: {self.duplicates} duplicate and {self.zero_length} zero-length item(s).")
+        return out
 
     def mask(self, skip_layers=(), window=None):
         import numpy as np
@@ -447,13 +703,26 @@ class DrawingIndex:
 _INDEX: dict = {}
 
 
-def get_index(path: str) -> DrawingIndex:
+def layer_colors(doc) -> dict:
+    """{layer: '#rrggbb'} as in the CAD file (true colour first, else the ACI index)."""
+    from ezdxf import colors
+    out = {}
+    for la in doc.layers:
+        try:
+            rgb = la.rgb if la.rgb is not None else colors.aci2rgb(abs(la.color) if 1 <= abs(la.color) <= 255 else 7)
+            out[la.dxf.name] = "#%02x%02x%02x" % tuple(rgb)
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def get_index(path: str, progress=None) -> DrawingIndex:
     """Cached DrawingIndex per file (re-built only when the file changes)."""
     key = (path, os.path.getmtime(path))
     if key not in _INDEX:
         if len(_INDEX) >= 2:
             _INDEX.clear()
-        _INDEX[key] = DrawingIndex(path)
+        _INDEX[key] = DrawingIndex(path, progress)
     return _INDEX[key]
 
 
