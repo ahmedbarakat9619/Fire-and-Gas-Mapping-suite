@@ -265,7 +265,8 @@ def make_handler(st: State):
                     elif u.path == "/api/trace/chains":
                         g = st.trace_graph(purpose="snap")
                         a, b = d["a"], d["b"]
-                        return self._json({"chains": g.chains(a[0], a[1], b[0], b[1], float(d.get("r", 0) or 0) or None)})
+                        return self._json({"chains": g.chains(a[0], a[1], b[0], b[1], float(d.get("r", 0) or 0) or None,
+                                                             avoid=d.get("avoid"))})
                     elif u.path == "/api/trace/pipe_edges":
                         g = st.trace_graph(purpose="snap")
                         r = K.SG.pipe_from_edges(g, d["p1"], d["p2"], float(d["r"]))
@@ -353,7 +354,7 @@ def make_handler(st: State):
     return H
 
 
-TOOL_VERSION = "5.0"
+TOOL_VERSION = "5.1"
 
 
 class _Server(ThreadingHTTPServer):

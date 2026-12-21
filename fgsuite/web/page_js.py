@@ -44,10 +44,10 @@ async function browseDxf(){ try{ const r=await fetch('/study/pick',{method:'POST
 async function openPath(){ afterOpen(await api('/api/open',{path:$('path').value}))}
 async function upload(inp){ const f=inp.files[0]; if(!f) return; const buf=await f.arrayBuffer(); toast('Uploading '+f.name+' ...');
   afterOpen(await api('/api/upload?name='+encodeURIComponent(f.name),buf,true))}
-async function setSettings(d){ const j=await api('/api/settings',d); invalidateGraph(); setState(j); if('units' in d||'rot_deg' in d||'roles' in d) await loadGeo(true)}
-async function clearWindow(){ invalidateGraph(); setState(await api('/api/window',{clear:true})); await loadGeo(true)}
+async function setSettings(d){ await flushSave(); const j=await api('/api/settings',d); invalidateGraph(); setState(j); if('units' in d||'rot_deg' in d||'roles' in d) await loadGeo(true)}
+async function clearWindow(){ await flushSave(); invalidateGraph(); setState(await api('/api/window',{clear:true})); await loadGeo(true)}
 async function loadSession(){ undoReset(); invalidateGraph(); setState(await api('/api/session/load',{path:$('sesspath').value})); await loadGeo(true); openStep(4)}
-async function saveTol(){ const sn=+$('tsnap').value/1000, gp=+$('tgap').value/1000; if(!(sn>0)) return toast('Snap must be > 0',true);
+async function saveTol(){ await flushSave(); const sn=+$('tsnap').value/1000, gp=+$('tgap').value/1000; if(!(sn>0)) return toast('Snap must be > 0',true);
   invalidateGraph(); setState(await api('/api/settings',{defaults:{trace_snap:sn,trace_gap:gp,trace_ignore_piping:$('tpipe').checked?1:0}})); await ensureGraph(); toast('Trace graph rebuilt')}
 function clsDefaults(){ const c=$('newcls').value.trim(), d=S?S.defaults:{}; const h={equipment:d.equipment_h,building:d.building_h,structure:d.structure_h,slab:d.slab_h,pit:d.pit_depth,roof:d.roof_h,custom:d.custom_h}[c];
   if(h!==undefined){$('newh').value=(+h).toFixed(2)} $('newz0').value=c==='pit'?(-(+h||1)).toFixed(2):'0'}
@@ -77,7 +77,7 @@ function refreshSide(){
   if(S.last_export) showExport(S.last_export);
 }
 async function setRole(l,r){ const roles={};roles[l]=r; await setSettings({roles}) }
-async function suggestRun(){ if(!S||!S.open) return toast('Open a DXF first',true); snapshot();
+async function suggestRun(){ if(!S||!S.open) return toast('Open a DXF first',true); snapshot(); await flushSave();
   await api('/api/settings',{defaults:{pipe_cl_z:+$('df_pipe_cl_z').value,min_vessel_r:+$('df_min_vessel_r').value}}); toast('Suggesting ...');
   const j=await api('/api/suggest',{}); setState(j); const r=j.recognition;
   $('recsum').innerHTML=Object.entries(r).map(([k,v])=>`${k}: <b>${v}</b>`).join(' · '); tab('cand'); toast(r.candidates+' candidates - accept the good ones in the Candidates tab')}
@@ -110,7 +110,9 @@ function hashCol(t){let h=0;for(const c of String(t))h=(h*31+c.charCodeAt(0))>>>
 function colOf(it){return it.color||CLS_COL[it.cls]||toHex(hashCol(it.cls))}
 function toHex(c){const d=document.createElement('canvas').getContext('2d');d.fillStyle=c;return d.fillStyle}
 function areaOf(p){let a=0;for(let i=0,j=p.length-1;i<p.length;j=i++)a+=(p[j][0]*p[i][1]-p[i][0]*p[j][1]);return a/2}
-function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fillRect(0,0,W(),H()); if(!G||!S||view==='3d') return; const d=DPR();
+let DRAWQ=0;
+function draw(){ if(!DRAWQ) DRAWQ=requestAnimationFrame(()=>{DRAWQ=0; drawNow()}) }
+function drawNow(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fillRect(0,0,W(),H()); if(!G||!S||view==='3d') return; const d=DPR();
   const roleOf=li=>S.roles[G.layers[li]]||'auto'; const byRole={};
   for(const [li,f] of G.polys){const r=roleOf(li);(byRole[r]=byRole[r]||[]).push(f)}
   ctx.lineWidth=1*d;
@@ -161,7 +163,8 @@ function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fillRe
     if(mode==='walk'&&draft.length>=3){ctx.strokeStyle='#2b8a3e';ctx.lineWidth=2*d;ctx.beginPath();ctx.arc(sx(draft[0][0]),sy(draft[0][1]),7*d,0,7);ctx.stroke()}}
   if(chainsPv&&chainsPv.length){const c=chainsPv[chainIdx%chainsPv.length];const st=draft[draft.length-1];ctx.strokeStyle='#2b8a3e';ctx.lineWidth=3*d;ctx.setLineDash([7,4]);poly([st,...c],false);ctx.stroke();ctx.setLineDash([])}
   if(pipeP1){ctx.strokeStyle='#1971c2';ctx.lineWidth=2*d;ctx.beginPath();ctx.arc(sx(pipeP1[0]),sy(pipeP1[1]),6*d,0,7);ctx.stroke()}
-  if(snapRes&&SNAP_MODES.includes(mode)&&$('snap').checked) glyph(snapRes);
+  drawGrips();
+  if(snapRes&&(SNAP_MODES.includes(mode)||drag&&drag.grip)&&$('snap').checked) glyph(snapRes);
 }
 function glyph(s){const x=sx(s.x),y=sy(s.y),r=6*DPR();ctx.strokeStyle='#d9480f';ctx.lineWidth=2*DPR();ctx.beginPath();
   if(s.kind==='end'){ctx.rect(x-r,y-r,2*r,2*r)}
@@ -172,7 +175,7 @@ function glyph(s){const x=sx(s.x),y=sy(s.y),r=6*DPR();ctx.strokeStyle='#d9480f';
   ctx.stroke(); ctx.fillStyle='#d9480f'; ctx.font=(10*DPR())+'px Segoe UI'; ctx.fillText(s.kind,x+r+3,y-r)}
 function poly(pts,close){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(sx(p[0]),sy(p[1])):ctx.moveTo(sx(p[0]),sy(p[1])));if(close)ctx.closePath()}
 function evW(e){const r=cv.getBoundingClientRect();return [wx((e.clientX-r.left)*DPR()),wy((e.clientY-r.top)*DPR())]}
-function curPt(){ if(!mouse) return null; if(snapRes&&$('snap').checked&&SNAP_MODES.includes(mode)&&snapRes.at&&Math.hypot(snapRes.at[0]-mouse[0],snapRes.at[1]-mouse[1])*V.k<14*DPR()) return [snapRes.x,snapRes.y];
+function curPt(){ if(!mouse) return null; if(snapRes&&$('snap').checked&&(SNAP_MODES.includes(mode)||drag&&drag.grip)&&snapRes.at&&Math.hypot(snapRes.at[0]-mouse[0],snapRes.at[1]-mouse[1])*V.k<14*DPR()) return [snapRes.x,snapRes.y];
   if($('ortho').checked&&draft.length){const a=draft[draft.length-1];return Math.abs(mouse[0]-a[0])>=Math.abs(mouse[1]-a[1])?[mouse[0],a[1]]:[a[0],mouse[1]]} return mouse}
 
 // ---------------------------------------------------------------- server queries (throttled, one in flight)
@@ -186,24 +189,35 @@ function requestPick(w){ if(!graph) return; pickWant=w; if(pickBusy) return; pic
 
 // ---------------------------------------------------------------- mouse
 cv.addEventListener('contextmenu',e=>e.preventDefault());
-cv.addEventListener('wheel',e=>{e.preventDefault();const w=evW(e),f=e.deltaY<0?1.2:1/1.2;V.k*=f;const w2=evW(e);V.cx+=w[0]-w2[0];V.cy+=w[1]-w2[1];draw()},{passive:false});
+cv.addEventListener('wheel',e=>{e.preventDefault();const w=evW(e),f=Math.pow(1.0016,-e.deltaY*(e.deltaMode===1?33:1));V.k=Math.max(1e-4,Math.min(V.k*f,1e6));const w2=evW(e);V.cx+=w[0]-w2[0];V.cy+=w[1]-w2[1];draw()},{passive:false});
 cv.addEventListener('mousedown',e=>{ hidePopup(); const w=evW(e); justDragged=false;
+  if(e.button===0&&['select','pan'].includes(mode)){ const g=gripAt(w); if(g){ drag={grip:g,w,x:e.clientX,y:e.clientY,snap0:plain(),moved:false}; cv.style.cursor='move'; requestSnap(w); return} }
+  if(e.button===0&&mode==='select'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey){ const hit=itemAt(w); if(hit&&sel.has(hit.id)){ drag={body:true,w,last:w,x:e.clientX,y:e.clientY,snap0:plain(),moved:false}; cv.style.cursor='move'; return} }
   if(e.button===1||e.button===2||mode==='pan'){drag={pan:true,x:e.clientX,y:e.clientY,cx:V.cx,cy:V.cy,w,shift:e.shiftKey||e.ctrlKey,alt:e.altKey};cv.style.cursor='grabbing';return}
   if(['window','box','select'].includes(mode)) drag={rect:true,w:(mode==='select'?w:(curPt()||w)),shift:e.shiftKey||e.ctrlKey,alt:e.altKey,x:e.clientX,y:e.clientY}});
 cv.addEventListener('mousemove',e=>{ const w=evW(e); mouse=w;
+  if(drag&&(drag.grip||drag.body)){ if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)>2) drag.moved=true; if(!drag.moved) return;
+    if(drag.grip){ requestSnap(w); const c=curPt()||w; applyGrip(drag.grip,c,e.shiftKey)} else { let c=w; if(e.shiftKey){ const dx=w[0]-drag.w[0],dy=w[1]-drag.w[1]; c=Math.abs(dx)>=Math.abs(dy)?[w[0],drag.w[1]]:[drag.w[0],w[1]]}
+      const dx=c[0]-drag.last[0],dy=c[1]-drag.last[1]; for(const it of selItems()){ moveIt(it,dx,dy,0); it.fp=fpOf(it)} drag.last=c;
+      $('status').textContent=`move dx ${(c[0]-drag.w[0]).toFixed(3)}  dy ${(c[1]-drag.w[1]).toFixed(3)} m  (Shift = straight)`}
+    draw(); return}
+  if(['select','pan'].includes(mode)&&!drag){ const g=gripAt(w); cv.style.cursor=g?(g.t==='mid'?'copy':'move'):(mode==='pan'?'grab':'crosshair'); if(g) $('status').textContent=g.tip||'' }
   if(drag&&drag.pan){V.cx=drag.cx-(e.clientX-drag.x)*DPR()/V.k;V.cy=drag.cy+(e.clientY-drag.y)*DPR()/V.k;if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)>3)justDragged=true;draw();return}
   if(SNAP_MODES.includes(mode)) requestSnap(w); else snapRes=null;
   if(mode==='pick') requestPick(w);
   if(mode!=='pick'){const c=curPt();$('status').textContent=`X ${c[0].toFixed(3)}  Y ${c[1].toFixed(3)} m`+(snapRes&&SNAP_MODES.includes(mode)&&$('snap').checked?'  ·  snap: '+snapRes.kind:'')}
   draw()});
 cv.addEventListener('mouseup',async e=>{ if(!drag) return; const d=drag; drag=null; cv.style.cursor=mode==='pan'?'grab':'crosshair';
+  if(d.grip||d.body){ if(d.moved){ justDragged=true; UNDO.push(d.snap0); if(UNDO.length>100) UNDO.shift(); REDO=[];
+      if(d.body) detach(new Set(sel)); if(d.grip&&d.grip.it.kind==='prism') d.grip.it.outline=[]; changed(); toast(d.body?'Moved':'Edited - Ctrl+Z to undo')}
+    else if(d.body){ sel.clear(); pickAt(d.w,true,e.altKey); renderTable(); draw() } return}
   if(d.pan){ if(mode==='pan'&&e.button===0&&!justDragged){ if(!d.shift) sel.clear(); pickAt(d.w,true,d.alt); renderTable(); draw()} return}
   const a=d.w,b=curPt()||a; const small=Math.abs(a[0]-b[0])*V.k<5&&Math.abs(a[1]-b[1])*V.k<5; if(!small) justDragged=true;
-  if(mode==='window'&&!small){invalidateGraph();setState(await api('/api/window',{x0:a[0],y0:a[1],x1:b[0],y1:b[1]}));await loadGeo(false);toast('Window set - now pick the origin');setMode('origin')}
+  if(mode==='window'&&!small){await flushSave();invalidateGraph();setState(await api('/api/window',{x0:a[0],y0:a[1],x1:b[0],y1:b[1]}));await loadGeo(false);toast('Window set - now pick the origin');setMode('origin')}
   else if(mode==='box'&&!small){addSurface([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]],{src:'box'})}
   else if(mode==='select'){ if(!d.shift) sel.clear(); if(small) pickAt(b,true,d.alt); else rectSel(a,b,d.alt); renderTable(); draw()} });
 cv.addEventListener('click',async e=>{ if(justDragged){justDragged=false;return} if(e.button!==0) return; const w=curPt()||evW(e), raw=evW(e);
-  if(mode==='origin'){ if(S.items.length&&!confirm('Set local (0,0) here? Existing items move with the drawing.'))return; invalidateGraph(); setState(await api('/api/origin',{x:w[0],y:w[1]}));await loadGeo(true);toast('Origin set - now trace the surfaces');openStep(4);setMode('pick')}
+  if(mode==='origin'){ if(S.items.length&&!confirm('Set local (0,0) here? Existing items move with the drawing.'))return; await flushSave(); invalidateGraph(); setState(await api('/api/origin',{x:w[0],y:w[1]}));await loadGeo(true);toast('Origin set - now trace the surfaces');openStep(4);setMode('pick')}
   else if(mode==='pick') await pickClick(raw);
   else if(mode==='walk') await walkClick(w);
   else if(mode==='entity') await entityClick(raw);
@@ -217,7 +231,39 @@ cv.addEventListener('click',async e=>{ if(justDragged){justDragged=false;return}
   else if(mode==='route') routeClick(w);
   else if(mode==='move'||mode==='copy'||mode==='rotate') xformClick(w);
   else if(mode==='pipe'||mode==='measure'){ if(!draft.length){draft=[w]} else { const a=draft[0]; draft=[]; if(mode==='pipe') addPipe(a,w); else toast('Distance '+Math.hypot(w[0]-a[0],w[1]-a[1]).toFixed(3)+' m  (dx '+(w[0]-a[0]).toFixed(3)+', dy '+(w[1]-a[1]).toFixed(3)+')')} draw()} });
-cv.addEventListener('dblclick',e=>{ if(mode==='walk'&&draft.length>=3){ finishWalk() } else if(mode==='route'&&route.length>=2){ finishRoute() } });
+cv.addEventListener('dblclick',e=>{ if(mode==='walk'&&draft.length>=3){ finishWalk() } else if(mode==='route'&&route.length>=2){ finishRoute() }
+  else if(['select','pan'].includes(mode)){ const g=gripAt(evW(e)); if(g&&g.t==='v') delVertex(g) } });
+
+// ---------------------------------------------------------------- grips: edit the selected item in place
+// prism: corners (drag; double-click = delete) + mid-edge (drag = new corner); cylinder / sphere: centre + radius;
+// pipe run: bends (drag) + mid-leg (new bend); straight pipe: both ends; valve: centre
+function gripsOf(it){ const g=[];
+  if(it.kind==='prism'){ const P=it.pts; for(let i=0;i<P.length;i++){ const a=P[i],b=P[(i+1)%P.length]; g.push({t:'v',i,p:a,tip:'corner: drag to move, double-click to delete'}); g.push({t:'mid',i,p:[(a[0]+b[0])/2,(a[1]+b[1])/2],tip:'drag to add a corner'})} }
+  else if(it.kind==='vcyl'||it.kind==='sphere'){ g.push({t:'c',p:[it.x,it.y],tip:'centre: drag to move'}); g.push({t:'r',p:[it.x+it.r,it.y],tip:'drag to change the radius'}) }
+  else if(it.kind==='run'){ const P=it.path; const flat=[]; for(let i=0;i<P.length;i++){ if(i&&Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1])<1e-6) continue; flat.push(i)}
+    flat.forEach((i,k)=>{ g.push({t:'pv',i,p:[P[i][0],P[i][1]],tip:'bend point: drag to move'+(flat.length>2?', double-click to delete':'')}); if(k<flat.length-1){ const j=flat[k+1]; g.push({t:'pmid',i,j,p:[(P[i][0]+P[j][0])/2,(P[i][1]+P[j][1])/2],tip:'drag to add a bend'}) } }) }
+  else if(it.kind==='pipe'){ g.push({t:'e1',p:[it.x1,it.y1],tip:'pipe end'}); g.push({t:'e2',p:[it.x2,it.y2],tip:'pipe end'}) }
+  else if(it.kind==='valve'){ g.push({t:'c',p:[it.x,it.y],tip:'valve: drag to move'}) }
+  return g}
+function gripItem(){ if(sel.size!==1||!S) return null; const it=S.items.find(i=>sel.has(i.id)); return it&&!it.candidate?it:null}
+function gripAt(w){ const it=gripItem(); if(!it) return null; const R=8*DPR()/V.k; let best=null,bd=R;
+  for(const g of gripsOf(it)){ const d=Math.hypot(g.p[0]-w[0],g.p[1]-w[1])*(g.t==='mid'||g.t==='pmid'?1.25:1); if(d<bd){bd=d;best=g} } if(best) best.it=it; return best}
+function applyGrip(g,c,straight){ const it=g.it; c=[r4(c[0]),r4(c[1])];
+  if(g.t==='v'){ if(straight){ const P=it.pts,n=P.length,a=P[(g.i-1+n)%n]; c=Math.abs(c[0]-a[0])>=Math.abs(c[1]-a[1])?[c[0],a[1]]:[a[0],c[1]]} it.pts[g.i]=c }
+  else if(g.t==='mid'){ it.pts.splice(g.i+1,0,c); g.t='v'; g.i=g.i+1 }
+  else if(g.t==='c'){ it.x=c[0]; it.y=c[1] }
+  else if(g.t==='r'){ const r=Math.max(0.01,Math.hypot(c[0]-it.x,c[1]-it.y)); if(it.kind==='sphere'){const zb=it.z-it.r; it.r=r4(r); it.z=r4(zb+it.r)} else it.r=r4(r) }
+  else if(g.t==='pv'){ const z=it.path[g.i][2], x0=it.path[g.i][0], y0=it.path[g.i][1]; for(const p of it.path) if(Math.abs(p[0]-x0)<1e-6&&Math.abs(p[1]-y0)<1e-6){p[0]=c[0];p[1]=c[1]} }
+  else if(g.t==='pmid'){ const a=it.path[g.i],b=it.path[g.j]; it.path.splice(g.j,0,[c[0],c[1],(a[2]+b[2])/2]); g.t='pv'; g.i=g.j }
+  else if(g.t==='e1'){ it.x1=c[0]; it.y1=c[1] } else if(g.t==='e2'){ it.x2=c[0]; it.y2=c[1] }
+  it.fp=fpOf(it); $('status').textContent=`X ${c[0].toFixed(3)}  Y ${c[1].toFixed(3)} m`+(it.kind==='vcyl'||it.kind==='sphere'?`  ·  R ${(+it.r).toFixed(3)} m`:'')}
+function delVertex(g){ const it=g.it; if(it.kind==='prism'){ if(it.pts.length<=3) return toast('A surface needs at least 3 corners',true); snapshot(); it.pts.splice(g.i,1); it.outline=[]; changed(); toast('Corner deleted')}
+  else if(it.kind==='run'){ if(it.path.length<=2) return; snapshot(); const x0=it.path[g.i][0],y0=it.path[g.i][1]; it.path=it.path.filter(p=>!(Math.abs(p[0]-x0)<1e-6&&Math.abs(p[1]-y0)<1e-6)); if(it.path.length<2){ undo(); return} changed(); toast('Bend deleted')} }
+function drawGrips(){ const it=gripItem(); if(!it||!['select','pan','move','copy','rotate'].includes(mode)) return; const d=DPR(), s=4.5*d;
+  for(const g of gripsOf(it)){ const x=sx(g.p[0]),y=sy(g.p[1]); ctx.beginPath();
+    if(g.t==='mid'||g.t==='pmid'){ ctx.arc(x,y,s*0.75,0,7); ctx.fillStyle=THM.cv; ctx.fill(); ctx.strokeStyle='#0284c7'; ctx.lineWidth=1.4*d; ctx.stroke() }
+    else if(g.t==='r'){ ctx.moveTo(x,y-s*1.2);ctx.lineTo(x+s*1.2,y);ctx.lineTo(x,y+s*1.2);ctx.lineTo(x-s*1.2,y);ctx.closePath(); ctx.fillStyle='#0284c7'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=1*d; ctx.stroke() }
+    else { ctx.rect(x-s,y-s,2*s,2*s); ctx.fillStyle='#0284c7'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=1.2*d; ctx.stroke() } } }
 
 // ---------------------------------------------------------------- tools
 const GUIDE={
@@ -251,7 +297,7 @@ async function setMode(m){ if(['move','copy','rotate'].includes(m)&&!sel.size){t
   document.querySelectorAll('button[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m)); cv.style.cursor=m==='pan'?'grab':'crosshair';
   if(view==='3d'&&m!=='pan') setView('split');
   setGuide(); draw();
-  if(S&&S.open&&(SNAP_MODES.includes(m)||['pick','entity','tpipe','cline'].includes(m))&&m!=='window'){ try{await ensureGraph()}catch(e){} }}
+  if(S&&S.open&&(SNAP_MODES.includes(m)||['pick','entity','tpipe','cline','select'].includes(m))&&m!=='window'){ try{await ensureGraph()}catch(e){} }}
 document.addEventListener('keydown',e=>{ const tag=e.target.tagName; if(tag==='INPUT'&&e.target.id!=='typedin'||tag==='SELECT'||tag==='TEXTAREA') return;
   if(e.target.id==='typedin'){ if(e.key==='Enter'){applyTyped();e.preventDefault()} else if(e.key==='Escape'){hideTyped()} return}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();return undo()}
@@ -274,7 +320,7 @@ document.addEventListener('keydown',e=>{ const tag=e.target.tagName; if(tag==='I
   if(mode==='walk'&&k==='c'&&draft.length>=3) return finishWalk();
   const map={p:'pick',w:'walk',e:'entity',b:'box',s:'split',l:'level',v:'select',d:'measure',t:'tpipe',k:'cline',r:'route',m:'move',c:'copy',o:'rotate'};
   if(map[k]){ openStep(['tpipe','cline','route'].includes(map[k])?5:4); return setMode(map[k])}
-  if(k==='f') fit(); });
+  if(k==='f'){ if(view==='3d') loadMesh(true); else fit()} });
 function showTyped(ch){ const t=$('typed'); const c=mouse||draft[draft.length-1]||route[route.length-1]||(xform&&xform.base); t.style.left=Math.min(sx(c[0])/DPR()+14,$('main').clientWidth-170)+'px'; t.style.top=(sy(c[1])/DPR()+14)+'px'; t.style.display='block'; $('typedin').value=ch; $('typedin').focus()}
 function hideTyped(){ $('typed').style.display='none'; $('typedin').blur()}
 function applyTyped(){ const v=$('typedin').value.trim(); hideTyped();
@@ -295,15 +341,42 @@ async function pickClick(w){ if(!graph) await ensureGraph(); const j=await api('
   addSurface(f.pts,{src:'pick',closures:f.closures,area:f.area})}
 async function walkClick(w){ if(draft.length>=3&&Math.hypot(w[0]-draft[0][0],w[1]-draft[0][1])*V.k<10*DPR()) return finishWalk();
   if(chainsPv){chainsPv=null}
-  draft.push([+w[0].toFixed(5),+w[1].toFixed(5)]); batches.push(1);
+  const p=[+w[0].toFixed(5),+w[1].toFixed(5)], last=draft[draft.length-1];
+  if(last&&Math.hypot(p[0]-last[0],p[1]-last[1])*V.k<2) return;   // double click on the same corner
+  draft.push(p); batches.push(1);
   const snapped=snapRes&&(snapRes.kind==='end'||snapRes.kind==='int')&&Math.abs(snapRes.x-w[0])<1e-9&&Math.abs(snapRes.y-w[1])<1e-9;
-  if(draft.length>=2&&snapped&&graph){ const a=draft[draft.length-2]; const j=await api('/api/trace/chains',{a,b:w,r:12*DPR()/V.k});
+  if(draft.length>=2&&snapped&&graph&&$('walkfollow').checked){ const a=draft[draft.length-2], n0=draft.length;
+    const j=await api('/api/trace/chains',{a,b:w,r:12*DPR()/V.k,avoid:draft.slice(0,-1)});
+    if(draft.length!==n0||mode!=='walk') return;   // the user went on clicking meanwhile
     const ch=(j.chains||[]).filter(c=>c.length); if(ch.length===1) {chainsPv=ch;chainIdx=0;acceptChain(true)} else if(ch.length>1){chainsPv=ch;chainIdx=0;toast(ch.length+' branches: Tab = next, Enter = take it, or keep clicking')} }
   draw()}
 function acceptChain(auto){ const c=chainsPv[chainIdx%chainsPv.length]; chainsPv=null; let added=0;
-  for(const p of c){ if(draft.length>=3&&Math.hypot(p[0]-draft[0][0],p[1]-draft[0][1])<1e-6){ if(added) batches.push(added); return finishWalk() } draft.push(p); added++ }
+  for(const p of c){ if(draft.length>=3&&Math.hypot(p[0]-draft[0][0],p[1]-draft[0][1])<1e-4){ if(added) batches.push(added); return finishWalk() }
+    if(draft.some(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<1e-4)) break;   // never run over the outline already walked
+    draft.push(p); added++ }
   if(added) batches.push(added); draw()}
-function finishWalk(){ const pts=draft.slice(); draft=[];batches=[];chainsPv=null; if(pts.length<3) return toast('At least 3 points',true); addSurface(pts,{src:'walk'}); draw()}
+// clean a hand-walked outline: duplicates, spikes (going back along a line), straight-through points; then check
+// that it does not cross itself (a crossing outline makes a twisted surface)
+function cleanOutline(pts,eps){ eps=eps||1e-4; let P=pts.map(p=>[+(+p[0]).toFixed(5),+(+p[1]).toFixed(5)]);
+  for(let pass=0;pass<4;pass++){ const Q=[]; for(const p of P){ const l=Q[Q.length-1]; if(!l||Math.hypot(p[0]-l[0],p[1]-l[1])>eps) Q.push(p)}
+    while(Q.length>1&&Math.hypot(Q[0][0]-Q[Q.length-1][0],Q[0][1]-Q[Q.length-1][1])<=eps) Q.pop();
+    let changed=false; const R=[];
+    for(let i=0;i<Q.length;i++){ const a=Q[(i-1+Q.length)%Q.length],b=Q[i],c=Q[(i+1)%Q.length];
+      const ux=b[0]-a[0],uy=b[1]-a[1],vx=c[0]-b[0],vy=c[1]-b[1],lu=Math.hypot(ux,uy),lv=Math.hypot(vx,vy);
+      if(lu<eps||lv<eps){changed=true;continue}
+      const cr=(ux*vy-uy*vx)/(lu*lv), dt=(ux*vx+uy*vy)/(lu*lv);
+      if(Math.abs(cr)<1e-4){ changed=true; continue }   // straight on (dt>0) or a spike back (dt<0)
+      R.push(b)}
+    P=R; if(!changed) break}
+  return P}
+function selfCross(P){ const n=P.length; const o=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+  for(let i=0;i<n;i++){ const a=P[i],b=P[(i+1)%n]; for(let j=i+2;j<n;j++){ if(i===0&&j===n-1) continue; const c=P[j],d=P[(j+1)%n];
+    const d1=o(a,b,c),d2=o(a,b,d),d3=o(c,d,a),d4=o(c,d,b); if(((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0))) return [i,j]}} return null}
+function finishWalk(){ const raw=draft.slice(); const pts=cleanOutline(raw); chainsPv=null;
+  if(pts.length<3){ return toast('The outline needs at least 3 corners that are not on one straight line',true)}
+  const x=selfCross(pts); if(x){ draw(); const a=pts[x[0]],b=pts[x[1]];
+    return toast(`The outline crosses itself near (${a[0].toFixed(2)}, ${a[1].toFixed(2)}) and (${b[0].toFixed(2)}, ${b[1].toFixed(2)}). Press Backspace to remove the last corners and walk again (or turn off "Follow lines").`,true)}
+  draft=[];batches=[]; addSurface(pts,{src:'walk'}); draw()}
 async function entityClick(w){ const j=await api('/api/trace/entity',{x:w[0],y:w[1],r:8*DPR()/V.k}); const en=j.entity;
   if(!en) return toast('No closed polyline / circle under the cursor',true);
   const shp=$('newshape').value;
@@ -312,7 +385,7 @@ async function entityClick(w){ const j=await api('/api/trace/entity',{x:w[0],y:w
     it.id=nextId(PRE[it.cls]||'CY');it.name=it.id;autoParent(it);S.items.push(it);sel=new Set([it.id]);changed();toast(`${it.id} added: vertical cylinder r=${r.toFixed(3)} m`);return}
   addSurface(en.pts,{src:'entity',layer:en.layer})}
 async function splitClick(raw,w){ if(!splitT){ const it=itemAt(raw,i=>i.kind==='prism'&&!i.candidate); if(!it) return toast('Click inside a traced surface',true); splitT=it.id; sel=new Set([it.id]); setGuide(); renderTable(); draw(); return}
-  draft.push(w); if(draft.length<2) return draw(); const [a,b]=draft; draft=[]; snapshot(); try{ setState(await api('/api/trace/split',{id:splitT,a,b})); toast('Split done - set the height of each part in the table') }catch(e){UNDO.pop()} splitT=null; setGuide(); draw()}
+  draft.push(w); if(draft.length<2) return draw(); const [a,b]=draft; draft=[]; snapshot(); try{ await flushSave(); setState(await api('/api/trace/split',{id:splitT,a,b})); toast('Split done - set the height of each part in the table') }catch(e){UNDO.pop()} splitT=null; setGuide(); draw()}
 async function pipe2eClick(raw){ if(!pipeP1){pipeP1=raw;setGuide();draw();return} const p1=pipeP1; pipeP1=null; setGuide();
   const j=await api('/api/trace/pipe_edges',{p1,p2:raw,r:10*DPR()/V.k}); const r=j.pipe; draw(); if(r.error) return toast(r.error,true);
   snapshot(); const it=blank('pipe','pipe'); Object.assign(it,{x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2,od:r.od_nps,nps:r.nps,z:+$('newcl').value,src:'edges'});
@@ -374,7 +447,7 @@ function runOutline(path,od){ const r=Math.max(od/2,1e-4); const P=[]; for(const
     else{const d1=u(p[0]-P[i-1][0],p[1]-P[i-1][1]),d2=u(P[i+1][0]-p[0],P[i+1][1]-p[1]);const m=u(-d1[1]-d2[1],d1[0]+d2[0]);nx=m[0];ny=m[1];k=1/Math.max(nx*-d1[1]+ny*d1[0],0.34)}
     L.push([p[0]+nx*r*k,p[1]+ny*r*k]);R.push([p[0]-nx*r*k,p[1]-ny*r*k])}
   return L.concat(R.reverse())}
-function blank(kind,cls){return {id:'',kind,cls,name:'',layer:'(drawn)',include:true,note:'',x1:0,y1:0,x2:0,y2:0,z:0,od:0,nps:'',x:0,y:0,lx:0,ly:0,lz:0,r:0,z0:0,z1:0,pts:[],parent:'',mode:'solid',color:'',src:'',candidate:false,closures:[],path:[],bend:0,group:''}}
+function blank(kind,cls){return {id:'',kind,cls,name:'',layer:'(drawn)',include:true,note:'',x1:0,y1:0,x2:0,y2:0,z:0,od:0,nps:'',x:0,y:0,lx:0,ly:0,lz:0,r:0,z0:0,z1:0,pts:[],parent:'',mode:'solid',color:'',src:'',candidate:false,closures:[],path:[],bend:0,group:'',outline:[]}}
 function insidePoly(inner,outer){ const xs=outer.map(p=>p[0]),ys=outer.map(p=>p[1]); const b=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)], t=1e-3;
   const cx=inner.reduce((a,p)=>a+p[0],0)/inner.length, cy=inner.reduce((a,p)=>a+p[1],0)/inner.length;
   for(const p of [...inner,[cx,cy]]){ if(p[0]<b[0]-t||p[0]>b[2]+t||p[1]<b[1]-t||p[1]>b[3]+t) return false; if(!pipLocal(p[0],p[1],outer)&&!onEdge(p,outer,t)) return false } return true}
@@ -414,7 +487,7 @@ async function addShaped(pts,shp,ex){ ex=ex||{}; const z0=+$('newz0').value, h=+
     it.id=nextId('P'); it.name=it.id+' riser'; S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); return toast(`${it.id}: vertical pipe ${it.nps}, Z ${z0} → ${z0+h} m`)}
   const j=await api('/api/fit',{pts,shape:shp,z0,h}); const f=j.item; snapshot();
   if(shp==='vcyl'&&cls==='equipment') cls='vessel';
-  const it=Object.assign(blank(f.kind,cls),f); it.src=ex.src||''; it.layer=ex.layer||'(traced)'; if(it.kind==='run') it.z=f.path[0][2];
+  const it=Object.assign(blank(f.kind,cls),f); it.outline=pts.map(p=>[+(+p[0]).toFixed(4),+(+p[1]).toFixed(4)]); it.src=ex.src||''; it.layer=ex.layer||'(traced)'; if(it.kind==='run') it.z=f.path[0][2];
   it.id=nextId(PRE[cls]||(f.kind==='sphere'?'SP':'CY')); it.name=it.id; it.note=SHAPE_LBL[shp]+' fitted to the outline';
   autoParent(it); if(it.parent&&it.kind!=='vcyl') it.mode='stack'; S.items.push(it); sel=new Set([it.id]); changed(); tab('surf');
   const zz=zr(S.items.find(i=>i.id===it.id)); toast(`${it.id} added · ${SHAPE_LBL[shp]} · ${cls} · Z ${zz[0].toFixed(2)} → ${zz[1].toFixed(2)} m`)}
@@ -439,9 +512,9 @@ function finishRoute(){ if(route.length<2) return toast('At least 2 points',true
 function rotP(p,c,a){const co=Math.cos(a),si=Math.sin(a);return [c[0]+(p[0]-c[0])*co-(p[1]-c[1])*si,c[1]+(p[0]-c[0])*si+(p[1]-c[1])*co]}
 const r4=v=>+(+v).toFixed(4);
 function moveIt(it,dx,dy,dz){ it.x1=r4(it.x1+dx);it.x2=r4(it.x2+dx);it.y1=r4(it.y1+dy);it.y2=r4(it.y2+dy);it.x=r4(it.x+dx);it.y=r4(it.y+dy);it.z=r4(it.z+dz);it.z0=r4(it.z0+dz);it.z1=r4(it.z1+dz);
-  it.pts=it.pts.map(p=>[r4(p[0]+dx),r4(p[1]+dy)]); it.path=(it.path||[]).map(p=>[r4(p[0]+dx),r4(p[1]+dy),r4((p[2]||0)+dz)]); it.closures=(it.closures||[]).map(q=>[q[0]+dx,q[1]+dy,q[2]+dx,q[3]+dy])}
+  it.pts=it.pts.map(p=>[r4(p[0]+dx),r4(p[1]+dy)]); it.path=(it.path||[]).map(p=>[r4(p[0]+dx),r4(p[1]+dy),r4((p[2]||0)+dz)]); it.closures=(it.closures||[]).map(q=>[q[0]+dx,q[1]+dy,q[2]+dx,q[3]+dy]); it.outline=(it.outline||[]).map(p=>[r4(p[0]+dx),r4(p[1]+dy)])}
 function rotIt(it,c,a){ const R=p=>rotP(p,c,a).map(r4); [it.x1,it.y1]=R([it.x1,it.y1]);[it.x2,it.y2]=R([it.x2,it.y2]);[it.x,it.y]=R([it.x,it.y]);
-  it.pts=it.pts.map(p=>R(p)); it.path=(it.path||[]).map(p=>[...R(p),p[2]]); it.closures=(it.closures||[]).map(q=>[...R([q[0],q[1]]),...R([q[2],q[3]])]);
+  it.pts=it.pts.map(p=>R(p)); it.path=(it.path||[]).map(p=>[...R(p),p[2]]); it.closures=(it.closures||[]).map(q=>[...R([q[0],q[1]]),...R([q[2],q[3]])]); it.outline=(it.outline||[]).map(p=>R(p));
   if(it.kind==='valve'&&Math.abs(Math.sin(a))>0.7){const t=it.lx;it.lx=it.ly;it.ly=t}}
 function detach(moved){ for(const i of S.items) if(moved.has(i.id)&&i.parent&&!moved.has(i.parent)&&i.mode!=='stack'){i.parent='';i.mode='solid'} }
 function cloneSel(){ const map={}, gmap={}, out=[]; for(const it of selItems()){ const {fp,...rest}=it; const c=JSON.parse(JSON.stringify(rest)); c.id=nextId(PRE[c.cls]||(c.kind==='run'?'P':'CU')); map[it.id]=c.id;
@@ -456,8 +529,10 @@ function xformClick(w){ if(!sel.size) return toast('Select items first',true); i
   if(mode==='rotate'){ if(!xform.ref){xform.ref=w;hideTyped();setGuide();return draw()} const b=xform.base; return doRotate(b,(Math.atan2(w[1]-b[1],w[0]-b[0])-Math.atan2(xform.ref[1]-b[1],xform.ref[0]-b[0]))*180/Math.PI)}
   doMove(w[0]-xform.base[0],w[1]-xform.base[1],0)}
 function dupSel(){ if(!sel.size) return; snapshot(); const c=cloneSel(); for(const it of c) moveIt(it,1,1,0); sel=new Set(c.map(i=>i.id)); changed(); toast(c.length+' item(s) duplicated (offset 1 m) - press M to place them')}
-async function convertSel(){ const shp=$('bv_shape').value; const ids=selItems().filter(i=>['prism','vcyl','sphere','run'].includes(i.kind)).map(i=>i.id); if(!ids.length) return toast('Select surfaces first',true);
-  snapshot(); await flushSave(); setState(await api('/api/items/convert',{ids,shape:shp})); toast(ids.length+' item(s) → '+SHAPE_LBL[shp])}
+async function convertSel(){ return convertTo(selItems().map(i=>i.id),$('bv_shape').value)}
+async function convertTo(ids,shp){ ids=ids.filter(id=>{const i=S.items.find(x=>x.id===id);return i&&['prism','vcyl','sphere'].includes(i.kind)||i&&i.kind==='run'&&i.cls!=='pipe'});
+  if(!ids.length) return toast('Select surfaces (not pipes) to change their shape',true); if(shp==='riser') return toast('A riser is a pipe: draw it with the Riser shape',true);
+  snapshot(); const keep=new Set(sel); await flushSave(); setState(await api('/api/items/convert',{ids,shape:shp})); sel=new Set([...keep].filter(id=>S.items.some(i=>i.id===id))); renderTable(); draw(); toast(ids.length+' item(s) → '+SHAPE_LBL[shp])}
 function bulkDz(){ const v=+$('bv_dz').value; if(!v) return toast('Type a ΔZ first',true); snapshot(); for(const it of selItems()){ moveIt(it,0,0,v); if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent=''} } changed(); toast('Moved up/down by '+v+' m')}
 function setZ0(it,v){ const [a,b]=zr(it); if(isSurf(it)&&(it.kind==='prism'||it.kind==='vcyl')){const h=it.z1-it.z0;it.z0=v;if(it.mode!=='hole')it.z1=v+h;if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent=''}} else moveIt(it,0,0,v-a)}
 function setH(it,v){ if(it.kind==='prism'||it.kind==='vcyl'){ if(it.mode==='hole') it.z0=it.z1-v; else it.z1=it.z0+v} else if(it.kind==='sphere'){const z0=it.z-it.r;it.r=v/2;it.z=z0+it.r} else if(it.kind==='run'){const z0=zr(it)[0];it.od=v;moveIt(it,0,0,z0-zr(it)[0])}}
@@ -479,13 +554,16 @@ function undoReset(){UNDO=[];REDO=[]}
 function restore(js){ const d=JSON.parse(js); S.items=d.items; S.leaks=d.leaks; for(const it of S.items) it.fp=fpOf(it); sel=new Set([...sel].filter(id=>S.items.some(i=>i.id===id))); renderTable(); draw(); refreshSide(); queueSave(true); if(view!=='2d') mesh3dLater()}
 function undo(){ if(!UNDO.length) return toast('Nothing to undo'); REDO.push(plain()); restore(UNDO.pop()); toast('Undone')}
 function redo(){ if(!REDO.length) return toast('Nothing to redo'); UNDO.push(plain()); restore(REDO.pop()); toast('Redone')}
-let savePending=null;
-function queueSave(leaksToo){ clearTimeout(saveT); savePending=leaksToo?'both':'items'; saveT=setTimeout(flushSave,400)}
-async function flushSave(){ clearTimeout(saveT); if(!savePending||!S) return; const what=savePending; savePending=null;
-  const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r)}); if(what==='both'){await api('/api/leaks',{leaks:S.leaks})}
-  const keepSel=sel; S.items=j.items; for(const it of S.items) it.fp=it.fp||fpOf(it); sel=keepSel; $('warns').innerHTML=(j.warnings||[]).map(esc).join('<br>'); refreshSide(); renderTable(); draw()}
+let savePending=null, EDITV=0, SAVING=null;
+function queueSave(leaksToo){ clearTimeout(saveT); EDITV++; savePending=savePending==='both'||leaksToo?'both':'items'; saveT=setTimeout(flushSave,400)}
+// the server copy replaces the local one only when nothing was edited while it was on its way (no lost edits)
+async function flushSave(){ clearTimeout(saveT); if(SAVING) await SAVING; if(!savePending||!S) return; const what=savePending; savePending=null; const v=EDITV;
+  SAVING=(async()=>{ const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r)}); if(what==='both'){await api('/api/leaks',{leaks:S.leaks})}
+    $('warns').innerHTML=(j.warnings||[]).map(esc).join('<br>');
+    if(EDITV===v&&!savePending){ const keepSel=sel; S.items=j.items; for(const it of S.items) it.fp=it.fp||fpOf(it); sel=keepSel; refreshSide(); renderTable(); draw()} })();
+  try{ await SAVING } finally { SAVING=null } }
 function changed(){ resolveLocal(); for(const it of S.items) it.fp=fpOf(it); renderTable(); refreshSide(); draw(); queueSave(false); if(view!=='2d') mesh3dLater()}
-function changedLeaks(){ renderTable(); refreshSide(); draw(); clearTimeout(saveT); saveT=setTimeout(async()=>{const j=await api('/api/leaks',{leaks:S.leaks}); S.leaks=j.leaks; refreshSide()},400)}
+function changedLeaks(){ renderTable(); refreshSide(); draw(); queueSave(true)}
 function selItems(){return S.items.filter(i=>sel.has(i.id))}
 function bulk(k,v){snapshot();selItems().forEach(i=>i[k]=v);changed()}
 function bulkNum(how){ const v=+$('bv_'+how).value; if($('bv_'+how).value==='') return toast('Type a value first',true); snapshot();
@@ -559,24 +637,29 @@ function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='
    const zz=(i.kind==='pipe'||i.kind==='valve')?'CL '+i.z.toFixed(2):i.z0.toFixed(2)+' → '+i.z1.toFixed(2);
    return `<tr data-id="${esc(i.id)}" class="cand ${sel.has(i.id)?'sel':''} ${i.include?'':'off'}">${cb(i)}<td>${esc(i.id)}</td><td>${i.kind}</td><td>${i.cls}</td><td>${L} x ${Wd}</td><td>${zz}</td><td title="${esc(i.note)}">${esc(i.note).slice(0,70)}</td><td><button onclick="accept(new Set(['${i.id}']))">accept</button><button onclick="reject(new Set(['${i.id}']))">reject</button>${z(i)}</td></tr>`}).join('')||'<tr><td colspan="8" class="hint">No candidates. "Suggest" (step 4) proposes items automatically; they wait here for your decision.</td></tr>';
  }}
+// one field of one item (table, properties panel and top strip all go through here); returns false if nothing to do
+function setField(it,f,v,el){
+ if(f==='include') it.include=!!v; else if(f==='name') it.name=String(v); else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
+ else if(f==='bendD'){ if(it.kind==='run') it.bend=+v>0?+(+v*it.od).toFixed(4):0 }
+ else if(f==='z'||f==='cl'){ if(it.kind==='run'){ const z0=it.path.length?it.path[0][2]:it.z; moveIt(it,0,0,+v-z0)} else if(it.kind==='pipe'||it.kind==='valve') it.z=+v; else return false }
+ else if(['z0','h','z1'].includes(f)&&!(it.kind==='prism'||it.kind==='vcyl')){ if(isPipe(it)&&it.kind!=='run') return false; if(f==='z0') setZ0(it,+v); else if(f==='h') setH(it,+v); else setZ0(it,+v-(zr(it)[1]-zr(it)[0])) }
+ else if(f==='nps'){ if(!(it.kind==='pipe'||it.kind==='run')||!v) return false; const old=it.nps; it.nps=v; if(NPS[v]){ const D=it.bend>0&&it.od>0?it.bend/it.od:0; it.od=NPS[v]; if(D) it.bend=+(D*it.od).toFixed(4)} if(old&&it.name.endsWith(' '+old)) it.name=it.name.slice(0,-old.length)+v }
+ else if(f==='h'){ if(it.mode==='hole') it.z0=it.z1-(+v); else it.z1=it.z0+(+v) }
+ else if(f==='z0'){ const h=it.z1-it.z0; it.z0=+v; if(it.mode!=='hole') it.z1=it.z0+h; if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent='';toast(it.id+' is now independent (its Z0 was typed)')} }
+ else if(f==='z1'){ if(it.mode==='hole') it.z0=+v; else it.z1=Math.max(+v,it.z0+0.001) }
+ else if(f==='mode'){ it.mode=v; if(it.mode!=='solid'&&!it.parent){ const p=containing(it.kind==='prism'?it.pts:fpOf(it),it); if(!p){it.mode='solid';toast('It is not inside another surface - choose the parent',true)} else it.parent=p.id} }
+ else if(f==='parent'){ it.parent=v; if(it.parent&&it.mode==='solid') it.mode=(it.cls==='pit'&&it.kind==='prism')?'hole':'stack'; if(!it.parent) it.mode='solid' }
+ else if(f==='r'){ if(!(it.kind==='vcyl'||it.kind==='sphere')||!(+v>0)) return false; if(it.kind==='sphere'){const zb=it.z-it.r; it.r=+v; it.z=zb+it.r} else it.r=+v }
+ else if(f==='x'||f==='y'){ if(it.kind==='vcyl'||it.kind==='sphere'||it.kind==='valve') it[f]=+v; else return false }
+ else if(f==='od'){ if(!(it.kind==='pipe'||it.kind==='run')||!(+v>0)) return false; it.od=+v; it.nps=''; for(const [k,q] of Object.entries(NPS)) if(Math.abs(q-it.od)<0.003) it.nps=k; if(!it.nps) it.nps='OD '+(it.od*1000).toFixed(0)+' mm' }
+ else { it[f]=+v }
+ return true}
 $('tb').addEventListener('change',e=>{ const t=e.target; const tr=t.closest('tr'); if(!tr) return;
  if(curTab==='leak'){ const l=S.leaks[+tr.dataset.k]; const f=t.dataset.l; if(!l||!f) return; snapshot(); l[f]=f==='confirmed'?t.checked:(f==='tag'?t.value:+t.value); return changedLeaks()}
  const it=S.items.find(i=>i.id===tr.dataset.id); const f=t.dataset.f; if(!it||!f) return;
  if(f==='sel'){ t.checked?sel.add(it.id):sel.delete(it.id); renderTable(); draw(); return}
- snapshot();
- if(f==='shape'){ sel=new Set([it.id]); $('bulk').innerHTML=bulkBar(); $('bv_shape').value=t.value; UNDO.pop(); return convertSel()}
- if(f==='include') it.include=t.checked; else if(f==='name') it.name=t.value; else if(f==='cls') it.cls=t.value.trim()||it.cls; else if(f==='color') it.color=t.value; else if(f==='group') it.group=t.value.trim();
- else if(f==='bendD'){ it.bend=+t.value>0?+(+t.value*it.od).toFixed(4):0 }
- else if(f==='z'&&it.kind==='run'){ const z0=it.path.length?it.path[0][2]:it.z; moveIt(it,0,0,+t.value-z0) }
- else if(!(it.kind==='prism'||it.kind==='vcyl')&&['z0','h','z1'].includes(f)){ const v=+t.value; if(f==='z0') setZ0(it,v); else if(f==='h') setH(it,v); else setZ0(it,v-(zr(it)[1]-zr(it)[0])) }
- else if(f==='nps'){it.nps=t.value; if(NPS[t.value]) it.od=NPS[t.value]}
- else if(f==='h'){ const v=+t.value; if(it.mode==='hole') it.z0=it.z1-v; else it.z1=it.z0+v }
- else if(f==='z0'){ const h=it.z1-it.z0; it.z0=+t.value; if(it.mode!=='hole') it.z1=it.z0+h; if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent='';toast(it.id+' is now independent (its Z0 was typed)')} }
- else if(f==='z1'){ it.z1=+t.value }
- else if(f==='mode'){ it.mode=t.value; if(it.mode!=='solid'&&!it.parent){ const p=containing(it.kind==='prism'?it.pts:fpOf(it),it); if(!p){it.mode='solid';toast('It is not inside another surface - choose the parent in the next column',true)} else it.parent=p.id} }
- else if(f==='parent'){ it.parent=t.value; if(it.parent&&it.mode==='solid') it.mode=(it.cls==='pit'&&it.kind==='prism')?'hole':'stack'; if(!it.parent) it.mode='solid' }
- else { it[f]=+t.value; if(f==='od'){for(const [k,v] of Object.entries(NPS)) if(Math.abs(v-it.od)<0.003) it.nps=k} }
- changed()});
+ if(f==='shape'){ sel=new Set([it.id]); return convertTo([it.id],t.value)}
+ snapshot(); setField(it,f,t.type==='checkbox'?t.checked:t.value); changed()});
 $('tb').addEventListener('click',e=>{ const tr=e.target.closest('tr'); if(!tr||!tr.dataset.id||e.target.closest('input,select,button')) return; const id=tr.dataset.id;
   if(e.shiftKey&&lastRow){ const ids=[...document.querySelectorAll('#tb tr[data-id]')].map(r=>r.dataset.id); const a=ids.indexOf(lastRow),b=ids.indexOf(id); if(a>=0&&b>=0){ for(let k=Math.min(a,b);k<=Math.max(a,b);k++) sel.add(ids[k]); renderTable(); draw(); return} }
   if(!e.ctrlKey&&!e.metaKey) sel.clear(); sel.has(id)?sel.delete(id):sel.add(id); lastRow=id; renderTable(); draw(); setGuide(); if(view!=='2d') gl3dDraw()});

@@ -386,7 +386,7 @@ def _parallel(d, t, max_deg):
     return abs(d[0] * t[1] - d[1] * t[0]) <= math.sin(math.radians(max_deg))
 
 
-def _measure(R: _Rays, p, t, od, max_deg=35.0, reach=0.9):
+def _measure(R: _Rays, p, t, od, max_deg=22.0, reach=0.9):
     """Edges on both sides of p (normal to t): (d_left, d_right, dir_left, dir_right) or None.
 
     Lines between the edges (centre lines, insulation lines) are skipped: the pair of parallel hits whose spacing
@@ -404,7 +404,7 @@ def _measure(R: _Rays, p, t, od, max_deg=35.0, reach=0.9):
             if not _parallel(db, t, max_deg):
                 continue
             err = abs(ta + tb - od)
-            if err <= 0.2 * od + 2e-3 and (best is None or err < best[0]):
+            if err <= 0.12 * od + 2e-3 and (best is None or err < best[0]):
                 best = (err, ta, tb, da, db)
     return None if best is None else best[1:]
 
@@ -572,15 +572,61 @@ def _start_candidates(R, s0, x, y, max_od):
     return t, out
 
 
-def trace_pipe(g, x: float, y: float, r: float, max_od: float = 1.6, simplify: bool = True) -> dict:
+# standard pipe outside diameters (ASME B36.10, m) and the nominal sizes some drawings use instead
+STD_OD = (0.0213, 0.0267, 0.0334, 0.0422, 0.0483, 0.0603, 0.073, 0.0889, 0.1016, 0.1143, 0.1413, 0.1683, 0.2191,
+          0.2731, 0.3239, 0.3556, 0.4064, 0.4572, 0.508, 0.5588, 0.6096, 0.6604, 0.7112, 0.762, 0.8128, 0.8636,
+          0.9144, 1.0668, 1.2192)
+NOMINAL_IN = (0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 30, 36, 42, 48)
+
+
+def standard_od(od: float):
+    """Closest standard size to a measured width (actual OD or nominal inches) or None."""
+    best = None
+    for v in STD_OD + tuple(n * 0.0254 for n in NOMINAL_IN):
+        e = abs(v - od)
+        if e <= max(0.004, 0.04 * v) and (best is None or e < best[0]):
+            best = (e, v)
+    return None if best is None else best[1]
+
+
+def path_quality(R: _Rays, pts, od) -> float:
+    """Share of the traced centre line (by length) where both pipe edges are really found at the measured
+    diameter. Gaps at fittings count against it only a little; a run that wanders between unrelated lines scores
+    low."""
+    ok = tot = 0.0
+    for a, b in zip(pts[:-1], pts[1:]):
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if L < 1e-6:
+            continue
+        t = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        n = max(2, min(12, int(L / max(od, 0.05))))
+        good = 0
+        for k in range(n):
+            f = (k + 0.5) / n
+            if _measure(R, (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f), t, od, max_deg=15.0) is not None:
+                good += 1
+        share = good / n
+        # a straight jump across a fitting (valve, flange): no edges in the middle but edges at both ends
+        if share < 0.5 and L <= max(3.0, od * 10):
+            share = max(share, 0.6)
+        ok += share * L
+        tot += L
+    return ok / tot if tot > 0 else 0.0
+
+
+def trace_pipe(g, x: float, y: float, r: float, max_od: float = 1.25, simplify: bool = True) -> dict:
     """Follow a pipe drawn with two edge lines (optionally a centre line), starting from a click on any of its
     lines. Goes through bends (arcs or mitred), across fittings (valves, flanges, reducers drawn as other shapes)
-    and straight on through tees; stops at the pipe's ends or where a branch meets a header."""
+    and straight on through tees; stops at the pipe's ends or where a branch meets a header.
+
+    Only widths that match a standard pipe size are taken (actual OD or nominal inches), and every candidate is
+    checked after the walk: the edges must really be there along the centre line. That keeps walls, valve
+    hand-wheels, equipment outlines and text boxes from being read as (oversized, odd-shaped) pipes."""
     if g is None or g._seg_grid is None or not len(g.segs):
         return {"error": "No lines in the drawing window."}
     R = _Rays(g)
-    rr = max(r, 1e-4)
     order = []
+    Sg = None
     for rr in (max(r, 1e-4), min(max_od / 2, 10 * max(r, 1e-4))):  # 2nd: clicked between the edges of a wide pipe
         c = g._seg_grid.query(x - rr, y - rr, x + rr, y + rr)
         if not len(c):
@@ -597,36 +643,52 @@ def trace_pipe(g, x: float, y: float, r: float, max_od: float = 1.6, simplify: b
         return {"error": "Click on a line of the pipe."}
     # candidates ranked: a centre line confirmed between the edges first, then the clicked line, then the
     # narrowest pipe (a wider "pipe" between unrelated lines is less likely)
-    ranked = []
+    ranked, seen = [], set()
     for rank, i in enumerate(order):
         t, cands = _start_candidates(R, Sg[i].tolist(), x, y, max_od)
         for cx, cy, od in cands:
-            if od < 0.01 or _measure(R, (cx, cy), t, od) is None:
+            if od < 0.015 or od > max_od:
                 continue
             m = _measure(R, (cx, cy), t, od)
-            if abs(m[0] - m[1]) > 0.2 * od:
+            if m is None or abs(m[0] - m[1]) > 0.2 * od:
                 continue
+            key = (round(cx, 3), round(cy, 3), round(od, 3))
+            if key in seen:
+                continue
+            seen.add(key)
+            std = standard_od(od)
             has_centre = _on_parallel_line(R, cx, cy, t, 0.03 * od)
-            ranked.append((0 if has_centre else 1, rank, od, cx, cy, t))
-    ranked.sort(key=lambda c: c[:3])
+            ranked.append((0 if has_centre else 1, 0 if std else 1, rank, od, cx, cy, t, std))
+    ranked.sort(key=lambda c: c[:4])
     best = None
-    for _, _, od, cx, cy, t in ranked:
+    for k, (_c, _s, _r, od, cx, cy, t, std) in enumerate(ranked[:8]):
         fw, gf, bf = _walk(R, (cx, cy), t, od, start_pt=(cx, cy))
         bw, gb, bb = _walk(R, (cx, cy), (-t[0], -t[1]), od, start_pt=(cx, cy))
         pts = bw[::-1] + fw[1:]
         length = sum(math.hypot(pts[j + 1][0] - pts[j][0], pts[j + 1][1] - pts[j][1]) for j in range(len(pts) - 1))
-        best = (0, pts, od, gb[::-1] + gf, bb + bf, length)
-        if length >= 2 * od:
+        if length < od * (0.5 if _c == 0 else 1.5):
+            continue  # a symbol (valve diamond, flange) is not a pipe
+        sp = rdp(pts, max(od * 0.06, 0.004)) if simplify else pts
+        q = path_quality(R, sp, od)
+        # score: real edges along the run, a standard size, and some length (a 1-step "pipe" is a guess)
+        score = q + (0.25 if std else 0.0) + min(length / (6 * od), 1.0) * 0.15
+        if od > 0.5 and not _c == 0 and q < 0.95:
+            continue  # big "pipes" without a centre line are nearly always walls / symbol rows: be strict
+        cand = (score, q, sp, od, gb[::-1] + gf, bb + bf, length, std)
+        if best is None or score > best[0]:
+            best = cand
+        if q >= 0.85 and std and length >= 3 * od:
             break
     if best is None:
         return {"error": "No pipe found here: click one of the pipe's lines (edge or centre line)."}
-    _, pts, od, gaps, branches, length = best
-    if simplify:
-        pts = rdp(pts, max(od * 0.06, 0.004))
-    if length < od * 0.5:
-        return {"error": "The pipe piece is too short."}
+    score, q, pts, od, gaps, branches, length, std = best
+    if q < 0.6 or (not std and q < 0.85):
+        return {"error": f"This does not look like a pipe (two parallel edge lines {od * 1000:.0f} mm apart were "
+                         f"not found along it). Click an edge or the centre line of a pipe, or draw it with "
+                         f"Route."}
     return {"path": [[round(float(p[0]), 4), round(float(p[1]), 4)] for p in pts], "od": round(float(od), 4),
-            "length": round(float(length), 3), "gaps": gaps, "branches": branches}
+            "length": round(float(length), 3), "gaps": gaps, "branches": branches, "quality": round(q, 2),
+            "standard_od": std}
 
 
 # ============================================================================ single-line piping (centre lines)

@@ -760,8 +760,12 @@ class PlanarGraph:
         hs = self._adj_order[s:s + d]
         return [int(self.he_dst[h]) for h in hs]
 
-    def chains(self, ax, ay, bx, by, r=None, max_nodes=20000):
-        """From node b (reached from a) follow the graph through degree-2 nodes; one chain per branch."""
+    def chains(self, ax, ay, bx, by, r=None, max_nodes=20000, avoid=None):
+        """From node b (reached from a) follow the graph through degree-2 nodes; one chain per branch.
+
+        Never goes back the way it came: a branch that leaves b towards a (a may be several nodes away when the
+        user clicked two far corners of one line) is skipped. A chain stops when it comes back to a point in
+        ``avoid`` (the points already walked) and that point is included, so the caller can close the outline."""
         r = r if r is not None else max(self.snap * 3, 1e-4)
         a = self.nearest_node(ax, ay, r)
         b = self.nearest_node(bx, by, r)
@@ -769,16 +773,25 @@ class PlanarGraph:
             return []
         deg = self.degree()
         inx, iny = (bx - ax, by - ay)
+        Lin = math.hypot(inx, iny)
+        av = None
+        if avoid:
+            A = np.asarray(avoid, float).reshape(-1, 2)
+            av = A
+        tol = max(self.snap * 2, 1e-6)
         out = []
         for c in self.neighbours(b):
-            if c == a:
+            if c == a or c == b:
                 continue
+            ox_, oy_ = self.nodes[c] - self.nodes[b]
+            Lo = math.hypot(ox_, oy_)
+            if Lin > 1e-9 and Lo > 1e-12 and (inx * ox_ + iny * oy_) / (Lin * Lo) < -0.995:
+                continue  # straight back along the line just walked
             path = [b, c]
             seen = {b, c} | ({a} if a is not None else set())
-            if c == a:
-                continue
             prev, cur = b, c
-            while deg[cur] == 2 and len(path) < max_nodes:
+            stop = av is not None and bool((np.hypot(av[:, 0] - self.nodes[c, 0], av[:, 1] - self.nodes[c, 1]) < tol).any())
+            while not stop and deg[cur] == 2 and len(path) < max_nodes:
                 nb = [k for k in self.neighbours(cur) if k != prev]
                 if not nb:
                     break
@@ -786,9 +799,10 @@ class PlanarGraph:
                 path.append(nxt_)
                 if nxt_ in seen:
                     break
+                if av is not None and (np.hypot(av[:, 0] - self.nodes[nxt_, 0], av[:, 1] - self.nodes[nxt_, 1]) < tol).any():
+                    break
                 seen.add(nxt_)
                 prev, cur = cur, nxt_
-            ox_, oy_ = self.nodes[c] - self.nodes[b]
             turn = math.atan2(inx * oy_ - iny * ox_, inx * ox_ + iny * oy_)
             out.append((turn, [[round(float(self.nodes[k, 0]), 5), round(float(self.nodes[k, 1]), 5)]
                                for k in path[1:]]))

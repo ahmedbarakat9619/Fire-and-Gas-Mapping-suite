@@ -184,3 +184,55 @@ def test_real_drawing_pipe_trace_through_elbows():
         assert "error" not in r
         assert abs(r["od"] - 0.3238) < 0.01
         assert r["length"] > 20  # the whole header, through its elbows and valves
+
+
+# ---------------------------------------------------------------------------- robustness of the drawing tools
+def _walls_and_symbols(path):
+    """A room with 2.0 m thick double-line walls, a valve diamond and a hand-wheel circle next to a 6" pipe."""
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4
+    m = doc.modelspace()
+    for y in (0, 2000):                       # wall: two long lines 2 m apart (not a pipe)
+        m.add_line((0, y), (20000, y))
+    r = 168.3 / 2                             # 6" pipe with a centre line
+    for y in (6000 - r, 6000 + r):
+        m.add_line((0, y), (8000, y))
+    m.add_line((0, 6000), (8000, 6000))
+    m.add_lwpolyline([(10000, 6000), (10300, 6300), (10600, 6000), (10300, 5700)], close=True)  # diamond
+    m.add_circle((12000, 6000), 400)
+    doc.saveas(path)
+    return path
+
+
+def test_trace_pipe_refuses_walls_and_symbols(tmp_path):
+    s = K.open_drawing(_walls_and_symbols(str(tmp_path / "w.dxf")))
+    g = K.build_trace_graph(s, purpose="snap")
+    assert "error" in SH.trace_pipe(g, 10.0, 0.0, 0.05)        # wall line: 2 m "pipe" is refused
+    assert "error" in SH.trace_pipe(g, 10.15, 6.15, 0.05)      # valve diamond edge
+    r = SH.trace_pipe(g, 4.0, 6.0 + 0.1683 / 2, 0.05)          # the real pipe still traces
+    assert "error" not in r and abs(r["od"] - 0.1683) < 0.005 and abs(r["length"] - 8.0) < 0.1
+    assert SH.standard_od(0.3239) == 0.3239 and SH.standard_od(0.3048) and SH.standard_od(1.9) is None
+
+
+def test_walk_chains_never_go_back():
+    from fgsuite.core import surface_graph as SG
+    # a straight line split by a cross line in the middle: walking from (0,0) to the far corner (10,0) must not
+    # offer the way back along the same line, and a chain stops on a point already walked
+    segs = np.array([[0, 0, 10, 0], [5, -1, 5, 1], [10, 0, 10, 5], [10, 5, 0, 5], [0, 5, 0, 0]], float)
+    g = SG.PlanarGraph(segs, snap=0.01, gap=0.0, close_gaps=False)
+    ch = g.chains(0, 0, 10, 0)
+    assert ch and all(not (abs(c[0][0] - 5) < 1e-6 and abs(c[0][1]) < 1e-6) for c in ch)
+    ch = g.chains(0, 0, 10, 0, avoid=[[0, 0], [10, 0]])
+    assert ch[0][-1] == [0.0, 0.0] or ch[0][-1] == [0, 0]
+
+
+def test_convert_keeps_traced_outline():
+    s = K.Session(source="x.dxf")
+    L = [[0, 0], [4, 0], [4, 1], [3, 1], [3, 3], [0, 3]]
+    it = K.Item(id="A", kind="prism", cls="equipment", name="A", pts=[list(p) for p in L], z0=0.5, z1=2.5)
+    K.convert_item(it, "vcyl")
+    assert it.kind == "vcyl" and it.outline == L
+    K.move_item(it, 1, 2)
+    K.convert_item(it, "prism")
+    assert it.kind == "prism" and it.pts == [[p[0] + 1, p[1] + 2] for p in L]
+    assert abs(it.z0 - 0.5) < 1e-9 and abs(it.z1 - 2.5) < 1e-9

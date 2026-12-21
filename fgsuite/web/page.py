@@ -39,10 +39,10 @@ svg.i{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 #rail button:hover{background:var(--raised);color:var(--ink)}#rail button.on{background:var(--acc-s);color:var(--acc);border-color:var(--acc)}
 #rail .sep{width:32px;height:1px;background:var(--line);margin:4px 0;flex:none}
 #center{grid-row:3;grid-column:2;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
-#ctx{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:5px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;min-height:38px}
+#ctx{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;padding:5px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;height:40px;flex:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
 #ctx .t{font-weight:700;color:var(--acc);white-space:nowrap}#ctx label{display:flex;align-items:center;gap:5px;margin:0;color:var(--mute);white-space:nowrap;font-size:12px}
 #ctx select,#ctx input[type=text]{width:auto;padding:3px 6px}#ctx input[type=number]{width:70px;padding:3px 5px}#ctx .grow{flex:1}
-#ctx .grp{display:none;align-items:center;gap:10px;flex-wrap:wrap}#ctx .grp.on{display:flex}
+#ctx .grp{display:none;align-items:center;gap:10px;flex-wrap:nowrap;flex:none}#ctx .grp.on{display:flex}#ctx>*{flex:none}#ctx .grow{flex:1 1 0}#ctx button{white-space:nowrap}
 #main{position:relative;flex:1;min-height:0;display:flex;overflow:hidden}
 .vw{position:relative;min-width:0;flex:1;overflow:hidden;background:var(--cv)}#v3{display:none;border-left:1px solid var(--line)}
 canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
@@ -57,6 +57,15 @@ canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
 #v3t{top:10px;left:10px;padding:4px 10px;font:11.5px Consolas,monospace;color:var(--mute)}
 #north{position:absolute;top:10px;right:12px;z-index:2;color:var(--mute);font:600 11px Consolas;text-align:center;pointer-events:none}
 #legend{display:none}
+#gz{position:absolute;right:8px;top:8px;left:auto;width:110px;height:110px;inset:8px 8px auto auto;pointer-events:none;z-index:2}
+#tip3{display:none;pointer-events:none;padding:3px 8px;font-size:11.5px;white-space:nowrap}
+#ctxapply{color:var(--acc);font-weight:600}
+.props{padding:10px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.props .ph{display:flex;align-items:center;gap:8px;margin-bottom:6px}.props .ph b{font-size:13px}.props .ph .kv{margin-left:auto}
+.props .pg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.props .pg.two{grid-template-columns:1fr 1fr}
+.props label{margin:0 0 1px;font-size:11px}.props input,.props select{padding:3px 6px}
+.props .pa{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.props .pa button{padding:3px 8px;font-size:12px}
+.props .tip{font-size:11px;color:var(--mute);margin-top:6px}
 #typed{position:absolute;display:none;z-index:6;background:var(--panel);border:2px solid var(--acc);border-radius:6px;padding:3px}#typed input{width:150px}
 #popup{position:absolute;display:none;z-index:7;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:9px;box-shadow:0 6px 20px rgba(0,0,0,.22);max-width:340px}
 #popup .t{font-weight:600;margin-bottom:4px}#popup button{margin:3px 3px 0 0}
@@ -140,6 +149,7 @@ a{color:var(--acc)}
    <label>Z0 (m) <input type="number" step="0.05" id="newz0" value="0"></label>
    <label>Height (m) <input type="number" step="0.05" id="newh" value="2.5"></label>
    <label title="drawn inside another surface -> sits on top of it (a pit -> hole in it)"><input type="checkbox" id="autorel" checked> stack on parent</label>
+   <label id="lwalkfollow" title="Walk edge: after a click on a line end / intersection, follow the line by itself up to the next branch"><input type="checkbox" id="walkfollow" checked> follow lines</label>
   </div>
   <div class="grp" id="g_pipe">
    <label>Size <select id="newnps"></select></label>
@@ -151,7 +161,7 @@ a{color:var(--acc)}
    <button onclick="setMode('move')">Move <kbd>M</kbd></button><button onclick="setMode('copy')">Copy <kbd>C</kbd></button><button onclick="setMode('rotate')">Rotate <kbd>O</kbd></button>
    <button onclick="dupSel()">Duplicate</button><button onclick="groupSel()">Group</button><button onclick="ungroupSel()">Ungroup</button><button onclick="selectAll()">All</button><button onclick="delSel()">Delete</button>
   </div>
-  <span class="grow"></span><span class="kv" id="ctxsel"></span><button id="ctxdone" onclick="setMode('select')">Done <kbd>Esc</kbd></button>
+  <span class="grow"></span><span class="kv" id="ctxapply" title="Changing Shape / Class / Z0 / Height / Size / CL above changes the selected item(s) too"></span><span class="kv" id="ctxsel"></span><button id="ctxdone" onclick="setMode('select')">Done <kbd>Esc</kbd></button>
  </div>
  <main id="main">
   <div class="vw" id="v2"><canvas id="cv"></canvas>
@@ -164,8 +174,8 @@ a{color:var(--acc)}
    <div id="typed"><input type="text" id="typedin" placeholder="length   or   length&lt;angle"></div>
    <div id="popup"></div><div id="legend"></div>
   </div>
-  <div class="vw" id="v3"><canvas id="gl"></canvas><div id="v3t" class="ovl">3D obstructions · orbit · click to inspect</div>
-   <div id="v3bar" class="ovl"><button onclick="camPreset('iso')">Iso</button><button onclick="camPreset('top')">Top</button><button onclick="camPreset('front')">Front</button><button onclick="camPreset('side')">Side</button><button onclick="camPreset('fit')">Fit</button></div></div>
+  <div class="vw" id="v3"><canvas id="gl"></canvas><canvas id="gz" width="110" height="110"></canvas><div id="tip3" class="ovl"></div><div id="v3t" class="ovl">3D obstructions · orbit · click to inspect</div>
+   <div id="v3bar" class="ovl"><button onclick="camPreset('iso')">Iso</button><button onclick="camPreset('top')">Top</button><button onclick="camPreset('front')">Front</button><button onclick="camPreset('side')">Side</button><button onclick="camPreset('fit')">Fit</button><label style="display:flex;gap:4px;align-items:center;margin:0 6px;font-size:12px;color:var(--ink)"><input type="checkbox" id="edges3" checked onchange="gl3dDraw()"> Edges</label></div></div>
  </main>
 
 

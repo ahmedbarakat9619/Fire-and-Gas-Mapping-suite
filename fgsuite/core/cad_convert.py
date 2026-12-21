@@ -148,6 +148,7 @@ class Item:
     path: list = field(default_factory=list)
     bend: float = 0.0
     group: str = ""          # items of one configuration move / select / hide together
+    outline: list = field(default_factory=list)  # traced outline kept when the shape is changed (to go back)
 
     @classmethod
     def from_dict(cls, d):
@@ -1206,6 +1207,7 @@ def move_item(it: Item, dx: float, dy: float, dz: float = 0.0):
     it.pts = [[round(p[0] + dx, 4), round(p[1] + dy, 4)] for p in it.pts]
     it.path = [[round(p[0] + dx, 4), round(p[1] + dy, 4), round((p[2] if len(p) > 2 else 0.0) + dz, 4)] for p in it.path]
     it.closures = [[c[0] + dx, c[1] + dy, c[2] + dx, c[3] + dy] for c in it.closures]
+    it.outline = [[round(p[0] + dx, 4), round(p[1] + dy, 4)] for p in it.outline]
     for k in ("x1", "x2", "y1", "y2", "x", "y", "z", "z0", "z1"):
         setattr(it, k, round(getattr(it, k), 4))
 
@@ -1223,15 +1225,23 @@ def rotate_item(it: Item, deg: float, cx: float, cy: float):
     it.pts = [list(R(p[0], p[1])) for p in it.pts]
     it.path = [[*R(p[0], p[1]), p[2] if len(p) > 2 else 0.0] for p in it.path]
     it.closures = [[*R(q[0], q[1]), *R(q[2], q[3])] for q in it.closures]
+    it.outline = [list(R(p[0], p[1])) for p in it.outline]
     if it.kind == "valve" and abs(s_) > 0.7:
         it.lx, it.ly = it.ly, it.lx
 
 
 def convert_item(it: Item, shape: str) -> Item:
-    """Change the shape of an item keeping its plan size and heights (prism / vcyl / hcyl / sphere)."""
-    pts = it.footprint()
+    """Change the shape of an item keeping its plan size and heights (prism / vcyl / hcyl / sphere).
+
+    The traced outline is kept, so a surface changed to a cylinder and back is its original outline again."""
+    if it.kind == "prism" and it.pts:
+        it.outline = [list(p) for p in it.pts]
+    pts = it.outline if it.outline else it.footprint()
     z0, z1 = it.zrange()
-    d = SH.fit_shape(pts, shape, z0, max(z1 - z0, 0.01))
+    if shape == "prism" and it.outline:
+        d = {"kind": "prism", "pts": [list(p) for p in it.outline], "z0": z0, "z1": z1}
+    else:
+        d = SH.fit_shape(pts, shape, z0, max(z1 - z0, 0.01))
     for k in ("pts", "path"):
         setattr(it, k, [])
     for k, v in d.items():

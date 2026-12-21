@@ -9,7 +9,7 @@ function applyTheme(){ let t='light'; try{t=localStorage.getItem('fg_theme')||'l
   THM={cv:cssv('--cv')||'#fff',ink:cssv('--ink'),mute:cssv('--mute'),sel:dark?'#38bdf8':'#0b1220'}; THM.cv3=hexRgb(dark?'#0f151c':'#f4f6f9');
   Object.assign(ROLE_COL,dark?{auto:'#6b7a8c',building:'#c3ccd6',structure:'#5d6b7c',annotation:'#334155',piping:'#4dabf7',equipment:'#ffa94d'}
                                 :{auto:'#7d8a96',building:'#343a40',structure:'#adb5bd',annotation:'#d0d5da',piping:'#4dabf7',equipment:'#ffa94d'});
-  if(typeof draw==='function'&&S) draw(); if(window.gl3dDrawIfOpen) gl3dDrawIfOpen()}
+  if(typeof draw==='function'&&S) draw(); if(typeof view!=='undefined'&&view!=='2d'&&typeof BUF!=='undefined'&&BUF) loadMesh(false)}
 function toggleTheme(){ const t=document.documentElement.dataset.theme==='dark'?'light':'dark'; try{localStorage.setItem('fg_theme',t)}catch(e){} applyTheme()}
 window.addEventListener('storage',e=>{ if(e.key==='fg_theme') applyTheme()});
 applyTheme();
@@ -34,14 +34,33 @@ function sideTab(t){ for(const k of ['items','leaks','steps']){ $('sb_'+k).class
 function toggleTable(){ const b=$('bottom'); b.classList.toggle('min'); $('tg_tb').classList.toggle('on',!b.classList.contains('min')); $('tbtog').innerHTML=b.classList.contains('min')?'&#9650;':'&#9660;'; setTimeout(()=>{resize(); if(window.gl3dResize) gl3dResize()},0)}
 function tgl(id){ const c=$(id); c.checked=!c.checked; $(id==='showtx'?'tg_tx':'tg_ex').classList.toggle('on',c.checked); draw(); renderList()}
 function zoomBy(f){ V.k*=f; draw()}
-function camPreset(p){ if(p==='fit') return loadMesh(true); const v={iso:[-0.9,0.75],top:[-Math.PI/2,1.553],front:[-Math.PI/2,0.05],side:[0,0.05]}[p]; CAM.az=v[0]; CAM.el=v[1]; gl3dDraw()}
+function camPreset(p){ if(p==='fit') return loadMesh(true); const v={iso:[-0.9,0.62],top:[-Math.PI/2,1.565],front:[-Math.PI/2,0.08],side:[0,0.08]}[p];
+  let a=v[0]; while(a-CT.az>Math.PI) a-=2*Math.PI; while(a-CT.az<-Math.PI) a+=2*Math.PI; CT.az=a; CT.el=v[1]; VEL.az=VEL.el=0; gl3dDraw()}
 
 // ---------------------------------------------------------------- contextual strip
 const SURF_M=['pick','walk','entity','box','split','level'], PIPE_M=['tpipe','route','cline','pipe2e','valve','leak','pipe'];
 const MODE_T={pan:'Pan',select:'Select',move:'Move',copy:'Copy',rotate:'Rotate',pick:'Draw surface · pick inside',walk:'Draw surface · walk edge',entity:'Draw surface · closed entity',box:'Draw surface · box',split:'Split surface',level:'Level from text',
  tpipe:'Trace pipe',route:'Route pipe',cline:'Centre-line pipe',pipe2e:'Pipe by edges',valve:'Insert valve',leak:'Leak source',measure:'Measure',window:'Pick study window',origin:'Pick origin (0,0)',parentpick:'Pick the parent surface'};
-function ctxStrip(){ $('ctxt').textContent=MODE_T[mode]||mode; $('g_surf').classList.toggle('on',SURF_M.includes(mode)); $('g_pipe').classList.toggle('on',PIPE_M.includes(mode));
-  $('g_sel').classList.toggle('on',['select','pan','move','copy','rotate'].includes(mode)&&sel.size>0); $('ctxsel').textContent=sel.size?sel.size+' selected':''; $('ctxdone').style.display=['pan','select'].includes(mode)?'none':''}
+// the strip is also the property bar of the selection: it shows the selected item's values and a change applies
+// to every selected item (shape, class, Z0, height / size, CL, elbows)
+let STRIP_KEY='';
+function ctxStrip(){ $('ctxt').textContent=MODE_T[mode]||mode; const its=S&&S.items?selItems():[], idle=['select','pan','move','copy','rotate'].includes(mode);
+  const hasS=its.some(isSurf), hasP=its.some(isPipe);
+  $('g_surf').classList.toggle('on',SURF_M.includes(mode)||idle&&hasS); $('g_pipe').classList.toggle('on',PIPE_M.includes(mode)||idle&&hasP);
+  $('lwalkfollow').style.display=mode==='walk'?'':'none';
+  $('g_sel').classList.toggle('on',idle&&sel.size>0); $('ctxsel').textContent=sel.size?sel.size+' selected':''; $('ctxdone').style.display=['pan','select'].includes(mode)?'none':'';
+  $('ctxapply').textContent=its.length?'✎ edits the selection':'';
+  const key=[...sel].sort().join(','); if(key!==STRIP_KEY){ STRIP_KEY=key; syncStrip(its)} }
+function syncStrip(its){ const sf=its.find(isSurf), pp=its.find(isPipe), act=document.activeElement;
+  const setv=(id,v)=>{ const e=$(id); if(e&&e!==act&&v!==undefined&&v!==null&&!(typeof v==='number'&&isNaN(v))) e.value=v};
+  if(sf){ const [a,b]=zr(sf); setv('newshape',shapeOf(sf)==='run'?'hcyl':shapeOf(sf)); setv('newcls',sf.cls); setv('newz0',a.toFixed(2)); setv('newh',(b-a).toFixed(2)) }
+  if(pp){ if(NPS[pp.nps]) setv('newnps',pp.nps); setv('newcl',(pp.kind==='run'&&pp.path.length?pp.path[0][2]:pp.z).toFixed(2)); if(pp.kind==='run'){ const d=pp.bend>0?+(pp.bend/pp.od).toFixed(1):0; if([...$('newbend').options].some(o=>+o.value===d)) setv('newbend',String(d)) } } }
+async function stripEdit(f){ const its=selItems(); if(!its.length) return; const v=$({shape:'newshape',cls:'newcls',z0:'newz0',h:'newh',nps:'newnps',cl:'newcl',bendD:'newbend'}[f]).value;
+  if(f==='shape') return convertTo(its.map(i=>i.id),v);
+  const tgt=its.filter(i=>['nps','cl','bendD'].includes(f)?isPipe(i):isSurf(i)); if(!tgt.length) return;
+  if((f==='z0'||f==='h'||f==='cl')&&(v===''||isNaN(+v))) return;
+  snapshot(); let n=0; for(const it of tgt) if(setField(it,f,v)) n++; if(!n){ UNDO.pop(); return} changed(); STRIP_KEY=''; toast(`${n} selected item(s) updated`)}
+for(const [id,f] of [['newshape','shape'],['newcls','cls'],['newz0','z0'],['newh','h'],['newnps','nps'],['newcl','cl'],['newbend','bendD']]) $(id).addEventListener('change',()=>stripEdit(f));
 const _setMode=setMode; setMode=async function(m){ const r=_setMode(m); ctxStrip(); return r};
 
 // ---------------------------------------------------------------- class chips, item and leak lists
@@ -56,7 +75,7 @@ function renderList(){ if(!S||!S.open){ $('sp_items').innerHTML='<div class="hin
     const showEx=$('showex').checked; const q=LQ.toLowerCase();
     const its=S.items.filter(i=>!i.candidate&&(i.include||showEx)&&(!LC||i.cls===LC)&&(!q||(i.name+' '+i.cls+' '+(i.layer||'')+' '+(i.note||'')+' '+(i.nps||'')).toLowerCase().includes(q)));
     const cls=[...new Set(S.items.map(i=>i.cls))].sort();
-    const hd=$('lhd'); if(!hd){ $('sp_items').innerHTML=`<div class="lhd" id="lhd"><input type="text" id="lq" placeholder="Search name, class, layer, size…"><div class="row"><select id="lc"></select><button onclick="selectAll()" title="Ctrl+A">All</button><button onclick="clearSel()">None</button></div></div><div id="lbody"></div>`;
+    const hd=$('lhd'); if(!hd){ $('sp_items').innerHTML=`<div id="props"></div><div class="lhd" id="lhd"><input type="text" id="lq" placeholder="Search name, class, layer, size…"><div class="row"><select id="lc"></select><button onclick="selectAll()" title="Ctrl+A">All</button><button onclick="clearSel()">None</button></div></div><div id="lbody"></div>`;
       $('lq').oninput=()=>{LQ=$('lq').value;renderList()}; $('lc').onchange=()=>{LC=$('lc').value;renderList()} }
     $('lc').innerHTML=`<option value="">All classes (${S.items.filter(i=>!i.candidate).length})</option>`+cls.map(c=>`<option ${c===LC?'selected':''} value="${esc(c)}">${esc(c)}</option>`).join('');
     const z=it=>{const [a,b]=zr(it);return `${a.toFixed(2)}–${b.toFixed(2)} m`};
@@ -64,7 +83,7 @@ function renderList(){ if(!S||!S.open){ $('sp_items').innerHTML='<div class="hin
     $('lbody').innerHTML=its.slice(0,800).map(it=>`<div class="li ${sel.has(it.id)?'sel':''} ${it.include?'':'off'}" data-id="${esc(it.id)}"><span class="d" style="background:${colOf(it)}"></span><div style="min-width:0"><div class="nm">${esc(it.name)}</div><div class="sub">${esc(it.cls)} · ${esc(sub(it))}</div></div>
       <span class="z">${z(it)}</span><button class="ib" data-a="inc" title="${it.include?'exclude':'include'}">${it.include?'<svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg class="i" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.6 6.6A17 17 0 0 0 2 12s4 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/></svg>'}</button>
       <button class="ib" data-a="del" title="delete"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button></div>`).join('')+(its.length>800?`<div class="hint" style="padding:8px">${its.length-800} more – use the search.</div>`:'')+(its.length?'':'<div class="hint" style="padding:14px">No items yet: draw with the tools on the left.</div>');
-    $('sb_items').textContent=`Items (${S.items.filter(i=>!i.candidate).length})`}
+    $('sb_items').textContent=`Items (${S.items.filter(i=>!i.candidate).length})`; renderProps()}
   else if($('sp_leaks').classList.contains('on')){
     $('sp_leaks').innerHTML=`<div class="lhd"><div class="row"><button onclick="confirmAllLeaks()">Confirm all</button><button onclick="setMode('leak')">+ Add on a pipe</button></div></div>`+S.leaks.map((l,i)=>`<div class="li ${l.confirmed?'':'off'}" data-leak="${i}"><span class="d" style="background:${l.confirmed?'#d6336c':'#fab005'}"></span><div><div class="nm">${esc(l.tag)}</div><div class="sub">${esc(l.kind)}${l.note?' · '+esc(l.note):''}</div></div>
       <span class="z">Z ${(+l.z).toFixed(2)}</span><button class="ib" data-a="conf" title="${l.confirmed?'unconfirm':'confirm'}">${l.confirmed?'✓':'?'}</button><button class="ib" data-a="ldel" title="delete"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button></div>`).join('')+(S.leaks.length?'':'<div class="hint" style="padding:14px">No leak sources. Trace pipe proposes them at valves / flanges, or use the Leak tool.</div>')}
@@ -76,8 +95,44 @@ $('side').addEventListener('click',e=>{ const li=e.target.closest('.li'); if(!li
   if(a&&a.dataset.a==='inc'){ snapshot(); it.include=!it.include; changed(); return} if(a&&a.dataset.a==='del'){ sel=new Set([id]); delSel(); return}
   if(e.shiftKey||e.ctrlKey){ sel.has(id)?sel.delete(id):sel.add(id)} else sel=new Set([id]); renderTable(); draw(); if(view!=='2d') gl3dDraw(); ctxStrip()});
 $('side').addEventListener('dblclick',e=>{ const li=e.target.closest('.li[data-id]'); if(li) zoomTo(li.dataset.id)});
-const _renderTable=renderTable; renderTable=function(){ _renderTable(); renderList()};
+let SEL3='';
+const _renderTable=renderTable; renderTable=function(){ _renderTable(); renderList(); const k=[...sel].join(','); if(k!==SEL3){ SEL3=k; if(view!=='2d'&&BUF){ sel3d(); gl3dDraw()} } };
 let OPENED=false; const _refreshSide=refreshSide; refreshSide=function(){ _refreshSide(); renderChips(); if(S&&S.open&&!OPENED){ OPENED=true; setTimeout(()=>sideTab('items'),0)} if(S&&S.open){ $('hdrfile').textContent=S.name+'.dxf'; $('vunits').textContent=S.settings.units+' → m'} for(const [k] of STEPS){const b=$('nv'+k); if(b) b.classList.toggle('done',$('st'+k).classList.contains('done'))} };
 new ResizeObserver(()=>{ resize(); if(window.gl3dResize) gl3dResize()}).observe($('main'));
 setTimeout(()=>{ openStep(1); ctxStrip(); renderList(); if(!S||!S.open) sideTab('steps')},0);
+
+// ---------------------------------------------------------------- properties of the selection (inspector)
+function renderProps(){ const host=$('props'); if(!host) return; const its=selItems().filter(i=>!i.candidate); if(!its.length){ host.innerHTML=''; host.className=''; return}
+  if(host.contains(document.activeElement)&&host.dataset.key===[...sel].join(',')) return;  // do not rebuild under the cursor
+  host.dataset.key=[...sel].join(','); host.className='props'; const one=its.length===1?its[0]:null, sf=its.filter(isSurf), pp=its.filter(isPipe);
+  const f=(lbl,fld,val,step,extra)=>`<div><label>${lbl}</label><input data-p="${fld}" type="${step?'number':'text'}" ${step?`step="${step}"`:''} value="${val===undefined||val===null?'':val}" ${extra||''}></div>`;
+  const common=(fn,k)=>{ const v=its.map(fn); return v.every(x=>x===v[0])?v[0]:''};
+  let h=`<div class="ph"><span class="d" style="width:10px;height:10px;border-radius:3px;background:${one?colOf(one):'#888'}"></span><b>${one?esc(one.name||one.id):its.length+' items'}</b><span class="kv">${one?esc(one.id)+' · '+esc(SHAPE_LBL[shapeOf(one)]||one.kind):sf.length+' surfaces · '+pp.length+' pipes'}</span></div>`;
+  if(one) h+=`<div class="pg two">${f('Name','name',esc(one.name))}<div><label>Class</label><input data-p="cls" list="clslist" value="${esc(one.cls)}"></div></div>`;
+  else h+=`<div class="pg two"><div><label>Class (all)</label><input data-p="cls" list="clslist" value="${esc(common(i=>i.cls))}"></div><div></div></div>`;
+  if(sf.length){ const z0=common(i=>zr(i)[0].toFixed(2)), hh=common(i=>(zr(i)[1]-zr(i)[0]).toFixed(2)), z1=common(i=>zr(i)[1].toFixed(2));
+    const shp=common(i=>shapeOf(i)==='run'?'hcyl':shapeOf(i));
+    h+=`<div class="pg" style="margin-top:6px">${f('Z0 bottom (m)','z0',z0,0.05)}${f('Height (m)','h',hh,0.05)}${f('Z1 top (m)','z1',z1,0.05)}</div>
+      <div class="pg two" style="margin-top:6px"><div><label>Shape</label><select data-p="shape">${shp?'':'<option value="">(mixed)</option>'}${['prism','vcyl','hcyl','sphere'].map(k=>`<option value="${k}" ${k===shp?'selected':''}>${SHAPE_LBL[k]}</option>`).join('')}</select></div>`;
+    if(one&&isSurf(one)){ const desc=descendants(one.id), par=S.items.filter(p=>p.kind==='prism'&&!p.candidate&&!desc.has(p.id));
+      h+=`<div><label>Sits on</label><select data-p="parent"><option value="">ground / independent</option>${par.map(p=>`<option value="${esc(p.id)}" ${p.id===one.parent?'selected':''}>${esc(p.name||p.id)}</option>`).join('')}</select></div></div>`;
+      if(one.parent) h+=`<div class="pg two" style="margin-top:6px"><div><label>Relation</label><select data-p="mode">${(one.kind!=='prism'?['stack']:['stack','raise','hole']).map(m=>`<option value="${m}" ${m===one.mode?'selected':''}>${MODE_LBL[m]} ${esc(one.parent)}</option>`).join('')}</select></div><div></div></div>`;
+    } else h+='<div></div></div>';
+    if(one&&(one.kind==='vcyl'||one.kind==='sphere')) h+=`<div class="pg" style="margin-top:6px">${f('Centre X','x',(+one.x).toFixed(3),0.01)}${f('Centre Y','y',(+one.y).toFixed(3),0.01)}${f('Radius (m)','r',(+one.r).toFixed(3),0.01)}</div>`;
+    if(one&&one.kind==='prism') h+=`<div class="tip">${one.pts.length} corners · ${Math.abs(areaOf(one.pts)).toFixed(2)} m² — drag the blue corners in the plan; drag a round mid-point to add a corner; double-click a corner to delete it.</div>`}
+  if(pp.length){ const cl=common(i=>(i.kind==='run'&&i.path.length?i.path[0][2]:i.z).toFixed(2)), nps=common(i=>i.nps), od=common(i=>(+i.od).toFixed(4));
+    h+=`<div class="pg" style="margin-top:6px"><div><label>Size</label><select data-p="nps">${nps&&NPS[nps]?'':`<option value="">${esc(nps||'(mixed)')}</option>`}${Object.keys(NPS).map(k=>`<option ${k===nps?'selected':''}>${k}</option>`).join('')}</select></div>${f('OD (m)','od',od,0.001)}${f('CL Z (m)','cl',cl,0.01)}</div>`;
+    if(pp.some(i=>i.kind==='run')){ const bd=common(i=>i.kind==='run'?(i.bend>0?(i.bend/i.od).toFixed(1):'0'):''); h+=`<div class="pg" style="margin-top:6px">${f('Elbow R (×D)','bendD',bd,0.5,'min="0"')}<div><label>Length</label><input disabled value="${one&&one.kind==='run'?runLen(one).toFixed(2)+' m':''}"></div><div></div></div>`}
+    if(one&&one.kind==='run') h+=`<div class="tip">Drag the bend points in the plan, drag a round mid-point to add a bend, double-click a bend to delete it.</div>`}
+  h+=`<div class="pa"><label style="display:flex;gap:5px;align-items:center;margin:0 8px 0 0"><input type="checkbox" data-p="include" ${its.every(i=>i.include)?'checked':''}> include</label>
+    ${one?`<input type="color" data-p="color" value="${one.color||CLS_COL[one.cls]||'#7048e8'}" title="colour" style="width:30px;padding:0;height:24px">`:''}
+    <button onclick="setMode('move')">Move</button><button onclick="setMode('rotate')">Rotate</button><button onclick="dupSel()">Duplicate</button><button onclick="zoomSel()">Zoom</button><button onclick="delSel()">Delete</button></div>`;
+  host.innerHTML=h}
+$('sp_items').addEventListener('change',e=>{ const t=e.target.closest('[data-p]'); if(!t||!$('props').contains(t)) return; const f=t.dataset.p; const its=selItems(); if(!its.length) return;
+  if(f==='shape'){ if(t.value) convertTo(its.map(i=>i.id),t.value); return}
+  if(t.type==='number'&&(t.value===''||isNaN(+t.value))) return;
+  snapshot(); let n=0; for(const it of its) if(setField(it,f,t.type==='checkbox'?t.checked:t.value)) n++; if(!n){ UNDO.pop(); return toast('That does not apply to the selected item(s)',true)}
+  $('props').dataset.key=''; STRIP_KEY=''; changed()});
+function zoomSel(){ const its=selItems(); if(!its.length) return; let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18; for(const it of its) for(const p of it.fp){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])}
+  V.cx=(x0+x1)/2; V.cy=(y0+y1)/2; V.k=Math.min(W()/(x1-x0+4),H()/(y1-y0+4)); if(view==='3d') setView('split'); draw(); if(window.focus3d) focus3d(its)}
 """

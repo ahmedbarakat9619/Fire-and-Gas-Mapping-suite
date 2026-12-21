@@ -87,6 +87,25 @@
 
 زر Suggest اختياري. يقترح أسطحاً ومواسير من الرسمة، وكل ما يقترحه يظهر في تبويب Candidates بإطار متقطع. لا يدخل أي مقترح في الملفات إلا بعد قبوله (Accept).
 
+### التعديل بعد الرسم
+
+- اختار العنصر (`V` ثم كليك). هتظهر نقط زرقا على أركانه:
+  - **اسحب الركن** عشان تحركه، والـ Snap شغال. `Shift` يخلي الحركة أفقي أو رأسي.
+  - **اسحب النقطة المدورة** اللي في نص الضلع عشان تضيف ركن جديد.
+  - **دبل كليك على ركن** عشان تمسحه.
+  - **اسحب العنصر نفسه** عشان تحركه كله.
+- الأسطوانة والكرة ليهم نقطة مركز ونقطة نصف قطر.
+- المواسير ليها نقط عند الأكواع: تتسحب أو تتمسح، والنقطة اللي في نص الماسورة تضيف كوع جديد.
+- **الشريط اللي فوق** (Shape / Class / Z0 / Height / Size / CL / Elbows) بيعدّل العنصر المحدد على طول. يعني لو رسمت سطح وغيرت الشكل من فوق، السطح نفسه بيتغير. ولو رجعته Extrusion، بيرجع لنفس الحدود اللي رسمتها.
+- لوحة **Properties** على اليمين، فوق قائمة العناصر، فيها كل خصائص المحدد: الاسم، الكلاس، الارتفاعات، الشكل، القاعدة اللي واقف عليها، المقاس، الـ CL، ونصف قطر الكوع.
+- كل تعديل بيترجع بـ `Ctrl+Z`.
+
+**Walk:** بيمشي على الخط لوحده لحد أول تفرع (من غير ما يرجع على نفسه). قبل الإغلاق بيشيل النقط المكررة واللي على خط واحد. لو الحدود بتقطع نفسها، مش بيضيف سطح مقلوب، وبيقولك فين المشكلة. ولو عايز تمشي ركن ركن بنفسك، اقفل "follow lines".
+
+**Trace pipe:** بياخد بس العرض اللي يطابق مقاس ماسورة قياسي، وبيتأكد إن الخطين موجودين بطول الماسورة. الحيطان ورموز المحابس والدواير مش بتتحسب مواسير.
+
+**3D:** الحركة ناعمة. السحب يلف، والكليك اليمين يحرك الكاميرا، والعجلة تقرّب ناحية المؤشر، والدبل كليك يروح للعنصر. اسم العنصر بيظهر لما تقف عليه، وفيه مؤشر محاور في الركن.
+
 ### المراجعة في 3D
 
 ![3D](img/surface_trace_3d.png)
@@ -133,6 +152,35 @@
 `python -m fgsuite.web` (or `FG_Mapping_Suite.exe --web`) starts a local web tool (127.0.0.1 only, standard library
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
+
+### Editing after drawing (v5.1)
+
+Select an item (`V`, click). Then:
+
+- **Corners:** drag the blue corner grips (snap on, `Shift` = straight); drag a round mid-edge grip to add a corner; double-click a corner to delete it.
+- **Moving:** drag the body to move the item.
+- **Cylinders and spheres** have centre and radius grips.
+- **Pipe runs** have bend grips: move a bend, add one from the mid-leg grip, or double-click a bend to delete it.
+- **Top strip:** Shape / Class / Z0 / Height / Size / CL / Elbows apply to the selection. A shape change keeps the traced outline, so changing back to an extrusion restores it.
+- **Properties panel:** the inspector shows every field of the selection.
+
+**Walk edge:**
+
+- It never follows a line back the way it came.
+- On close, the outline is cleaned of duplicates, spikes and points on a straight line.
+- An outline that crosses itself is refused, with the place shown.
+
+**Trace pipe:**
+
+- Only widths matching a standard pipe size are accepted.
+- Every result is checked: the two edges must really be there along the run. Walls, valve symbols and hand-wheels are not taken as pipes.
+
+**3D:**
+
+- Navigation is damped and smooth: zoom goes towards the cursor, double-click flies to an item.
+- Hovering an item shows its name.
+- Edge outlines can be turned on or off; every selected item is highlighted.
+- An axis gizmo sits in the corner, and picking is done off-screen.
 
 ### Trace surfaces (step 4)
 
