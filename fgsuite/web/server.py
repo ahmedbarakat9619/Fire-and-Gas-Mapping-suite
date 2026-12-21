@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, urlparse
 
 from ..core import cad_convert as K
 from .page import PAGE
+from .app_page import APP_PAGE
+from . import study as SY
 
 
 class State:
@@ -34,6 +36,10 @@ class State:
         self.lock = threading.Lock()
         self.graphs = {}         # purpose -> (key, PlanarGraph, build seconds)
         self.server = None
+        self.study = SY.Study(self.workdir)
+        self.last_ping = time.time()
+        self.app_mode = False    # launched as the desktop app: exit when the window has been closed for a while
+        self.url = ""
 
     # ------------------------------------------------------------------ trace graphs (cached)
     def trace_graph(self, build=True, purpose="faces"):
@@ -136,8 +142,14 @@ def make_handler(st: State):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             try:
-                if u.path in ("/", "/index.html"):
+                if u.path in ("/", "/index.html", "/app"):
+                    return self._send(200, APP_PAGE.encode("utf8"), "text/html; charset=utf-8")
+                if u.path == "/draw":
                     return self._send(200, PAGE.encode("utf8"), "text/html; charset=utf-8")
+                if u.path == "/api/version":
+                    return self._json({"version": TOOL_VERSION, "pid": os.getpid(), "workdir": st.workdir})
+                if u.path.startswith("/study/"):
+                    return self._study("GET", u.path, {})
                 if u.path == "/favicon.ico":
                     return self._send(204, b"", "image/x-icon")
                 if u.path == "/api/state":
@@ -151,7 +163,8 @@ def make_handler(st: State):
                         return self._json(K.mesh_json(self._need()))
                 if u.path == "/api/file":
                     p = os.path.abspath(q.get("path", [""])[0])
-                    roots = [st.workdir, os.path.abspath(st.out_dir or st.workdir)]
+                    roots = [st.workdir, os.path.abspath(st.out_dir or st.workdir),
+                             os.path.dirname(os.path.abspath(st.study.out_path("x")))]
                     if not any(p.startswith(r + os.sep) or p == r for r in roots) or not os.path.isfile(p):
                         return self._json({"error": "file not available"}, 404)
                     with open(p, "rb") as fh:
@@ -163,9 +176,27 @@ def make_handler(st: State):
             except Exception as e:  # noqa: BLE001
                 return self._json({"error": str(e), "trace": traceback.format_exc()[-1500:]}, 400)
 
+        def _study(self, method, path, d):
+            try:
+                out = SY.handle(st.study, st, method, path, d)
+            except KeyError:
+                return self._json({"error": "not found"}, 404)
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": str(e), "trace": traceback.format_exc()[-1500:]}, 400)
+            return self._json(out)
+
         def do_POST(self):
             u = urlparse(self.path)
             q = parse_qs(u.query)
+            st.last_ping = time.time()
+            if u.path.startswith("/study/"):
+                try:
+                    d = json.loads(self._body() or b"{}")
+                except ValueError:
+                    return self._json({"error": "bad JSON"}, 400)
+                return self._study("POST", u.path, d)
+            if u.path == "/api/ping":
+                return self._json({"ok": True, "version": TOOL_VERSION})
             try:
                 if u.path == "/api/trace/snap":  # frequent (mouse move): no lock, cached graph only
                     d = json.loads(self._body() or b"{}")
@@ -178,6 +209,8 @@ def make_handler(st: State):
                 if u.path == "/api/shutdown":
                     with st.lock:
                         st.autosave()
+                    st.study.autosave()
+                    _release_lock(st)
                     self._json({"ok": True, "message": "Closed. You can close this browser tab."})
                     if st.server is not None:
                         threading.Thread(target=st.server.shutdown, daemon=True).start()
@@ -339,11 +372,115 @@ class _Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+LOCK_NAME = "_server.json"
+
+
+def _lock_path(workdir):
+    return os.path.join(workdir, LOCK_NAME)
+
+
+def _release_lock(st):
+    try:
+        fp = _lock_path(st.workdir)
+        with open(fp, encoding="utf8") as fh:
+            if json.load(fh).get("pid") == os.getpid():
+                os.remove(fp)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _running_copy(workdir):
+    """URL + version of a copy that is already serving this work folder, else None."""
+    from urllib.request import urlopen
+    try:
+        with open(_lock_path(workdir), encoding="utf8") as fh:
+            info = json.load(fh)
+        with urlopen(info["url"] + "api/version", timeout=1.5) as r:
+            v = json.loads(r.read().decode("utf8"))
+        return info["url"], v.get("version")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _stop_copy(url):
+    from urllib.request import Request, urlopen
+    try:
+        urlopen(Request(url + "api/shutdown", data=b"{}", method="POST"), timeout=3).read()
+        time.sleep(0.8)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def open_window(url: str):
+    """Open the app in its own window (Edge / Chrome --app on Windows), else the default browser."""
+    if os.name == "nt":
+        import shutil
+        import subprocess
+        cands = [os.path.expandvars(p) for p in (
+            r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+            r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+            r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+            r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+            r"%LocalAppData%\Google\Chrome\Application\chrome.exe")]
+        cands.append(shutil.which("msedge") or "")
+        for exe in cands:
+            if exe and os.path.isfile(exe):
+                try:
+                    subprocess.Popen([exe, f"--app={url}", "--window-size=1440,900", "--no-first-run"],
+                                     close_fds=True)
+                    return
+                except OSError:
+                    continue
+    webbrowser.open(url)
+
+
+def _watchdog(st, srv, grace=45.0):
+    """App mode: once the window stops sending its heartbeat (closed), save and stop the server."""
+    while True:
+        time.sleep(5)
+        if time.time() - st.last_ping > grace:
+            try:
+                st.autosave() if st.s else None
+                st.study.autosave()
+            finally:
+                _release_lock(st)
+                srv.shutdown()
+            return
+
+
 def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = True, drawing: str | None = None,
-          block: bool = True):
-    st = State(workdir or os.path.join(os.path.expanduser("~"), "FG_Converter"))
+          block: bool = True, app_mode: bool = False, project: str | None = None):
+    workdir = os.path.abspath(workdir or os.path.join(os.path.expanduser("~"), "FG_Converter"))
+    os.makedirs(workdir, exist_ok=True)
+    if app_mode and not drawing and not project:
+        other = _running_copy(workdir)
+        if other and other[1] == TOOL_VERSION:  # already running: just show it
+            print(f"Already running at {other[0]}")
+            if open_browser:
+                open_window(other[0])
+            return None, None, other[0]
+        if other:  # an older / different version: stop it so the user gets this one
+            _stop_copy(other[0])
+    st = State(workdir)
+    st.app_mode = app_mode
     if drawing:
         st.open(drawing)
+    if project:
+        from ..core.model import Project
+        st.study.set_project(Project.load(project), os.path.abspath(project))
+    else:  # continue where the user stopped (autosave of the last session)
+        try:
+            from ..core.model import Project
+            if os.path.isfile(st.study.autosave_path()) and app_mode:
+                ap_ = st.study.autosave_path()
+                try:
+                    with open(ap_ + ".path", encoding="utf8") as fh:
+                        last = fh.read().strip()
+                except OSError:
+                    last = ""
+                st.study.set_project(Project.load(ap_), last if last and os.path.isfile(last) else "", True)
+        except Exception:  # noqa: BLE001
+            pass
     srv = None
     for p in range(port, port + 20):
         try:
@@ -356,10 +493,19 @@ def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = Tru
         raise SystemExit("No free port found.")
     st.server = srv
     url = f"http://127.0.0.1:{port}/"
-    print(f"F&G Mapping Suite v{TOOL_VERSION} - DXF -> Detect3D converter running at {url}  (Ctrl+C to stop)")
+    st.url = url
+    try:
+        with open(_lock_path(workdir), "w", encoding="utf8") as fh:
+            json.dump({"url": url, "pid": os.getpid(), "version": TOOL_VERSION}, fh)
+    except OSError:
+        pass
+    print(f"F&G Mapping Suite v{TOOL_VERSION} running at {url}  (Ctrl+C to stop)")
     print(f"Work folder: {st.workdir}")
     if open_browser:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.5, lambda: (open_window if app_mode else webbrowser.open)(url)).start()
+    if app_mode:
+        st.last_ping = time.time() + 60  # time for the window to start
+        threading.Thread(target=_watchdog, args=(st, srv), daemon=True).start()
     if not block:
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return srv, st, url
@@ -369,17 +515,20 @@ def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = Tru
         pass
     finally:
         srv.server_close()
+        _release_lock(st)
     return srv, st, url
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="fgsuite.web", description="DXF -> Detect3D converter (local web tool)")
+    ap = argparse.ArgumentParser(prog="fgsuite.web", description="F&G Mapping Suite (local web app)")
     ap.add_argument("drawing", nargs="?", help="DXF to open at start")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--workdir", default=None, help="work / output folder (default ~/FG_Converter)")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--app", action="store_true", help="desktop-app mode: own window, single instance, exits on close")
+    ap.add_argument("--project", default=None, help="study (.fgs) to open")
     a = ap.parse_args(argv if argv is not None else sys.argv[1:])
-    serve(a.port, a.workdir, not a.no_browser, a.drawing)
+    serve(a.port, a.workdir, not a.no_browser, a.drawing, app_mode=a.app, project=a.project)
 
 
 if __name__ == "__main__":

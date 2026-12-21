@@ -1,0 +1,162 @@
+# JavaScript of the unified app (core + components + workspaces). Assembled into app_page.APP_PAGE.
+from .app_ws import WS_JS
+
+CORE_JS = r"""
+'use strict';
+const $=id=>document.getElementById(id);
+const DPR=()=>window.devicePixelRatio||1;
+let LANG=localStorage.getItem('fg_lang')||'ar', THEME=localStorage.getItem('fg_theme')||'light';
+const L=(en,ar)=>LANG==='ar'&&ar?ar:en;
+const esc=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=(v,n=2)=>v==null||v===''||isNaN(v)?'-':(+v).toFixed(n);
+const pct=v=>v==null||v===''||isNaN(v)?'-':'\u2066'+(100*v).toFixed(1)+' %\u2069';
+const phL=ph=>ph?(LANG==='ar'&&REF.phase_ar&&REF.phase_ar[ph]?REF.phase_ar[ph].split(' (')[0]:ph.replace('_',' ')):'';
+const uid=()=>Math.random().toString(16).slice(2,10);
+const GRADE_COL={'A*':'#c92a2a','A':'#e8590c','B':'#f08c00','C':'#2f9e44','N/A':'#868e96'};
+const VERD_COL={PASS:'#2b8a3e',MARGINAL:'#e67700',FAIL:'#d6336c'};
+const VERD_AR={PASS:'مقبول',MARGINAL:'حدّي',FAIL:'غير مقبول'};
+const HZ=['fire','gas','toxic'], HZ_L={fire:['Fire','حريق'],gas:['Flammable gas','غاز قابل للاشتعال'],toxic:['Toxic (H2S)','غاز سام H2S']};
+const hzL=h=>L(...HZ_L[h]);
+let P=null, D={}, REF={}, PATH='', DIRTY=false, WS='home', UNDO=[], REDO=[], saveT=null, inflight=null;
+
+// ---------------------------------------------------------------- i18n / theme
+function applyLang(){ document.documentElement.lang=LANG; document.documentElement.dir=LANG==='ar'?'rtl':'ltr'; $('langlbl').textContent=LANG==='ar'?'EN':'ع';
+  document.querySelectorAll('[data-t]').forEach(e=>{const [en,ar]=e.dataset.t.split('|');e.textContent=L(en,ar)}); buildRail(); render()}
+function toggleLang(){ LANG=LANG==='ar'?'en':'ar'; try{localStorage.setItem('fg_lang',LANG)}catch(e){} applyLang()}
+function toggleTheme(){ THEME=THEME==='dark'?'light':'dark'; try{localStorage.setItem('fg_theme',THEME)}catch(e){} document.documentElement.dataset.theme=THEME; render()}
+function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+
+// ---------------------------------------------------------------- server
+let busyN=0; function busy(on){busyN+=on?1:-1;$('busy').style.display=busyN>0?'block':'none'}
+async function api(path,body,quiet){ busy(true); try{ const r=await fetch(path,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
+    const j=await r.json(); if(!r.ok||j.error){ if(!quiet) toast((j.error||'Error')+(j.trace?'\n'+j.trace.split('\n').slice(-3).join('\n'):''),'err'); throw j} return j } finally{busy(false)} }
+function toast(t,kind){ const e=document.createElement('div'); e.className='toast '+(kind||''); e.textContent=t; $('toasts').appendChild(e); setTimeout(()=>e.remove(),kind==='err'?9000:3800)}
+function setStudy(j){ if(j.project){P=j.project} if(j.derived) D=j.derived; if(j.refs) REF=j.refs; if('path' in j) PATH=j.path; if('dirty' in j) DIRTY=j.dirty; header()}
+function header(){ $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'; $('ppath').textContent=PATH||L('not saved yet','لم يُحفظ بعد');
+  const s=$('saved'); s.className=DIRTY?'dirty':''; s.textContent=DIRTY?L('● Unsaved changes','● تعديلات غير محفوظة'):L('✓ Saved','✓ محفوظ'); document.title=(DIRTY?'• ':'')+((P&&P.info.name)||'F&G Mapping Suite')}
+
+// ---------------------------------------------------------------- undo + sync (the page owns the project)
+const snap=()=>JSON.stringify(P);
+function mark(){ UNDO.push(snap()); if(UNDO.length>150) UNDO.shift(); REDO=[]}
+function commit(opts){ opts=opts||{}; DIRTY=true; header(); clearTimeout(saveT); saveT=setTimeout(push,opts.now?0:350); if(opts.render!==false) refresh()}
+async function push(){ clearTimeout(saveT); const body={project:P}; try{ const j=await api('/study/project',body,true); D=j.derived; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
+function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); P=JSON.parse(UNDO.pop()); commit({now:true}); render()}
+function redo(){ if(!REDO.length) return; UNDO.push(snap()); P=JSON.parse(REDO.pop()); commit({now:true}); render()}
+
+// ---------------------------------------------------------------- files
+async function newStudy(){ if(DIRTY&&!confirm(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/new',{})); go('project'); toast(L('New study','دراسة جديدة'))}
+async function demoStudy(){ if(DIRTY&&!confirm(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/demo',{})); render(); toast(L('Demo study loaded','تم تحميل مثال'))}
+async function openStudy(){ if(DIRTY&&!confirm(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'))) return;
+  if(REF.native_dialogs){ const j=await api('/study/open',{}); if(j.cancelled) return; UNDO=[];REDO=[]; setStudy(j); render(); return toast(L('Opened ','تم فتح ')+PATH,'ok')}
+  $('fileup').click()}
+$('fileup').addEventListener('change',async e=>{ const f=e.target.files[0]; if(!f) return; const txt=await f.text(); e.target.value='';
+  try{ const pj=JSON.parse(txt); UNDO=[];REDO=[]; setStudy(await api('/study/upload',{project:pj})); render(); toast(L('Opened ','تم فتح ')+f.name,'ok')}catch(err){toast(L('Not a study file','الملف ليس ملف دراسة'),'err')}});
+async function saveStudy(as){ await push(); const j=await api('/study/save',{as:!!as}); if(j.cancelled) return; setStudy(j); toast(L('Saved: ','تم الحفظ: ')+j.saved,'ok')}
+async function quitApp(){ if(DIRTY&&confirm(L('Save the study before closing?','حفظ الدراسة قبل الإغلاق؟'))) await saveStudy();
+  try{ await push()}catch(e){} try{ await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'; HB&&clearInterval(HB)}
+window.addEventListener('beforeunload',e=>{ if(DIRTY){e.preventDefault();e.returnValue=''} });
+async function pick(kind,title,filters,initial){ const j=await api('/study/pick',{kind,title,filters,initial}); if(!j.native){ return prompt(title+L(' (full path)',' (المسار كامل)'),initial||'')||''} return j.path||''}
+function fileLink(f){ return `<div class="row" style="margin:4px 0"><span class="ltr hint" style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(f)}</span><button class="btn sm" onclick="openFile('${encodeURIComponent(f)}')">${L('Open','فتح')}</button><a class="btn sm" href="/api/file?path=${encodeURIComponent(f)}" download>${L('Download','تنزيل')}</a></div>`}
+async function openFile(f){ const j=await api('/study/open_path',{path:decodeURIComponent(f)}); if(!j.opened) window.open('/api/file?path='+f,'_blank')}
+
+// ---------------------------------------------------------------- modal / palette
+function modal(title,html,buttons,wide){ const v=$('veil'); v.innerHTML=`<div class="modal ${wide?'wide':''}"><header>${title}</header><div class="mb">${html}</div><footer></footer></div>`;
+  const f=v.querySelector('footer'); return new Promise(res=>{ for(const [t,val,cls] of (buttons||[[L('Close','إغلاق'),null]])){ const b=document.createElement('button'); b.className='btn '+(cls||''); b.textContent=t; b.onclick=()=>{ const r=typeof val==='function'?val():val; if(r===false) return; close(); res(r)}; f.appendChild(b)}
+    const close=()=>{v.classList.remove('on');v.innerHTML='';document.removeEventListener('keydown',kd)}; const kd=e=>{if(e.key==='Escape'){close();res(null)}}; document.addEventListener('keydown',kd); v.classList.add('on'); v.onclick=e=>{if(e.target===v){close();res(null)}};
+    const fi=v.querySelector('input,select'); if(fi) setTimeout(()=>fi.focus(),30)})}
+function commands(){ const c=WSDEF.map(w=>[L('Go to: ','اذهب إلى: ')+L(w.en,w.ar),()=>go(w.id),w.key||'']);
+  return c.concat([[L('Save','حفظ'),()=>saveStudy(),'Ctrl+S'],[L('Save as…','حفظ باسم…'),()=>saveStudy(true),''],[L('New study','دراسة جديدة'),newStudy,''],[L('Open study…','فتح دراسة…'),openStudy,'Ctrl+O'],[L('Load the demo study','تحميل مثال'),demoStudy,''],
+   [L('Calculate coverage','احسب التغطية'),()=>{go('layout');calcCov()},''],[L('Optimise detector layout','تحسين توزيع الكواشف'),()=>{go('layout');optimiseDlg()},''],[L('Add zone','إضافة منطقة'),()=>{go('plant');addRow('zones')},''],[L('Add equipment','إضافة معدة'),()=>{go('plant');addRow('equipment')},''],
+   [L('Copy the drawing model into the study','نقل موديل الرسمة للدراسة'),()=>fromDrawing(),''],[L('Auto study from the drawing','دراسة تلقائية من الرسمة'),()=>autoCadDlg(),''],
+   [L('Export Detect3D hand-over (xlsx)','تصدير ملف Detect3D'),()=>d3dExport('handover'),''],[L('Import Detect3D results','استيراد نتائج Detect3D'),()=>{go('d3d');d3dScan()},''],
+   [L('Word report','تقرير Word'),()=>{go('report');reportWord()},''],[L('Toggle dark / light theme','تبديل المظهر'),toggleTheme,''],[L('العربية / English','العربية / English'),toggleLang,''],[L('Undo','تراجع'),undo,'Ctrl+Z'],[L('Redo','إعادة'),redo,'Ctrl+Y']])}
+function palette(){ const v=$('veil'); v.innerHTML=`<div id="pal"><input id="palq" placeholder="${L('Type a command or a workspace…','اكتب أمر أو اسم مساحة عمل…')}"><div class="items" id="palit"></div></div>`; v.classList.add('on');
+  let sel=0, list=[]; const cur=LANG; LANG='en'; const en=commands(); LANG='ar'; const ar=commands(); LANG=cur; const all=commands().map((c,i)=>[...c,(en[i][0]+' '+ar[i][0]).toLowerCase()]); const draw=()=>{ const q=$('palq').value.toLowerCase().trim(); list=all.filter(c=>!q||q.split(/\s+/).every(w=>c[3].includes(w))); sel=Math.min(sel,Math.max(list.length-1,0));
+    $('palit').innerHTML=list.map((c,i)=>`<div class="it ${i===sel?'on':''}" data-i="${i}">${esc(c[0])}<small>${c[2]?'<kbd>'+c[2]+'</kbd>':''}</small></div>`).join('')||'<div class="it hint">-</div>'};
+  const close=()=>{v.classList.remove('on');v.innerHTML=''}; const run=i=>{const c=list[i];close();if(c)c[1]()};
+  draw(); $('palq').focus(); $('palq').oninput=()=>{sel=0;draw()}; $('palit').onclick=e=>{const it=e.target.closest('.it');if(it)run(+it.dataset.i)};
+  $('palq').onkeydown=e=>{ if(e.key==='ArrowDown'){sel=Math.min(sel+1,list.length-1);draw();e.preventDefault()} else if(e.key==='ArrowUp'){sel=Math.max(sel-1,0);draw();e.preventDefault()} else if(e.key==='Enter') run(sel); else if(e.key==='Escape') close()};
+  v.onclick=e=>{if(e.target===v)close()}}
+document.addEventListener('keydown',e=>{ const k=e.key.toLowerCase(), inField=e.target.closest&&e.target.closest('input,select,textarea');
+  if((e.ctrlKey||e.metaKey)&&k==='k'){e.preventDefault();return palette()}
+  if((e.ctrlKey||e.metaKey)&&k==='s'){e.preventDefault();return saveStudy()}
+  if((e.ctrlKey||e.metaKey)&&k==='o'){e.preventDefault();return openStudy()}
+  if(inField) return;
+  if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();return undo()}
+  if((e.ctrlKey||e.metaKey)&&k==='y'){e.preventDefault();return redo()}
+  if(WSKEY[WS]) WSKEY[WS](e)});
+const WSKEY={};
+
+// ---------------------------------------------------------------- generic table
+// cols: {k,en,ar,t:'text|num|opt|bool|sel|ro|color',o:[options]|fn(row),w,step,fmt,get,set}
+function Table(host,cfg){ const T={cfg,sel:new Set(),last:null,q:'',sortK:null,sortD:1};
+  T.rows=()=>{ let r=cfg.rows(); if(T.q){const q=T.q.toLowerCase(); r=r.filter(x=>cfg.cols.some(c=>String(c.get?c.get(x):x[c.k]).toLowerCase().includes(q)))}
+    if(T.sortK){ const c=cfg.cols.find(c=>c.k===T.sortK); const g=x=>c.get?c.get(x):x[c.k]; r=r.slice().sort((a,b)=>{const A=g(a),B=g(b);return (A>B?1:A<B?-1:0)*T.sortD})} return r};
+  T.render=()=>{ const rows=T.rows(); const key=cfg.key||'id';
+    const opts=(c,r)=>{ const o=typeof c.o==='function'?c.o(r):c.o; return o.map(x=>Array.isArray(x)?x:[x,x])};
+    const cell=(c,r)=>{ const v=c.get?c.get(r):r[c.k]; const a=`data-k="${c.k}"`;
+      if(c.t==='ro') return `<td class="ro">${c.fmt?c.fmt(v,r):esc(v)}</td>`;
+      if(c.t==='bool') return `<td class="c"><input type="checkbox" ${a} ${v?'checked':''}></td>`;
+      if(c.t==='num'||c.t==='opt') return `<td><input type="number" step="${c.step||'any'}" ${a} value="${v==null?'':v}" ${c.t==='opt'?'placeholder="auto"':''}></td>`;
+      if(c.t==='sel') return `<td><select ${a}>${opts(c,r).map(([val,lb])=>`<option value="${esc(val)}" ${String(val)===String(v)?'selected':''}>${esc(lb)}</option>`).join('')}</select></td>`;
+      if(c.t==='color') return `<td><input type="color" ${a} value="${v||'#888888'}"></td>`;
+      return `<td><input type="text" ${a} value="${esc(v)}" style="width:${c.w||120}px"></td>`};
+    host.innerHTML=`<div class="tbar">${cfg.add!==false?`<button class="btn sm pri" data-act="add">+ ${L('Add','إضافة')}</button>`:''}<button class="btn sm" data-act="dup" ${T.sel.size?'':'disabled'}>${L('Duplicate','تكرار')}</button><button class="btn sm danger" data-act="del" ${T.sel.size?'':'disabled'}>${L('Delete','حذف')}${T.sel.size?' ('+T.sel.size+')':''}</button>${(cfg.extra||'')}<span class="sp"></span><span class="hint">${rows.length} ${L('rows','صف')}</span><input class="q" placeholder="${L('Filter…','تصفية…')}" value="${esc(T.q)}"></div>
+     <div class="tw" style="${cfg.h?'max-height:'+cfg.h:''}"><table class="t"><thead><tr><th style="width:28px"><input type="checkbox" data-act="all" ${rows.length&&rows.every(r=>T.sel.has(r[key]))?'checked':''}></th>${cfg.cols.map(c=>`<th data-sort="${c.k}">${L(c.en,c.ar)}${T.sortK===c.k?(T.sortD>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead>
+     <tbody>${rows.map(r=>`<tr data-id="${esc(r[key])}" class="${T.sel.has(r[key])?'sel':''}"><td><input type="checkbox" data-act="sel" ${T.sel.has(r[key])?'checked':''}></td>${cfg.cols.map(c=>cell(c,r)).join('')}</tr>`).join('')||`<tr><td colspan="${cfg.cols.length+1}" class="empty">${cfg.empty||L('Nothing yet','لا يوجد بعد')}</td></tr>`}</tbody></table></div>`;
+    const q=host.querySelector('input.q'); q.oninput=()=>{T.q=q.value;const p=q.selectionStart;T.render();const n=host.querySelector('input.q');n.focus();n.setSelectionRange(p,p)}};
+  host.addEventListener('click',e=>{ const t=e.target; const act=t.dataset&&t.dataset.act; const key=cfg.key||'id';
+    if(act==='add'){ return cfg.onAdd&&cfg.onAdd()} if(act==='del'){ if(!T.sel.size) return; mark(); cfg.onDelete(new Set(T.sel)); T.sel.clear(); commit(); return}
+    if(act==='dup'){ mark(); cfg.onDup&&cfg.onDup(new Set(T.sel)); commit(); return}
+    if(act==='all'){ const rows=T.rows(); if(t.checked) rows.forEach(r=>T.sel.add(r[key])); else T.sel.clear(); T.render(); cfg.onSelect&&cfg.onSelect(T.sel); return}
+    const th=t.closest('th[data-sort]'); if(th){ const k=th.dataset.sort; if(T.sortK===k) T.sortD=-T.sortD; else {T.sortK=k;T.sortD=1} return T.render()}
+    const tr=t.closest('tr[data-id]'); if(!tr) return; const id=tr.dataset.id;
+    if(act==='sel'||!t.closest('input,select')){ if(act==='sel'){ t.checked?T.sel.add(id):T.sel.delete(id); T.last=id}
+      else if(e.shiftKey&&T.last){ const ids=T.rows().map(r=>String(r[key])); const a=ids.indexOf(T.last),b=ids.indexOf(id); for(let i=Math.min(a,b);i<=Math.max(a,b);i++) T.sel.add(ids[i])}
+      else{ if(!e.ctrlKey&&!e.metaKey) T.sel.clear(); T.sel.has(id)?T.sel.delete(id):T.sel.add(id); T.last=id}
+      T.render(); cfg.onSelect&&cfg.onSelect(T.sel)} });
+  host.addEventListener('change',e=>{ const t=e.target; const k=t.dataset&&t.dataset.k; const tr=t.closest('tr[data-id]'); if(!k||!tr) return; const key=cfg.key||'id';
+    const r=cfg.rows().find(x=>String(x[key])===tr.dataset.id); const c=cfg.cols.find(c=>c.k===k); if(!r||!c) return; mark();
+    let v=c.t==='bool'?t.checked:c.t==='num'?(t.value===''?0:+t.value):c.t==='opt'?(t.value===''?null:+t.value):t.value;
+    if(c.t==='sel'&&typeof (c.get?c.get(r):r[c.k])==='number') v=+v;
+    const targets=T.sel.has(tr.dataset.id)&&T.sel.size>1&&c.t!=='text'?cfg.rows().filter(x=>T.sel.has(String(x[key]))):[r];
+    for(const x of targets){ if(c.set) c.set(x,v); else x[c.k]=v}
+    if(targets.length>1) toast(L(`Applied to ${targets.length} selected rows`,`اتطبق على ${targets.length} صف محدد`));
+    commit({render:false}); cfg.onChange&&cfg.onChange(r,k)});
+  T.select=ids=>{T.sel=new Set(ids);T.render()};
+  T.render(); return T}
+
+// ---------------------------------------------------------------- plan view (pan / zoom canvas)
+function PlanView(cv,draw){ const V={cx:0,cy:0,k:10,cv,ctx:cv.getContext('2d'),draw};
+  V.sx=x=>(x-V.cx)*V.k+cv.width/2; V.sy=y=>cv.height/2-(y-V.cy)*V.k; V.wx=px=>(px-cv.width/2)/V.k+V.cx; V.wy=py=>(cv.height/2-py)/V.k+V.cy;
+  V.ev=e=>{const r=cv.getBoundingClientRect();return [V.wx((e.clientX-r.left)*DPR()),V.wy((e.clientY-r.top)*DPR())]};
+  V.resize=()=>{const r=cv.parentElement.getBoundingClientRect(); if(!r.width) return; cv.width=r.width*DPR(); cv.height=r.height*DPR(); V.paint()};
+  V.paint=()=>{ const c=V.ctx; c.setTransform(1,0,0,1,0,0); c.fillStyle=css('--panel'); c.fillRect(0,0,cv.width,cv.height); V.grid(); draw(V)};
+  V.grid=()=>{ const c=V.ctx; let st=1; while(st*V.k<40*DPR()) st*=st===1?5:2; c.strokeStyle=THEME==='dark'?'#1f2630':'#eef1f5'; c.lineWidth=1; c.beginPath();
+    for(let x=Math.floor(V.wx(0)/st)*st;x<V.wx(cv.width);x+=st){c.moveTo(V.sx(x),0);c.lineTo(V.sx(x),cv.height)} for(let y=Math.floor(V.wy(cv.height)/st)*st;y<V.wy(0);y+=st){c.moveTo(0,V.sy(y));c.lineTo(cv.width,V.sy(y))} c.stroke();
+    c.fillStyle=css('--mute'); c.font=(10*DPR())+'px Segoe UI'; c.fillText(st+' m grid',8*DPR(),cv.height-8*DPR())};
+  V.fit=(bb)=>{ if(!bb) return; const [x0,y0,x1,y1]=bb; V.cx=(x0+x1)/2; V.cy=(y0+y1)/2; V.k=Math.min(cv.width/((x1-x0)||10),cv.height/((y1-y0)||10))*0.86; V.paint()};
+  V.poly=(pts,close)=>{const c=V.ctx;c.beginPath();pts.forEach((p,i)=>i?c.lineTo(V.sx(p[0]),V.sy(p[1])):c.moveTo(V.sx(p[0]),V.sy(p[1])));if(close)c.closePath()};
+  V.rect=(x0,y0,x1,y1)=>V.poly([[x0,y0],[x1,y0],[x1,y1],[x0,y1]],true);
+  let pan=null; cv.addEventListener('wheel',e=>{e.preventDefault();const w=V.ev(e),f=e.deltaY<0?1.2:1/1.2;V.k*=f;const w2=V.ev(e);V.cx+=w[0]-w2[0];V.cy+=w[1]-w2[1];V.paint()},{passive:false});
+  cv.addEventListener('mousedown',e=>{ if(e.button===1||e.button===2||(e.button===0&&V.panTool&&V.panTool(e))){ pan={x:e.clientX,y:e.clientY,cx:V.cx,cy:V.cy}; cv.style.cursor='grabbing'; e.preventDefault()} });
+  window.addEventListener('mousemove',e=>{ if(!pan) return; V.cx=pan.cx-(e.clientX-pan.x)*DPR()/V.k; V.cy=pan.cy+(e.clientY-pan.y)*DPR()/V.k; V.moved=true; V.paint()});
+  window.addEventListener('mouseup',()=>{ if(pan){pan=null;cv.style.cursor=''} });
+  cv.addEventListener('contextmenu',e=>e.preventDefault());
+  new ResizeObserver(()=>V.resize()).observe(cv.parentElement); return V}
+let CADBG=null; async function cadBackground(){ try{ const s=await api('/api/state',undefined,true); if(!s.open) return null; const g=await api('/api/geometry',undefined,true); CADBG=g; return g}catch(e){return null} }
+function drawCad(V){ if(!CADBG) return; const c=V.ctx; c.strokeStyle=THEME==='dark'?'#3a4452':'#c7ced6'; c.lineWidth=1; c.beginPath();
+  for(const [li,f] of CADBG.polys){ c.moveTo(V.sx(f[0]),V.sy(f[1])); for(let i=2;i<f.length;i+=2) c.lineTo(V.sx(f[i]),V.sy(f[i+1]))} c.stroke()}
+function projBB(){ const xs=[],ys=[]; for(const z of P.zones){xs.push(z.x0,z.x1);ys.push(z.y0,z.y1)} for(const e of P.equipment){xs.push(e.x,e.x+e.length);ys.push(e.y,e.y+e.width)}
+  if(!xs.length&&CADBG&&CADBG.window){ for(const p of CADBG.window){xs.push(p[0]);ys.push(p[1])} } if(!xs.length) return [0,0,30,20]; return [Math.min(...xs)-2,Math.min(...ys)-2,Math.max(...xs)+2,Math.max(...ys)+2]}
+function form(obj,fields,onch){ // fields: [k,en,ar,type,opts]
+  return fields.map(([k,en,ar,t,o])=>{ const v=obj[k]; const id='f_'+k+'_'+uid();
+    if(t==='bool') return `<label class="chk"><input type="checkbox" data-fk="${k}" ${v?'checked':''}> ${L(en,ar)}</label>`;
+    let inp; if(t==='sel') inp=`<select data-fk="${k}">${o.map(x=>Array.isArray(x)?x:[x,x]).map(([val,lb])=>`<option value="${esc(val)}" ${String(val)===String(v)?'selected':''}>${esc(lb)}</option>`).join('')}</select>`;
+    else if(t==='area') inp=`<textarea data-fk="${k}">${esc(v)}</textarea>`; else if(t==='num') inp=`<input type="number" step="any" data-fk="${k}" value="${v==null?'':v}">`; else inp=`<input type="text" data-fk="${k}" value="${esc(v)}">`;
+    return `<label class="f">${L(en,ar)}</label>${inp}`}).join('')}
+function bindForm(host,obj,onch){ host.addEventListener('change',e=>{ const k=e.target.dataset.fk; if(!k) return; mark(); const t=e.target;
+  obj[k]=t.type==='checkbox'?t.checked:t.type==='number'?(t.value===''?null:+t.value):t.value; commit({render:false}); onch&&onch(k)})}
+"""
+
+APP_JS = CORE_JS + WS_JS

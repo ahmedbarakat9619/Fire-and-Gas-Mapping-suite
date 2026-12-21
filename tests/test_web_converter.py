@@ -103,7 +103,8 @@ def test_web_server_api(tmp_path):
         def post(p, d):
             r = urllib.request.Request(url + p.lstrip("/"), data=json.dumps(d).encode(), method="POST")
             return json.loads(urllib.request.urlopen(r).read())
-        assert b"DXF" in urllib.request.urlopen(url).read()
+        assert b"DXF" in urllib.request.urlopen(url + "draw").read()
+        assert b"WSX.layout" in urllib.request.urlopen(url).read()
         s = post("/api/open", {"path": dxf})
         assert s["open"] and s["settings"]["units"] == "mm"
         g = json.loads(urllib.request.urlopen(url + "api/geometry").read())

@@ -1,0 +1,487 @@
+"""Study API of the unified web app: the whole F&G mapping study (project, philosophy, plant, ranking, design
+basis, detector layout + coverage, Detect3D hand-over / import, effectiveness, justification, report) on top of
+the same core engine as the desktop UI. Mounted under /study/ by server.py.
+
+The page holds the project as JSON and sends it back whole on every change (POST /study/project): simple, and
+the page keeps its own undo history. Calculations answer with plain JSON (numbers, lists).
+"""
+from __future__ import annotations
+
+import math
+import os
+import threading
+import time
+from dataclasses import asdict
+
+import numpy as np
+
+from ..core import refdata as R
+from ..core.model import (Detector, Fitting, LeakSource, Obstacle, PipeRun, Project, UserDecision)
+from . import native
+
+HAZ = ("fire", "gas", "toxic")
+
+
+def _r(v, n=4):
+    return None if v is None else round(float(v), n)
+
+
+class Study:
+    def __init__(self, workdir: str):
+        self.workdir = workdir
+        self.p = Project()
+        self.path = ""
+        self.dirty = False
+        self.lock = threading.RLock()
+        self.pending_scan = None
+        self.progress = {}
+        self.cov_cache = {}
+
+    # ------------------------------------------------------------------ persistence
+    def autosave_path(self):
+        os.makedirs(self.workdir, exist_ok=True)
+        return os.path.join(self.workdir, "_autosave.fgs")
+
+    def autosave(self):
+        try:
+            self.p.save(self.autosave_path())
+            with open(self.autosave_path() + ".path", "w", encoding="utf8") as fh:
+                fh.write(self.path or "")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def set_project(self, p: Project, path: str = "", dirty=False):
+        self.p, self.path, self.dirty = p, path, dirty
+        self.cov_cache = {}
+        self.pending_scan = None
+
+    # ------------------------------------------------------------------ derived data
+    def derived(self) -> dict:
+        from ..core.design_basis import all_decisions, recommend_method, zone_basis
+        from ..core.ranking import determine_phase, rank_equipment, rank_zone
+        from ..core import zone_rules as ZR
+        p = self.p
+        ign = p.d3d_settings.get("ignition_for_gas", True)
+        ranking, basis, vert = {}, {}, {}
+        for z in p.zones:
+            zr = rank_zone(p, z)
+            ranking[z.id] = {hz: {"grade": r.grade, "target": r.target, "min_acc": r.min_acceptable,
+                                  "rank": _r(r.rank, 2), "governing": r.governing_tag, "overridden": r.overridden}
+                             for hz, r in zr.items()}
+            b = zone_basis(p, z)
+            basis[z.id] = {"fire_rho_kw": b.fire_rho_kw, "gas_cloud_m": b.gas_cloud_m, "toxic_cloud_m": b.toxic_cloud_m,
+                           "fire_range_factor": _r(b.fire_range_factor, 3)}
+            try:
+                vr = ZR.fire_vertical(p, z) if z.hazards == "fire" else ZR.gas_vertical(p, z)
+                vert[z.id] = {"z0": vr.z0, "z1": vr.z1, "basis": vr.basis, "why_en": vr.why_en, "why_ar": vr.why_ar}
+            except Exception:  # noqa: BLE001
+                pass
+        eq = {}
+        for e in p.equipment:
+            z = p.zone(e.zone_id)
+            ph, why = determine_phase(e)
+            row = {"phase": ph, "phase_why": why}
+            if z:
+                rr = rank_equipment(e, z, ign)
+                row["rank"] = {hz: {"applicable": r.applicable, "L": _r(r.likelihood, 2), "C": _r(r.consequence, 2),
+                                    "rank": _r(r.rank, 2), "grade": r.grade, "trace": list(r.trace)}
+                               for hz, r in rr.items()}
+            eq[e.id] = row
+        try:
+            dec = [asdict(d) for d in all_decisions(p)]
+        except Exception as ex:  # noqa: BLE001
+            dec = [{"topic": "error", "choice": str(ex), "why_en": "", "why_ar": "", "ref": "", "zone": ""}]
+        try:
+            m = recommend_method(p)
+            method = asdict(m)
+        except Exception:  # noqa: BLE001
+            method = None
+        return {"ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
+                "method": method, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
+
+    def readiness(self, ranking) -> list:
+        p = self.p
+        out = []
+        miss = [k for k, _, _ in R.REQUIRED_INPUTS if not p.info.inputs_available.get(k)]
+        out.append([not miss, f"EGPC §9.1 inputs: {len(R.REQUIRED_INPUTS) - len(miss)}/{len(R.REQUIRED_INPUTS)} available",
+                    f"المدخلات EGPC §9.1: {len(R.REQUIRED_INPUTS) - len(miss)}/{len(R.REQUIRED_INPUTS)} متوفرة"])
+        out.append([bool(p.zones), f"Mapping zones: {len(p.zones)}", f"مناطق الـ Mapping: {len(p.zones)}"])
+        out.append([bool(p.equipment) and all(e.zone_id for e in p.equipment), f"Equipment: {len(p.equipment)} (all in a zone?)",
+                    f"المعدات: {len(p.equipment)} (كلها مرتبطة بمنطقة؟)"])
+        out.append([bool(p.detectors), f"Detectors: {len(p.detectors)}", f"الكواشف: {len(p.detectors)}"])
+        for z in p.zones:
+            for hz in HAZ:
+                g = ranking.get(z.id, {}).get(hz, {}).get("grade", "N/A")
+                if g == "N/A":
+                    continue
+                has = any(x.zone_id == z.id and x.hazard == hz for x in p.d3d_results)
+                out.append([has, f"{z.name} / {hz}: grade {g} - " + ("Detect3D results imported" if has else
+                                                                     "no Detect3D results yet (built-in engine only)"),
+                            f"{z.name} / {hz}: الدرجة {g} - " + ("نتائج Detect3D مستوردة" if has else "لا توجد نتائج Detect3D بعد")])
+        out.append([bool(p.info.prepared_by), "Prepared by", "اسم المُعد"])
+        return out
+
+    def refs(self) -> dict:
+        from ..core import fluids as FL
+        return {"equipment_types": list(R.EQUIPMENT_AR.keys()), "equipment_ar": R.EQUIPMENT_AR,
+                "occupancy": list(R.OCCUPANCY_AR.keys()), "occupancy_ar": R.OCCUPANCY_AR,
+                "ignition": list(R.IGNITION_AR.keys()), "ignition_ar": R.IGNITION_AR,
+                "congestion": list(R.CONGESTION_AR.keys()), "congestion_ar": R.CONGESTION_AR,
+                "phase_ar": R.PHASE_AR, "grade_ar": R.GRADE_AR,
+                "flame_lib": R.FLAME_DETECTOR_LIBRARY, "gas_lib": R.GAS_DETECTOR_LIBRARY,
+                "det_kinds": R.DETECTOR_KINDS, "det_kinds_ar": R.DETECTOR_KIND_AR,
+                "required_inputs": R.REQUIRED_INPUTS, "fluids": FL.names(self.p),
+                "min_setpoint": R.MIN_SETPOINT_BY_GAS, "egpc": R.EGPC, "isa": R.ISA,
+                "native_dialogs": native.available()}
+
+    def state(self, with_refs=False) -> dict:
+        out = {"project": self.p.to_dict(), "path": self.path, "dirty": self.dirty, "derived": self.derived(),
+               "workdir": self.workdir}
+        if with_refs:
+            out["refs"] = self.refs()
+        return out
+
+    # ------------------------------------------------------------------ coverage / optimiser
+    def coverage(self, zid, hz, level=None) -> dict:
+        from ..core.coverage import achieved, compute
+        from ..core.ranking import rank_zone
+        from ..core.report import verdict
+        p = self.p
+        z = p.zone(zid)
+        if z is None:
+            raise ValueError("Choose a zone first.")
+        t = time.time()
+        cr = compute(p, z, hz)
+        g = cr.grid
+        nz, ny, nx = g.shape
+        plan = cr.worst_plan() if level is None else cr.slice_counts(int(level))
+        r = rank_zone(p, z)[hz]
+        val = achieved(p, cr) if cr.n_points else None
+        vd = verdict(val, r.target, r.min_acceptable) if val is not None else "-"
+        cells = [None if (isinstance(v, float) and math.isnan(v)) else int(v) for v in np.asarray(plan).ravel()]
+        return {"zone": zid, "hazard": hz, "xs": [_r(v, 3) for v in g.xs], "ys": [_r(v, 3) for v in g.ys],
+                "zs": [_r(v, 3) for v in g.zs], "nx": nx, "ny": ny, "cells": cells, "level": level,
+                "cov_1oon": _r(cr.cov_1oon), "cov_2oon": _r(cr.cov_2oon), "f0": _r(cr.f0), "achieved": _r(val),
+                "verdict": vd, "n_points": cr.n_points, "per_detector": {k: _r(v) for k, v in cr.per_detector.items()},
+                "grade": r.grade, "target": r.target, "min_acc": r.min_acceptable, "ms": int((time.time() - t) * 1000),
+                "voting": p.philosophy.target_voting()}
+
+    def optimise(self, d) -> dict:
+        from ..core.optimizer import optimise
+        p = self.p
+        z = p.zone(d["zone"])
+        hz = d["hazard"]
+        kind = {"fire": "flame", "gas": "point_gas", "toxic": "toxic"}[hz]
+        tmpl = Detector(kind=kind, model=d.get("model") or ("Multi-spectrum IR (IR3)" if kind == "flame" else
+                                                             "Point IR (catalytic-free)" if kind == "point_gas" else
+                                                             "Electrochemical H2S"),
+                        z=float(d.get("height", 3.0)), zone_id=z.id)
+        lib = R.FLAME_DETECTOR_LIBRARY.get(tmpl.model)
+        if lib:
+            tmpl.range_m, tmpl.hfov, tmpl.vfov, tmpl.edge_factor = lib["range_m"], lib["hfov"], lib["vfov"], lib["edge_factor"]
+        key = "optimise"
+        self.progress[key] = 0
+
+        def prog(v):
+            self.progress[key] = v
+        new, hist = optimise(p, z, hz, tmpl, float(d.get("target", 0.9)), int(d.get("k", 2)), int(d.get("n", 10)),
+                             float(d.get("spacing", 3.0)), progress=prog)
+        self.progress[key] = 100
+        return {"new": [asdict(x) for x in new], "history": [[n, _r(c)] for n, c in hist]}
+
+    # ------------------------------------------------------------------ drawing -> study
+    def from_drawing(self, sess, opts: dict) -> dict:
+        """Copy the traced 3D model into the study: pipe runs (one per straight leg), valves (fittings), surfaces /
+        vessels / spheres (obstacles, bounding boxes), confirmed leak sources. Items that came from the drawing
+        before are replaced (source = 'drawing')."""
+        from ..core import cad_convert as K
+        if sess is None:
+            raise ValueError("Open a drawing in the Drawing workspace first.")
+        p = self.p
+        K.resolve_relations(sess)
+        tag = "drawing"
+        p.pipe_runs = [r for r in p.pipe_runs if r.source != tag]
+        p.fittings = [f for f in p.fittings if not f.name.startswith("[drw] ")]
+        p.obstacles = [o for o in p.obstacles if not o.name.startswith("[drw] ")]
+        if opts.get("leaks", True):
+            p.leak_sources = [l for l in p.leak_sources if not l.description.startswith("[drawing]")]
+        n = {"runs": 0, "fittings": 0, "obstacles": 0, "leaks": 0}
+        for it in sess.items:
+            if not it.include or it.candidate:
+                continue
+            if it.kind == "run" and it.cls == "pipe" or it.kind == "pipe":
+                P = (it.run_path() if it.kind == "run" else [(it.x1, it.y1, it.z), (it.x2, it.y2, it.z)])
+                for k, (a, b) in enumerate(zip(P[:-1], P[1:])):
+                    if math.dist(a, b) < 1e-3:
+                        continue
+                    p.pipe_runs.append(PipeRun(name=f"{it.name}-{k + 1}", x1=_r(a[0]), y1=_r(a[1]), z1=_r(a[2]), x2=_r(b[0]),
+                                               y2=_r(b[1]), z2=_r(b[2]), od=it.od, nps=it.nps, source=tag))
+                    n["runs"] += 1
+            elif it.kind == "valve":
+                p.fittings.append(Fitting(name="[drw] " + it.name, kind="valve", x=it.x, y=it.y, z=it.z, lx=it.lx,
+                                          ly=it.ly, lz=it.lz))
+                n["fittings"] += 1
+            else:
+                fp = it.footprint()
+                if len(fp) < 3:
+                    continue
+                xs, ys = [q[0] for q in fp], [q[1] for q in fp]
+                z0, z1 = it.zrange()
+                if it.mode == "hole" or z1 - z0 <= 1e-6:
+                    continue
+                if it.kind == "run" and len(it.path) > 2:  # bent tube of another class: one box per leg
+                    for k, (a, b) in enumerate(zip(it.path[:-1], it.path[1:])):
+                        rr = it.od / 2
+                        p.obstacles.append(Obstacle(name=f"[drw] {it.name}-{k + 1}", x=_r(min(a[0], b[0]) - rr),
+                                                    y=_r(min(a[1], b[1]) - rr), length=_r(abs(b[0] - a[0]) + 2 * rr),
+                                                    width=_r(abs(b[1] - a[1]) + 2 * rr), z0=_r(min(a[2], b[2]) - rr),
+                                                    z1=_r(max(a[2], b[2]) + rr)))
+                        n["obstacles"] += 1
+                    continue
+                p.obstacles.append(Obstacle(name=f"[drw] {it.name} ({it.cls})", x=_r(min(xs)), y=_r(min(ys)),
+                                            length=_r(max(xs) - min(xs)), width=_r(max(ys) - min(ys)), z0=_r(z0), z1=_r(z1)))
+                n["obstacles"] += 1
+        if opts.get("leaks", True):
+            for lk in sess.leaks:
+                if not lk.confirmed:
+                    continue
+                zid = ""
+                for z in p.zones:
+                    if z.x0 <= lk.x <= z.x1 and z.y0 <= lk.y <= z.y1:
+                        zid = z.id
+                        break
+                kind = {"fitting": "flange", "user": "other"}.get(lk.kind, lk.kind if lk.kind in
+                                                                 ("flange", "small_bore", "closure", "seal", "instrument") else "other")
+                p.leak_sources.append(LeakSource(tag=lk.tag, kind=kind, description="[drawing] " + (lk.note or ""),
+                                                 x=lk.x, y=lk.y, z=lk.z, zone_id=zid))
+                n["leaks"] += 1
+        if sess.settings:
+            p.cad = dict(sess.settings)
+        self.dirty = True
+        return n
+
+    # ------------------------------------------------------------------ helpers for files
+    def out_path(self, name: str) -> str:
+        base = os.path.dirname(self.path) if self.path else os.path.join(self.workdir, "outputs")
+        os.makedirs(base, exist_ok=True)
+        return os.path.join(base, name)
+
+
+def _safe(s: str) -> str:
+    import re
+    return re.sub(r"[^\w\-. ]+", "_", s or "FG_Mapping").strip() or "FG_Mapping"
+
+
+# ============================================================================ request dispatcher
+def handle(st: Study, drawing_state, method: str, path: str, d: dict):
+    """Returns a JSON-able object. Raises ValueError for user errors."""
+    from ..core import detect3d as D3
+    from ..core import d3d_native as N
+    p = st.p
+    with st.lock:
+        if path == "/study/state":
+            return st.state(with_refs=True)
+        if path == "/study/progress":
+            return st.progress
+        if path == "/study/project":  # whole project from the page
+            st.p = Project.from_dict(d["project"])
+            st.dirty = True
+            st.cov_cache = {}
+            st.autosave()
+            return st.state()
+        if path == "/study/new":
+            st.set_project(Project())
+            return st.state(with_refs=True)
+        if path == "/study/demo":
+            from ..core.examples import well_bay_demo
+            st.set_project(well_bay_demo(), dirty=True)
+            return st.state(with_refs=True)
+        if path == "/study/open":
+            fp = (d.get("path") or "").strip().strip('"')
+            if not fp:
+                fp = native.open_file("Open study", [("F&G study", "*.fgs;*.json")], st.workdir) or ""
+                if not fp:
+                    return {"cancelled": True}
+            st.set_project(Project.load(fp), fp)
+            st.autosave()
+            return st.state(with_refs=True)
+        if path == "/study/save":
+            fp = (d.get("path") or "").strip().strip('"') or st.path
+            if not fp or d.get("as"):
+                fp = native.save_file("Save study as", [("F&G study", "*.fgs")],
+                                      st.path or os.path.join(st.workdir, _safe(p.info.name) + ".fgs"), "fgs")
+                if fp is None:
+                    fp = os.path.join(st.workdir, _safe(p.info.name) + ".fgs")
+                if not fp:
+                    return {"cancelled": True}
+            if not fp.lower().endswith((".fgs", ".json")):
+                fp += ".fgs"
+            os.makedirs(os.path.dirname(os.path.abspath(fp)), exist_ok=True)
+            p.save(fp)
+            st.path, st.dirty = fp, False
+            st.autosave()
+            return {"saved": fp, **st.state()}
+        if path == "/study/upload":  # .fgs content from the browser
+            st.set_project(Project.from_dict(d["project"]), "", True)
+            return st.state(with_refs=True)
+        if path == "/study/coverage":
+            return st.coverage(d["zone"], d["hazard"], d.get("level"))
+        if path == "/study/optimise":
+            return st.optimise(d)
+        if path == "/study/decision":
+            p.decisions.append(UserDecision(**{k: v for k, v in d.items() if k in ("zone", "topic", "choice", "why", "ref")}))
+            st.dirty = True
+            return st.state()
+        if path == "/study/effectiveness":
+            from ..core.coverage import achieved, compute
+            from ..core.effectiveness import evaluate
+            out = []
+            for c in p.effectiveness:
+                cov = None
+                z = p.zone(c.zone_id)
+                if z is not None and c.use_mapping_coverage:
+                    hz_res = [x for x in p.d3d_results if x.zone_id == z.id and x.hazard == c.hazard]
+                    if hz_res:
+                        cov = hz_res[0].cov_2plus if p.philosophy.target_voting().startswith("2") else hz_res[0].one_oo_n()
+                    else:
+                        cov = achieved(p, compute(p, z, c.hazard))
+                er = evaluate(c, cov, d.get("arch", "1oo1"))
+                out.append({"id": c.id, **{k: (v if not isinstance(v, float) else float(f"{v:.6g}"))
+                                           for k, v in asdict(er).items()}})
+            from ..core.coverage import scenario_coverage
+            sc = {}
+            for z in p.zones:
+                ss = [s for s in p.scenarios if s.zone_id == z.id]
+                if ss:
+                    sc[z.id] = [scenario_coverage(ss, "1ooN"), scenario_coverage(ss, "2ooN")]
+            return {"cases": out, "scenarios": sc}
+        # ---------------------------------------------------------------- Detect3D
+        if path == "/study/d3d/export":
+            what = d.get("what", "handover")
+            nm = _safe(p.info.doc_no or p.info.name)
+            if what == "handover":
+                f = D3.export_handover(p, st.out_path(nm + "_Detect3D_handover.xlsx"))
+            elif what == "csv":
+                f = D3.export_detectors_csv(p, st.out_path(nm + "_detectors.csv"))
+            elif what == "dxf":
+                from ..core import cad_export as CX
+                f = st.out_path(nm + "_detectors.dxf")
+                CX.export_detectors(p, f, include_leaks=True)
+            else:
+                raise ValueError("unknown export")
+            if d.get("open"):
+                native.open_path(f)
+            return {"file": f}
+        if path == "/study/d3d/headers":
+            return {"det": D3.headers(p, D3.DET_FIELDS), "cov": D3.headers(p, D3.COV_FIELDS)}
+        if path == "/study/d3d/scan":
+            paths = d.get("paths") or []
+            if not paths:
+                paths = native.open_file("Detect3D export files", [("Excel", "*.xlsx;*.xls;*.xlsm;*.csv")],
+                                         st.workdir, multi=True) or []
+            if not paths:
+                return {"cancelled": True}
+            s = N.scan(paths, p)
+            st.pending_scan = s
+            seen, tot = N.targets_summary(s.targets)
+            return {"files": s.files, "version": N.version_str(s.version), "azimuth": N.azimuth_convention(s.version),
+                    "project_name": s.project_name, "detectors": [asdict(x) for x in s.detectors],
+                    "coverage": [{"row": asdict(r), "zone_id": zid} for r, zid in s.coverage],
+                    "targets": [seen, tot], "warnings": s.warnings}
+        if path == "/study/d3d/apply":
+            if st.pending_scan is None:
+                raise ValueError("Scan the Detect3D files first.")
+            zc = {(c["hazard"], c["d3d_zone"]): c["zone_id"] for c in d.get("zone_choice", [])}
+            counts = N.apply(p, st.pending_scan, zc or None, d.get("layout_mode", "merge"))
+            st.pending_scan = None
+            st.dirty = True
+            return {"counts": counts, **st.state()}
+        if path == "/study/table/read":
+            fp = d.get("path") or native.open_file("Table", [("Excel / CSV", "*.xlsx;*.xls;*.xlsm;*.csv")], st.workdir) or ""
+            if not fp:
+                return {"cancelled": True}
+            sheets = D3.sheet_names(fp)
+            hdr, rows = D3.read_table(fp, d.get("sheet") or (sheets[0] if sheets else None))
+            fields = D3.DET_FIELDS if d.get("what") == "detectors" else D3.COV_FIELDS
+            return {"path": fp, "sheets": sheets, "header": hdr, "rows": rows[:2000], "n": len(rows),
+                    "guess": D3.guess_mapping(hdr, fields), "fields": [list(f) if isinstance(f, (list, tuple)) else f
+                                                                      for f in fields]}
+        if path == "/study/table/import":
+            hdr, rows = D3.read_table(d["path"], d.get("sheet"))
+            if d["what"] == "detectors":
+                dets = D3.import_detectors(p, rows, d["mapping"])
+                p.detectors.extend(dets)
+                n = len(dets)
+            else:
+                res = D3.import_coverage(p, rows, d["mapping"], d.get("hazard", "fire"), d["path"], d.get("method", "geographic"))
+                n = len(res)
+            st.dirty = True
+            return {"imported": n, **st.state()}
+        # ---------------------------------------------------------------- reports
+        if path in ("/study/report/word", "/study/report/register"):
+            from ..core.report import build_report, export_register_xlsx
+            nm = _safe(p.info.doc_no or p.info.name)
+            if path.endswith("word"):
+                f = st.out_path(nm + "_FG_Mapping_Report.docx")
+                imgs = p.d3d_settings.get("images", []) if d.get("images", True) else []
+                build_report(p, f, bool(d.get("maps", True)), imgs)
+            else:
+                f = st.out_path(nm + "_Register.xlsx")
+                export_register_xlsx(p, f)
+            if d.get("open"):
+                native.open_path(f)
+            return {"file": f}
+        if path == "/study/report/template/inspect":
+            from ..core import report_template as RT
+            fp = d.get("path") or native.open_file("Company Word template", [("Word", "*.docx")], st.workdir) or ""
+            if not fp:
+                return {"cancelled": True}
+            info = RT.inspect(fp)
+            stt = p.d3d_settings.setdefault("report_template", {})
+            stt.update(path=fp, mapping=[list(r) for r in RT.suggest_mapping(info, p)], remove=[],
+                       header_images=[asdict(h) for h in info.header_images])
+            st.dirty = True
+            return {"template": stt, "texts": info.texts, **st.state()}
+        if path == "/study/report/template/build":
+            from ..core import report_content as RC, report_template as RT
+            stt = p.d3d_settings.get("report_template", {})
+            if not stt.get("path") or not os.path.exists(stt["path"]):
+                raise ValueError("Choose the company Word template first.")
+            out = st.out_path(_safe(p.info.doc_no or p.info.name) + "_Report.docx")
+            opt = RT.TemplateOptions(mapping=[tuple(m) for m in stt.get("mapping", []) if m and m[0]],
+                                     remove_header_images=[tuple(x) for x in stt.get("remove", [])],
+                                     cover_image=stt.get("cover", ""), page_offset=int(stt.get("offset", 1)))
+            imgs = p.d3d_settings.get("images", []) if d.get("images", True) else []
+            r = RT.build(stt["path"], RC.blocks(p, imgs, bool(d.get("screen_maps"))), out, opt)
+            if d.get("open"):
+                native.open_path(out)
+            return {"file": out, "result": {k: v for k, v in r.items() if isinstance(v, (int, float, str, bool))}}
+        if path == "/study/from_drawing":
+            sess = drawing_state.s if drawing_state is not None else None
+            n = st.from_drawing(sess, d)
+            st.autosave()
+            return {"synced": n, **st.state()}
+        if path == "/study/auto_cad":
+            from ..core import cad_study as CS
+            if drawing_state is None or drawing_state.s is None:
+                raise ValueError("Open the drawing in the Drawing workspace first (it gives the study its DXF, units, "
+                                 "window and origin).")
+            if not p.cad:
+                p.cad = dict(drawing_state.s.settings)
+            pd = CS.ProcessData(**{k: v for k, v in d.items() if k in CS.ProcessData.__dataclass_fields__})
+            r = CS.auto_from_cad(p, pd)
+            st.dirty = True
+            return {"auto": asdict(r), **st.state()}
+        if path == "/study/pick":  # native dialog helper for the page
+            kind = d.get("kind", "open")
+            flt = [tuple(x) for x in d.get("filters", [])] or None
+            if kind == "folder":
+                r = native.pick_folder(d.get("title", "Folder"))
+            elif kind == "save":
+                r = native.save_file(d.get("title", "Save"), flt, d.get("initial", ""))
+            else:
+                r = native.open_file(d.get("title", "Open"), flt, d.get("initial", ""), bool(d.get("multi")))
+            return {"path": r, "native": r is not None}
+        if path == "/study/open_path":
+            return {"opened": native.open_path(d["path"])}
+        raise KeyError(path)

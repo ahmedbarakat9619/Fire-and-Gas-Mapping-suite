@@ -79,13 +79,13 @@ a{color:var(--acc2)}
 <div id="app">
 <header><b>F&G Mapping Suite</b><span class="sub">DXF &rarr; Detect3D (2D + 3D) &middot; local tool &middot; v5.0</span><span class="grow"></span>
 <span class="sub" id="hdrfile">no drawing</span><button onclick="undo()" title="Undo (Ctrl+Z)">&#8630; Undo</button><button onclick="redo()" title="Redo (Ctrl+Y)">&#8631; Redo</button>
-<button class="x" onclick="closeTool()" title="Save the session and stop the local tool">&#10005; Close tool</button></header>
+<button id="tostudy" style="display:none;background:#e8590c;color:#fff;border-color:#e8590c" onclick="toStudy()" title="Copy pipes, valves, surfaces and confirmed leaks into the study (Plant)">&#8680; Send to study</button><button class="x" onclick="closeTool()" title="Save the session and stop the local tool">&#10005; Close tool</button></header>
 
 <aside id="side">
  <div class="step open" id="st1"><div class="hd" onclick="openStep(1)"><span class="n">1</span>Open drawing<span class="st" id="st1s"></span></div><div class="bd">
   <div class="ar">افتح ملف DXF من الجهاز (المسار كامل) أو ارفعه، أو كمّل جلسة محفوظة.</div>
   <label>DXF file on this PC (full path)</label>
-  <div class="row"><input type="text" id="path" placeholder="C:\Projects\VR2\Valve_Room_2.dxf"><button class="p" onclick="openPath()">Open</button></div>
+  <div class="row"><input type="text" id="path" placeholder="C:\Projects\VR2\Valve_Room_2.dxf"><button onclick="browseDxf()" title="Choose the DXF on this PC">Browse…</button><button class="p" onclick="openPath()">Open</button></div>
   <label>or upload</label><input type="file" id="upl" accept=".dxf" onchange="upload(this)">
   <div id="info" class="kv" style="margin-top:6px"></div>
   <label>or continue a saved session (JSON path)</label><div class="row"><input type="text" id="sesspath"><button onclick="loadSession()">Load</button></div>

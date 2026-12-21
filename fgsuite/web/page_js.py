@@ -23,7 +23,7 @@ async function api(path,body,raw){
   return j}
 function setState(j){S=j; CLS_COL=Object.assign({},j.cls_color||{}); for(const it of (S.items||[])) it.fp=it.fp||fpOf(it); refreshSide(); renderTable(); draw(); if(view==='3d') mesh3dLater()}
 function invalidateGraph(){graph=null;graphBusy=null;hover=null;snapRes=null}
-async function loadGeo(fitView){ if(!S||!S.open) return; G=await api('/api/geometry'); TX=(await api('/api/texts')).texts; computeBB(); if(fitView) fit(); draw()}
+async function loadGeo(fitView){ if(!S||!S.open) return; G=await api('/api/geometry'); TX=(await api('/api/texts')).texts; computeBB(); if(fitView) fit(); draw(); try{ if(window.parent!==window) window.parent.postMessage({type:'drawing-changed'},location.origin)}catch(e){} }
 function computeBB(){let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;for(const [l,f] of G.polys){for(let i=0;i<f.length;i+=2){const x=f[i],y=f[i+1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}geoBB=[x0,y0,x1,y1]}
 async function ensureGraph(){ if(graph) return graph; if(graphBusy) return graphBusy; if(!S||!S.open) return null;
   guide('Building the trace graph of the window ... (once per window / layers / tolerances)');
@@ -34,9 +34,13 @@ async function ensureGraph(){ if(graph) return graph; if(graphBusy) return graph
 // ---------------------------------------------------------------- steps / side panel
 function openStep(n){for(let i=1;i<=7;i++)$('st'+i).classList.toggle('open',i===n)}
 function frameDone(){const w=S.settings.window;return !!(w&&w.length)}
-async function init(){ const j=await api('/api/state'); setState(j); if(j.open){await loadGeo(true); openStep(S.items.length||frameDone()?4:2)}
+const EMBED=window.parent!==window;
+async function toStudy(){ await flushSave(); window.parent.postMessage({type:'to-study'},location.origin)}
+async function init(){ if(EMBED){ const x=document.querySelector('header button.x'); if(x) x.style.display='none'; $('tostudy').style.display=''} const j=await api('/api/state'); setState(j); if(j.open){await loadGeo(true); openStep(S.items.length||frameDone()?4:2)}
   $('newnps').innerHTML=Object.keys(NPS).map(k=>`<option ${k=='2"'?'selected':''}>${k}</option>`).join(''); setMode('pan')}
 async function afterOpen(j){ undoReset(); invalidateGraph(); setState(j); await loadGeo(true); openStep(S.items.length||frameDone()?4:2); toast('Opened '+j.name+(S.items.length?' - previous work restored':''))}
+async function browseDxf(){ try{ const r=await fetch('/study/pick',{method:'POST',body:JSON.stringify({kind:'open',title:'Open drawing (DXF)',filters:[['AutoCAD DXF','*.dxf']]})}); const j=await r.json();
+  if(!j.native){ toast('Type or paste the full path of the DXF, or use "or upload" below.'); $('path').focus(); return} if(j.path){ $('path').value=j.path; openPath()} }catch(e){} }
 async function openPath(){ afterOpen(await api('/api/open',{path:$('path').value}))}
 async function upload(inp){ const f=inp.files[0]; if(!f) return; const buf=await f.arrayBuffer(); toast('Uploading '+f.name+' ...');
   afterOpen(await api('/api/upload?name='+encodeURIComponent(f.name),buf,true))}

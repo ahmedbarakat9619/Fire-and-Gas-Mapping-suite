@@ -16,7 +16,24 @@
 1. من تبويب **Actions** في GitHub ← آخر تشغيل ناجح لـ *Build portable Windows EXE* ← حمّل `FG_Mapping_Suite-windows`.
    (أو من **Releases** عند إصدار tag مثل `v1.0.0`).
 2. فك الضغط وشغّل `FG_Mapping_Suite.exe` مباشرة — لا يحتاج تثبيت ولا Python.
-3. اضغط **«فتح المثال التوضيحي»** لاستعراض دراسة كاملة (مثال EGPC Annex D + ISA D.3).
+   البرنامج بيفتح في **شباك واحد حديث** (Edge/Chrome في وضع التطبيق، محلي بالكامل وبدون إنترنت) فيه الدراسة كلها **وأداة الرسم**.
+3. من **الرئيسية** اضغط **«تحميل مثال»** لاستعراض دراسة كاملة (مثال EGPC Annex D + ISA D.3).
+
+### الواجهة الموحدة (v5)
+
+| مساحة العمل | فيها إيه |
+|---|---|
+| الرئيسية | ملخص الدراسة، خطوات العمل، حالة التغطية لكل منطقة/خطر، الجاهزية للتقرير |
+| المشروع | بيانات المشروع، فلسفة الكشف والتصويت، نقاط الضبط، مدخلات EGPC §9.1، موائع المشروع |
+| المصنع | مسقط تفاعلي فوق الرسمة: ارسم مناطق/معدات/عوائق/مناطق مستثناة بالسحب، مصادر تسرب بالكليك، حرّك بالسحب، تحديد متعدد (Shift/Ctrl/مستطيل/Ctrl+A) + جداول قابلة للتعديل الجماعي، «استيراد من الرسمة» و«دراسة تلقائية» |
+| الرسمة | أداة الرسم كاملة (تتبع الأسطح، المواسير بالأكواع والـ risers، أي شكل: منشور/أسطوانة رأسية/أفقية/كرة، مجموعات، تحريك/نسخ/لف) + زر «إرسال للدراسة» |
+| التصنيف | درجات المناطق A*/A/B/C والهدف، تعديل يدوي بسبب، تصنيف كل معدة مع خطوات الحساب، أساس التصميم |
+| التغطية | ضع الكواشف بالكليك، اسحب للتحريك، A للتوجيه، R للف، خريطة تغطية 0/1/2+ بتتحدث فوراً، مستويات الارتفاع، تحسين تلقائي |
+| Detect3D | ربط الإحداثيات، ملفات التسليم، قراءة ملفات Detect3D الأصلية مع مراجعة قبل التطبيق، استيراد أي جدول بربط الأعمدة |
+| الفعالية / المبررات / التقرير | PFD و RRF والسيناريوهات؛ القرارات التلقائية والهندسية والافتراضات؛ تقرير Word، السجل، قالب الشركة |
+
+اختصارات: <kbd>Ctrl K</kbd> أي أمر، <kbd>Alt 1-0</kbd> مساحات العمل، <kbd>Ctrl S</kbd> حفظ، <kbd>Ctrl Z/Y</kbd> تراجع/إعادة، <kbd>Del</kbd> حذف. عربي/English ومظهر فاتح/داكن من الشريط الجانبي. الشغل بيتحفظ تلقائياً ويكمل من آخر نقطة.
+الواجهة القديمة لسه موجودة: `FG_Mapping_Suite.exe --classic`.
 
 > يحتوي الأرتيفاكت أيضاً على تقرير Word وملف تسليم Detect3D ومشروع `.fgs` تم إنتاجها آلياً من الـ EXE نفسه أثناء الـ CI (Self-test).
 
@@ -70,6 +87,14 @@
 ---
 
 ## English summary
+
+**v5 – one modern app.** The EXE opens a single local window (Edge/Chrome app mode, offline, 127.0.0.1 only) with
+workspaces for the whole study – Home, Project & philosophy, Plant (interactive plan: draw zones / equipment /
+obstacles / null-zones, click leak sources, drag to move, multi-select, bulk-edit tables), Drawing (the full tracing
+tool: surfaces, piping with elbows and risers, any shape, groups, move / copy / rotate; "Send to study"), Ranking,
+Coverage (click to place detectors, drag / aim / rotate, live 0/1/2+ coverage map, optimiser), Detect3D, Effectiveness,
+Basis (justification) and Report. Command palette (Ctrl+K), undo / redo, autosave, Arabic / English, light / dark,
+native Windows file dialogs, single instance. `--classic` starts the previous Qt interface.
 
 Portable single-file Windows application (PySide6) that automates a performance-based F&G mapping study per
 EGPC-PSM-GL-017 and ISA-TR84.00.07-2018: philosophy → Annex C hazard ranking & coverage targets → design basis

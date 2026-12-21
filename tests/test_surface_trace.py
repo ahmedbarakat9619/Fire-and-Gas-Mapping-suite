@@ -302,7 +302,7 @@ def test_server_trace_api(tmp_path):
         r = urllib.request.Request(url + p.lstrip("/"), data=json.dumps(d).encode(), method="POST")
         return json.loads(urllib.request.urlopen(r).read())
     try:
-        page = urllib.request.urlopen(url).read().decode()
+        page = urllib.request.urlopen(url + "draw").read().decode()
         assert "Pick inside" in page and "webgl" in page and "/api/shutdown" in page
         assert "https://" not in page.split("<script>")[1]  # no CDN / external script
         post("/api/open", {"path": dxf})
