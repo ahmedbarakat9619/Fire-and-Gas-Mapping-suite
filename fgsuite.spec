@@ -25,7 +25,7 @@ a = Analysis(
     pathex=["."],
     binaries=[],
     datas=datas,
-    hiddenimports=["matplotlib.backends.backend_qtagg", "openpyxl.cell._writer", "ezdxf.addons", "ezdxf.recover",
+    hiddenimports=["fgsuite.web.server", "fgsuite.web.page", "fgsuite.core.cad_convert", "matplotlib.backends.backend_qtagg", "openpyxl.cell._writer", "ezdxf.addons", "ezdxf.recover",
                    "ezdxf.path"],
     excludes=excludes,
     noarchive=False,
