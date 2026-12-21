@@ -13,6 +13,7 @@ import mimetypes
 import os
 import sys
 import threading
+import time
 import traceback
 import webbrowser
 from dataclasses import asdict
@@ -31,6 +32,31 @@ class State:
         self.out_dir = ""
         self.last_export = None
         self.lock = threading.Lock()
+        self.graphs = {}         # purpose -> (key, PlanarGraph, build seconds)
+        self.server = None
+
+    # ------------------------------------------------------------------ trace graphs (cached)
+    def trace_graph(self, build=True, purpose="faces"):
+        """faces: for "pick inside" (no annotation / piping); snap: every visible line (walk, pipes, chains)."""
+        s = self.s
+        df = s.d()
+        key = K.trace_key(s, df.trace_snap, df.trace_gap, purpose)
+        g = self.graphs.get(purpose)
+        if g and g[0] == key:
+            return g[1]
+        if not build:
+            return None
+        t = time.time()
+        gr = K.build_trace_graph(s, df.trace_snap, df.trace_gap, purpose)
+        self.graphs[purpose] = (key, gr, round(time.time() - t, 3))
+        return gr
+
+    def graph_info(self):
+        g = self.trace_graph()
+        self.trace_graph(purpose="snap")
+        return {"stats": g.stats(), "build_s": round(self.graphs["faces"][2] + self.graphs["snap"][2], 3),
+                "closures": g.closure_segments(), "snap": self.s.d().trace_snap, "gap": self.s.d().trace_gap,
+                "ignore_piping": self.s.d().trace_ignore_piping >= 0.5}
 
     # ------------------------------------------------------------------ views
     def item_json(self, it: K.Item) -> dict:
@@ -46,7 +72,8 @@ class State:
                 "info": s.info, "settings": s.settings, "roles": s.roles, "defaults": s.defaults,
                 "roles_all": K.ROLES, "role_help": K.ROLE_HELP, "units_all": list(K.C.UNITS),
                 "items": [self.item_json(it) for it in s.items], "leaks": [asdict(l) for l in s.leaks],
-                "zones": s.zones, "last_export": self.last_export}
+                "zones": s.zones, "last_export": self.last_export, "classes": K.SURFACE_CLASSES, "modes": K.MODES,
+                "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR}
 
     def default_out(self):
         return os.path.join(self.workdir, (self.s.name if self.s else "drawing") + "_Detect3D")
@@ -54,6 +81,7 @@ class State:
     # ------------------------------------------------------------------ actions
     def open(self, path: str):
         self.s = K.open_drawing(path)
+        self.graphs = {}
         self.out_dir = self.default_out()
         self.last_export = None
         sess = os.path.join(self.out_dir, f"{self.s.name}_session.json")
@@ -115,6 +143,11 @@ def make_handler(st: State):
                     return self._json(st.summary())
                 if u.path == "/api/geometry":
                     return self._json(K.viewer_geometry(self._need()))
+                if u.path == "/api/texts":
+                    return self._json({"texts": K.local_texts(self._need())})
+                if u.path == "/api/mesh":
+                    with st.lock:
+                        return self._json(K.mesh_json(self._need()))
                 if u.path == "/api/file":
                     p = os.path.abspath(q.get("path", [""])[0])
                     roots = [st.workdir, os.path.abspath(st.out_dir or st.workdir)]
@@ -133,6 +166,21 @@ def make_handler(st: State):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             try:
+                if u.path == "/api/trace/snap":  # frequent (mouse move): no lock, cached graph only
+                    d = json.loads(self._body() or b"{}")
+                    g = st.trace_graph(build=False, purpose="snap") if st.s else None
+                    if g is None:
+                        return self._json({"snap": None, "ready": False})
+                    last = d.get("last")
+                    return self._json({"snap": g.snap_point(float(d["x"]), float(d["y"]), float(d["r"]),
+                                                            tuple(last) if last else None), "ready": True})
+                if u.path == "/api/shutdown":
+                    with st.lock:
+                        st.autosave()
+                    self._json({"ok": True, "message": "Closed. You can close this browser tab."})
+                    if st.server is not None:
+                        threading.Thread(target=st.server.shutdown, daemon=True).start()
+                    return None
                 with st.lock:
                     if u.path == "/api/upload":
                         name = os.path.basename(q.get("name", ["drawing.dxf"])[0]) or "drawing.dxf"
@@ -173,6 +221,43 @@ def make_handler(st: State):
                             K.set_window_local(s, d["x0"], d["y0"], d["x1"], d["y1"])
                     elif u.path == "/api/origin":
                         K.set_origin_local(s, float(d["x"]), float(d["y"]))
+                    elif u.path == "/api/trace/build":
+                        return self._json(st.graph_info())
+                    elif u.path == "/api/trace/pick":
+                        g = st.trace_graph()
+                        t = time.time()
+                        r = g.pick(float(d["x"]), float(d["y"]))
+                        return self._json({"face": r, "ms": round((time.time() - t) * 1000, 1)})
+                    elif u.path == "/api/trace/chains":
+                        g = st.trace_graph(purpose="snap")
+                        a, b = d["a"], d["b"]
+                        return self._json({"chains": g.chains(a[0], a[1], b[0], b[1], float(d.get("r", 0) or 0) or None)})
+                    elif u.path == "/api/trace/pipe_edges":
+                        g = st.trace_graph(purpose="snap")
+                        r = K.SG.pipe_from_edges(g, d["p1"], d["p2"], float(d["r"]))
+                        if "od" in r:
+                            od, nps = K.P._match_od(r["od"])
+                            r["nps"] = nps or f"OD {r['od']:.3f} m"
+                            r["od_nps"] = od or r["od"]
+                        return self._json({"pipe": r})
+                    elif u.path == "/api/trace/entity":
+                        return self._json({"entity": K.pick_entity(s, float(d["x"]), float(d["y"]), float(d["r"]))})
+                    elif u.path == "/api/text_at":
+                        return self._json({"hit": K.text_at(s, float(d["x"]), float(d["y"]), float(d["r"]))})
+                    elif u.path == "/api/trace/split":
+                        it = next((i for i in s.items if i.id == d["id"]), None)
+                        if it is None or it.kind != "prism":
+                            raise ValueError("Select one surface to split.")
+                        pieces = K.SG.split_polygon(it.pts, d["a"], d["b"])
+                        if not pieces:
+                            raise ValueError("The cut line does not cross this surface.")
+                        K.split_item(s, it, pieces)
+                    elif u.path == "/api/suggest":
+                        res = K.suggest(s)
+                        st.autosave()
+                        out = st.summary()
+                        out["recognition"] = res
+                        return self._json(out)
                     elif u.path == "/api/recognise":
                         res = K.recognise(s)
                         st.autosave()
@@ -181,6 +266,11 @@ def make_handler(st: State):
                         return self._json(out)
                     elif u.path == "/api/items":
                         s.items = [K.Item.from_dict(x) for x in d.get("items", [])]
+                        warn = K.resolve_relations(s)
+                        st.autosave()
+                        out = st.summary()
+                        out["warnings"] = warn
+                        return self._json(out)
                     elif u.path == "/api/leaks":
                         s.leaks = [K.Leak(**{k: v for k, v in x.items() if k in K.Leak.__dataclass_fields__})
                                    for x in d.get("leaks", [])]
@@ -197,6 +287,7 @@ def make_handler(st: State):
                     elif u.path == "/api/session/load":
                         p = d.get("path", "").strip().strip('"')
                         st.s = K.Session.load(p)
+                        st.graphs = {}
                         st.out_dir = os.path.dirname(os.path.abspath(p))
                     else:
                         return self._json({"error": "not found"}, 404)
@@ -222,6 +313,7 @@ def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = Tru
             continue
     if srv is None:
         raise SystemExit("No free port found.")
+    st.server = srv
     url = f"http://127.0.0.1:{port}/"
     print(f"F&G Mapping Suite - DXF -> Detect3D converter running at {url}  (Ctrl+C to stop)")
     print(f"Work folder: {st.workdir}")

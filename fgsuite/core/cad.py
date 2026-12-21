@@ -362,13 +362,46 @@ class DrawingIndex:
         self.path = path
         self.doc = read(path)
         self.info = inspect(self.doc)
-        polys, layers = [], []
-        for lay, pts in segments(geometry_entities(self.doc)):
-            if len(pts) > 1:
-                polys.append(np.asarray(pts, float))
-                layers.append(lay)
+        polys, layers, closed, circles, texts = [], [], [], [], []
+        for e in self.doc.modelspace():
+            if e.dxf.get("layer", "0").lower() in DEFAULT_SKIP_LAYERS:
+                continue
+            for v in flatten(e):
+                t = v.dxftype()
+                if t in ("TEXT", "MTEXT", "ATTRIB"):
+                    try:
+                        txt = v.plain_text() if t == "MTEXT" else v.dxf.text
+                        ins = v.dxf.insert
+                        h = float(v.dxf.get("char_height" if t == "MTEXT" else "height", 0) or 0)
+                        rot = float(v.dxf.get("rotation", 0) or 0)
+                        if txt and str(txt).strip():
+                            texts.append((" ".join(str(txt).split()), float(ins.x), float(ins.y), h, rot,
+                                          v.dxf.get("layer", "0")))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    continue
+                if t in ANNOTATION_TYPES:
+                    continue
+                for lay, pts in segments([v]):
+                    if len(pts) > 1:
+                        q = np.asarray(pts, float)
+                        polys.append(q)
+                        layers.append(lay)
+                        cl = t in ("CIRCLE", "SOLID", "TRACE", "3DFACE") or bool(getattr(v, "closed", False)) \
+                            or bool(getattr(v, "is_closed", False)) or \
+                            (len(q) > 3 and abs(q[0, 0] - q[-1, 0]) + abs(q[0, 1] - q[-1, 1]) < 1e-9 * (1 + abs(q).max()))
+                        closed.append(cl)
+                        if t == "CIRCLE":
+                            c = v.dxf.center
+                            circles.append((float(c.x), float(c.y), float(v.dxf.radius)) if _standard_extrusion(v)
+                                           else None)
+                        else:
+                            circles.append(None)
         self.polys = polys
         self.layers = np.array(layers, dtype=object)
+        self.closed = np.array(closed, bool)
+        self.circles = circles
+        self.texts = texts  # (text, x, y, height, rotation, layer) in drawing units
         if polys:
             self.bbox = np.array([[q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max()] for q in polys])
         else:

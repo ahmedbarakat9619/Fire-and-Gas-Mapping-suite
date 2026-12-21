@@ -109,6 +109,30 @@ def _selftest_new_features(out_dir: str):
     sv = KV.open_drawing(dxf)
     KV.recognise(sv)
     assert KV.export_all(sv, os.path.join(out_dir, "converter"))["ok"]
+    # surface tracing: loose lines with a 30 mm gap -> pick inside -> stacked surfaces -> 3D DXF
+    from .core import surface_graph as SGR
+    from .web import page_3d as _p3, page_js as _pj  # noqa: F401
+    d2 = ezdxf.new("R2018")
+    d2.header["$INSUNITS"] = 4
+    m2 = d2.modelspace()
+    for a, b in (((0, 0), (10000, 0)), ((10000, 0), (10000, 6000)), ((10000, 6000), (0, 6000)), ((0, 6000), (0, 0)),
+                 ((2000, 2000), (4000, 2000)), ((4000, 2000), (4000, 3000)), ((4000, 3000), (3030, 3000)),
+                 ((3000, 3000), (2000, 3000)), ((2000, 3000), (2000, 2000))):
+        m2.add_line(a, b)
+    dxf2 = os.path.join(out_dir, "trace.dxf")
+    d2.saveas(dxf2)
+    st = KV.open_drawing(dxf2)
+    g = KV.build_trace_graph(st)
+    slab, plinth = g.pick(1.0, 1.0), g.pick(3.0, 2.5)
+    assert abs(slab["area"] - 60.0) < 0.6 and abs(plinth["area"] - 2.0) < 0.02 and plinth["closures"]
+    st.items = [KV.Item(id="SL1", kind="prism", cls="slab", name="SL1", pts=slab["pts"], z0=0, z1=0.2),
+                KV.Item(id="EQ1", kind="prism", cls="equipment", name="EQ1", pts=plinth["pts"], z0=0, z1=1.0,
+                        parent="SL1", mode="stack")]
+    KV.resolve_relations(st)
+    assert abs(st.items[1].z0 - 0.2) < 1e-9 and abs(st.items[1].z1 - 1.2) < 1e-9
+    assert len(SGR.split_polygon(slab["pts"], (5, -1), (5, 7))) == 2
+    r3 = KV.write_3d(st, os.path.join(out_dir, "trace_3d.dxf"))
+    assert r3["ok"] and r3["faces"] == 4 + 2 + 2 + 4 + 2, r3
 
 
 def main():

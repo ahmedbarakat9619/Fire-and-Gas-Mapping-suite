@@ -29,6 +29,7 @@ import ezdxf
 
 from . import cad as C
 from . import piping as P
+from . import surface_graph as SG
 
 ROLES = ("auto", "piping", "equipment", "building", "structure", "annotation", "hide")
 ROLE_HELP = {
@@ -53,9 +54,19 @@ _KW = [  # (role, keywords) - first match wins; matched against the upper-case l
                    "BUND", "STAIR", "LADDER", "GRATING")),
 ]
 LAYER_3D = {"pipe": "D3D_PIPES", "valve": "D3D_VALVES", "equipment": "D3D_EQUIPMENT", "building": "D3D_BUILDINGS",
-            "structure": "D3D_STRUCTURES", "vessel": "D3D_VESSELS"}
+            "structure": "D3D_STRUCTURES", "vessel": "D3D_VESSELS", "slab": "D3D_SLABS", "pit": "D3D_PITS",
+            "roof": "D3D_ROOFS", "custom": "D3D_CUSTOM"}
 COLOR_3D = {"D3D_PIPES": 4, "D3D_VALVES": 1, "D3D_EQUIPMENT": 30, "D3D_BUILDINGS": 8, "D3D_STRUCTURES": 9,
-            "D3D_VESSELS": 5}
+            "D3D_VESSELS": 5, "D3D_SLABS": 253, "D3D_PITS": 6, "D3D_ROOFS": 2, "D3D_CUSTOM": 3}
+CLS_COLOR = {"pipe": "#1971c2", "valve": "#d7263d", "equipment": "#f08c00", "building": "#495057",
+             "structure": "#868e96", "vessel": "#2f9e44", "slab": "#a9a18c", "pit": "#9c36b5", "roof": "#e8590c",
+             "custom": "#7048e8"}
+SURFACE_CLASSES = ("building", "equipment", "structure", "slab", "pit", "roof", "custom")
+MODES = ("solid", "stack", "raise", "hole")
+MODE_HELP = {"solid": "stands on its own (Z0 / Z1 as typed)",
+             "stack": "sits ON TOP of the parent surface: Z0 = parent top, follows the parent",
+             "raise": "part of the parent with its own top (raised / lowered step); the parent is cut out there",
+             "hole": "pit / opening in the parent: walls from its bottom Z0 up to the parent top, no lid"}
 
 
 def guess_role(layer: str) -> str:
@@ -76,6 +87,13 @@ class Defaults:
     min_outline_m: float = 0.3   # smaller closed outlines are symbols, not obstructions
     min_vessel_r: float = 0.25   # circles at least this radius -> vertical cylinders
     suspect_pipe_od: float = 0.45  # runs this big on 'auto' layers without an elevation text are probably walls
+    trace_snap: float = 0.01     # m: end points closer than this are one node (pick inside / walk edge)
+    trace_gap: float = 0.05      # m: gaps up to this are closed (marked) when picking inside an outline
+    trace_ignore_piping: float = 1.0  # 1 = pipes do not cut the areas found by "pick inside"
+    slab_h: float = 0.2
+    pit_depth: float = 1.0
+    roof_h: float = 0.3
+    custom_h: float = 1.0
 
 
 @dataclass
@@ -104,6 +122,13 @@ class Item:
     z0: float = 0.0
     z1: float = 0.0
     pts: list = field(default_factory=list)
+    # traced surfaces (all optional: old sessions load with the defaults)
+    parent: str = ""         # id of the surface this one relates to (see mode)
+    mode: str = "solid"      # solid | stack (on top of parent) | raise (step of parent) | hole (pit in parent)
+    color: str = ""          # display colour override (#rrggbb)
+    src: str = ""            # pick | walk | entity | box | poly | suggest | split ...
+    candidate: bool = False  # proposal from "Suggest": not exported until accepted
+    closures: list = field(default_factory=list)  # gap-closing segments used by "pick inside" [[x1,y1,x2,y2]]
 
     @classmethod
     def from_dict(cls, d):
@@ -571,6 +596,211 @@ def viewer_geometry(s: Session, limit: int = 60000, ndp: int = 3) -> dict:
     return {"layers": layers, "polys": out, "window": win, "truncated": int(m.sum()) > limit}
 
 
+# ============================================================================ surface tracing
+def trace_layers_skipped(s: Session, purpose: str = "faces") -> set:
+    """Layers left out of a trace graph.
+
+    faces (pick inside): hidden + annotation (grids, dims...) + piping (pipes would cut every floor) unless the user
+    turns that off; snap (walk edge, pipe by edges, chains): only the hidden layers.
+    """
+    skip_roles = {"hide"}
+    if purpose == "faces":
+        skip_roles |= {"annotation"}
+        if s.d().trace_ignore_piping >= 0.5:
+            skip_roles |= {"piping"}
+    return {l.lower() for l, r in s.roles.items() if r in skip_roles}
+
+
+def trace_key(s: Session, snap: float, gap: float, purpose: str = "faces"):
+    st = s.cad_settings()
+    return (purpose, s.source, os.path.getmtime(s.source) if os.path.exists(s.source) else 0, tuple(st.window or ()),
+            st.units, round(st.origin_x, 6), round(st.origin_y, 6), round(st.rot_deg, 6),
+            tuple(sorted(trace_layers_skipped(s, purpose))), round(snap, 6), round(gap, 6))
+
+
+def trace_segments(s: Session, purpose: str = "faces"):
+    """(N,4) local-metre segments of the plot window (bbox overlapping the window) for a trace graph."""
+    import numpy as np
+    idx = C.get_index(s.source)
+    st = s.cad_settings()
+    skip = trace_layers_skipped(s, purpose)
+    ids = _visible_ids(idx, skip, st.window)
+    tf = st.transform()
+    c, s_ = math.cos(math.radians(tf.rot_deg)), math.sin(math.radians(tf.rot_deg))
+    R_ = np.array([[c, s_], [-s_, c]]) * tf.scale
+    o = np.array([tf.origin_x, tf.origin_y])
+    return SG.polylines_to_segments([(idx.polys[i] - o) @ R_ for i in ids])
+
+
+def _visible_ids(idx, skip, window, pad_frac=0.0):
+    import numpy as np
+    m = np.ones(len(idx.polys), bool)
+    if skip and len(idx.layers):
+        m &= np.array([str(l).lower() not in skip for l in idx.layers], bool)
+    if window and len(idx.bbox):
+        x0, y0, x1, y1 = window
+        x0, x1 = min(x0, x1), max(x0, x1)
+        y0, y1 = min(y0, y1), max(y0, y1)
+        b = idx.bbox
+        m &= (b[:, 2] >= x0) & (b[:, 0] <= x1) & (b[:, 3] >= y0) & (b[:, 1] <= y1)
+    return np.nonzero(m)[0]
+
+
+def build_trace_graph(s: Session, snap: float = 0.01, gap: float = 0.05, purpose: str = "faces") -> SG.PlanarGraph:
+    return SG.PlanarGraph(trace_segments(s, purpose), snap=snap, gap=gap, close_gaps=purpose == "faces")
+
+
+def pick_entity(s: Session, x: float, y: float, r: float):
+    """Closed polyline / circle whose outline passes within r of (x, y) -> {'pts'} or {'circle': (x, y, r)}."""
+    import numpy as np
+    idx = C.get_index(s.source)
+    st = s.cad_settings()
+    tf = st.transform()
+    skip = {l.lower() for l, ro in s.roles.items() if ro == "hide"}
+    ids = _visible_ids(idx, skip, st.window)
+    ids = ids[idx.closed[ids]] if len(ids) else ids
+    if not len(ids):
+        return None
+    dx, dy = tf.to_drawing(x, y)
+    rd = r / tf.scale
+    b = idx.bbox[ids]
+    ids = ids[(b[:, 0] - rd <= dx) & (b[:, 2] + rd >= dx) & (b[:, 1] - rd <= dy) & (b[:, 3] + rd >= dy)]
+    best = None
+    for i in ids.tolist():
+        q = idx.polys[i]
+        A, B = q[:-1], q[1:]
+        D = B - A
+        L2 = np.maximum((D ** 2).sum(1), 1e-30)
+        t = np.clip(((dx - A[:, 0]) * D[:, 0] + (dy - A[:, 1]) * D[:, 1]) / L2, 0, 1)
+        d = float(np.min(np.hypot(A[:, 0] + t * D[:, 0] - dx, A[:, 1] + t * D[:, 1] - dy)))
+        size = float((idx.bbox[i, 2] - idx.bbox[i, 0]) * (idx.bbox[i, 3] - idx.bbox[i, 1]))
+        if d <= rd and (best is None or (d, size) < (best[0], best[1])):
+            best = (d, size, i)
+    if best is None:
+        return None
+    i = best[2]
+    lay = str(idx.layers[i])
+    circ = idx.circles[i] if i < len(idx.circles) else None
+    if circ is not None:
+        cx, cy = tf.to_local(circ[0], circ[1])
+        return {"circle": [round(cx, 4), round(cy, 4), round(circ[2] * tf.scale, 4)], "layer": lay}
+    pts = SG.simplify([tf.to_local(float(p[0]), float(p[1])) for p in idx.polys[i]], tol=1e-6)
+    return {"pts": [[round(p[0], 4), round(p[1], 4)] for p in pts], "layer": lay}
+
+
+def parse_level_text(text: str, unit_scale: float):
+    """'EL +1.200' / 'TOS 2500' / 'H=3000' / 'CL EL 1162' / 'B.O.P' / 'T.O.P' -> {'kind', 'value' (m), 'text'}."""
+    t = " ".join(str(text).split())
+    for rx, kind in _H_RX:
+        m = rx.search(t)
+        if m:
+            v = float(m.group(1))
+            return {"kind": "height" if kind == "height" else "tos", "value": round(v * unit_scale if abs(v) > 50
+                                                                                      else v, 4), "text": t}
+    el = P.parse_elevations([(t, 0.0, 0.0)], unit_scale)
+    if el:
+        return {"kind": el[0].kind, "value": el[0].value_m, "text": t}
+    m = re.fullmatch(r"[+\-]?\d+(?:\.\d+)?", t.replace(" ", ""))
+    if m:
+        v = float(t.replace(" ", ""))
+        return {"kind": "number", "value": round(v * unit_scale if abs(v) > 50 else v, 4), "text": t}
+    return None
+
+
+def local_texts(s: Session, limit: int = 8000):
+    """Texts of the plot window in local metres: [text, x, y, height_m, rot_deg]."""
+    idx = C.get_index(s.source)
+    st = s.cad_settings()
+    tf = st.transform()
+    hide = {l.lower() for l, r in s.roles.items() if r == "hide"}
+    w = st.window
+    out = []
+    for txt, x, y, h, rot, lay in getattr(idx, "texts", []):
+        if str(lay).lower() in hide:
+            continue
+        if w and not (min(w[0], w[2]) <= x <= max(w[0], w[2]) and min(w[1], w[3]) <= y <= max(w[1], w[3])):
+            continue
+        lx, ly = tf.to_local(x, y)
+        out.append([txt, round(lx, 3), round(ly, 3), round(h * tf.scale, 4), round(rot - tf.rot_deg, 2)])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def text_at(s: Session, x: float, y: float, r: float):
+    best = None
+    for t in local_texts(s, limit=10 ** 9):
+        txt, tx, ty, h = t[0], t[1], t[2], t[3]
+        # distance to the text's rough box (insertion point + length x height)
+        rot = math.radians(t[4])
+        L = max(len(txt) * h * 0.8, h)
+        ux, uy = math.cos(rot), math.sin(rot)
+        rx, ry = x - tx, y - ty
+        along = rx * ux + ry * uy
+        across = -rx * uy + ry * ux
+        da = 0 if 0 <= along <= L else min(abs(along), abs(along - L))
+        dc = 0 if -0.2 * h <= across <= 1.2 * h else min(abs(across + 0.2 * h), abs(across - 1.2 * h))
+        d = math.hypot(da, dc)
+        if d <= r and (best is None or d < best[0]):
+            best = (d, txt)
+    if best is None:
+        return None
+    lv = parse_level_text(best[1], C.UNITS.get(s.settings.get("units", "m"), 1.0))
+    return {"text": best[1], "level": lv}
+
+
+def split_item(s: Session, it: Item, pieces) -> list:
+    """Replace surface ``it`` by its pieces (same class / heights / relation); children follow their piece."""
+    from dataclasses import replace
+    i = s.items.index(it)
+    used = {x.id for x in s.items}
+    out = []
+    for k, pts in enumerate(pieces):
+        nid = it.id if k == 0 else _next_id(used, it.id + "-")
+        used.add(nid)
+        out.append(replace(it, id=nid, name=it.name if k == 0 else f"{it.name}-{k + 1}", pts=pts, src="split",
+                           closures=[], note=(it.note + "; " if it.note else "") + f"split piece {k + 1}/{len(pieces)}"))
+    s.items[i:i + 1] = out
+    for c in s.items:  # re-attach children to the piece that holds them
+        if c.parent == it.id and c.kind == "prism":
+            for p in out:
+                if SG.inside_poly(c.pts, p.pts):
+                    c.parent = p.id
+                    break
+    resolve_relations(s)
+    return out
+
+
+def _next_id(used, pre):
+    n = 1
+    while f"{pre}{n}" in used:
+        n += 1
+    return f"{pre}{n}"
+
+
+def suggest(s: Session) -> dict:
+    """Old automatic recognition as CANDIDATES: the user's own items and confirmed leaks are kept."""
+    keep = [it for it in s.items if not it.candidate]
+    keep_leaks = [l for l in s.leaks if l.confirmed or l.kind == "user"]
+    res = recognise(s)
+    used = {it.id for it in keep}
+    new = []
+    for it in s.items:
+        it.candidate, it.src = True, "suggest"
+        base, k = it.id, 1
+        while it.id in used:
+            k += 1
+            it.id = f"{base}_{k}"
+        it.name = it.name if it.name != base else it.id
+        used.add(it.id)
+        new.append(it)
+    tags = {l.tag for l in keep_leaks}
+    s.items = keep + new
+    s.leaks = keep_leaks + [l for l in s.leaks if l.tag not in tags]
+    res["candidates"] = len(new)
+    return res
+
+
 def set_window_local(s: Session, x0, y0, x1, y1):
     """Window given in local metres (as drawn on the canvas) -> stored in drawing units."""
     tf = s.cad_settings().transform()
@@ -607,6 +837,7 @@ def _shift_study(s, dx, dy):
     for it in s.items:
         it.x1 += dx; it.x2 += dx; it.x += dx; it.y1 += dy; it.y2 += dy; it.y += dy  # noqa: E702
         it.pts = [[p[0] + dx, p[1] + dy] for p in it.pts]
+        it.closures = [[c[0] + dx, c[1] + dy, c[2] + dx, c[3] + dy] for c in it.closures]
     for lk in s.leaks:
         lk.x += dx; lk.y += dy  # noqa: E702
     for z in s.zones:
@@ -619,6 +850,7 @@ def _remap_study(s, old, new):
     for it in s.items:
         it.x1, it.y1 = f(it.x1, it.y1); it.x2, it.y2 = f(it.x2, it.y2); it.x, it.y = f(it.x, it.y)  # noqa: E702
         it.pts = [list(f(*p)) for p in it.pts]
+        it.closures = [[*f(c[0], c[1]), *f(c[2], c[3])] for c in it.closures]
         it.od *= k; it.r *= k; it.lx *= k; it.ly *= k  # noqa: E702
     for lk in s.leaks:
         lk.x, lk.y = f(lk.x, lk.y)
@@ -675,57 +907,158 @@ class _W3D:
         self.msp.add_3dface(pts, dxfattribs={"layer": layer})
         self.faces += 1
 
-    def prism(self, pts, z0, z1, layer):
+
+def _exported(it: Item) -> bool:
+    return it.include and not it.candidate
+
+
+def resolve_relations(s: Session) -> list:
+    """Apply parent / child rules in dependency order; returns warnings. Cycles and missing parents are cut."""
+    by = {it.id: it for it in s.items}
+    warn = []
+    state = {}
+
+    def visit(it, depth=0):
+        if state.get(it.id) == 2:
+            return
+        if state.get(it.id) == 1 or depth > 200:
+            warn.append(f"{it.id}: circular parent link removed")
+            it.parent, it.mode = "", "solid"
+            return
+        state[it.id] = 1
+        p = by.get(it.parent) if it.parent else None
+        if it.parent and (p is None or p is it or p.kind not in ("prism", "vcyl")):
+            warn.append(f"{it.id}: parent '{it.parent}' not found - relation removed")
+            it.parent, p = "", None
+        if p is not None:
+            visit(p, depth + 1)
+            if it.parent:  # may have been cleared by the cycle guard
+                h = it.z1 - it.z0
+                if it.mode == "stack":
+                    it.z0 = round(p.z1, 4)
+                    it.z1 = round(it.z0 + max(h, 0.0), 4)
+                elif it.mode == "raise":
+                    it.z0 = round(p.z0, 4)
+                elif it.mode == "hole":
+                    it.z1 = round(p.z1, 4)
+        if it.mode not in MODES:
+            it.mode = "solid"
+        if not it.parent and it.mode != "solid":
+            it.mode = "solid"
+        state[it.id] = 2
+    for it in s.items:
+        visit(it)
+    return warn
+
+
+def surface_mesh(s: Session) -> list:
+    """Faces of every exported item: [{id, cls, layer, faces:[[(x,y,z) x3|4], ...]}].
+
+    Surfaces: walls + lids; a 'raise' / 'hole' child cuts its outline out of the parent's lids (no two lids on the
+    same area at the same height); a 'stack' child has no bottom lid (it sits on the parent's top lid).
+    """
+    out = []
+    items = [it for it in s.items if _exported(it)]
+    kids = {}
+    for it in items:
+        if it.parent and it.mode in ("raise", "hole") and it.kind == "prism":
+            kids.setdefault(it.parent, []).append(it)
+
+    def walls(pts, z0, z1, F):
+        if z1 - z0 <= 1e-9:
+            return
         n = len(pts)
         for i in range(n):
             a, b = pts[i], pts[(i + 1) % n]
-            self.face(((a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1)), layer)
-        for t in _triangulate(pts):
-            for z in (z0, z1):
-                self.face(tuple((pts[i][0], pts[i][1], z) for i in t), layer)
+            F.append(((a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1)))
 
-    def cyl(self, p1, p2, r, layer, n=16):
-        a = [p2[i] - p1[i] for i in range(3)]
-        L = math.sqrt(sum(t * t for t in a))
-        if L < 1e-6 or r <= 0:
-            return
-        a = [t / L for t in a]
-        ref = (0, 0, 1) if abs(a[2]) < 0.9 else (1, 0, 0)
-        u = [a[1] * ref[2] - a[2] * ref[1], a[2] * ref[0] - a[0] * ref[2], a[0] * ref[1] - a[1] * ref[0]]
-        nu = math.sqrt(sum(t * t for t in u))
-        u = [t / nu for t in u]
-        w = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]]
-        ring = lambda p, t: tuple(p[i] + r * (math.cos(t) * u[i] + math.sin(t) * w[i]) for i in range(3))  # noqa
-        for k in range(n):
-            t0, t1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
-            self.face((ring(p1, t0), ring(p1, t1), ring(p2, t1), ring(p2, t0)), layer)
-            self.face((tuple(p1), ring(p1, t0), ring(p1, t1)), layer)
-            self.face((tuple(p2), ring(p2, t0), ring(p2, t1)), layer)
+    def lid(pts, holes, z, F):
+        for t in SG.triangulate(pts, holes):
+            F.append(tuple((p[0], p[1], z) for p in t))
+    for it in items:
+        F = []
+        lay = LAYER_3D.get(it.cls, "D3D_CUSTOM")
+        if it.kind == "pipe":
+            _cyl_faces((it.x1, it.y1, it.z), (it.x2, it.y2, it.z), it.od / 2, F)
+        elif it.kind == "valve":
+            r = [(it.x - it.lx / 2, it.y - it.ly / 2), (it.x + it.lx / 2, it.y - it.ly / 2),
+                 (it.x + it.lx / 2, it.y + it.ly / 2), (it.x - it.lx / 2, it.y + it.ly / 2)]
+            walls(r, it.z - it.lz / 2, it.z + it.lz / 2, F)
+            lid(r, (), it.z - it.lz / 2, F)
+            lid(r, (), it.z + it.lz / 2, F)
+        elif it.kind == "vcyl":
+            _cyl_faces((it.x, it.y, it.z0), (it.x, it.y, it.z1), it.r, F, n=24)
+        elif it.kind == "prism" and len(it.pts) >= 3:
+            pts = [tuple(p) for p in SG.simplify(it.pts)]
+            if len(pts) < 3:
+                continue
+            if it.mode == "hole":
+                top = it.z1
+                walls(pts, it.z0, top, F)
+                lid(pts, (), it.z0, F)
+            else:
+                if it.z1 <= it.z0:
+                    continue
+                ch = kids.get(it.id, [])
+                holes = [[tuple(p) for p in c.pts] for c in ch]
+                walls(pts, it.z0, it.z1, F)
+                for c in ch:  # step walls where a lowered part meets this surface
+                    if c.mode == "raise" and c.z1 < it.z1 - 1e-9:
+                        walls([tuple(p) for p in c.pts], max(c.z1, it.z0), it.z1, F)
+                lid(pts, holes, it.z1, F)
+                if it.mode != "stack":
+                    lid(pts, holes, it.z0, F)
+        else:
+            continue
+        if F:
+            out.append({"id": it.id, "cls": it.cls, "layer": lay, "faces": F})
+    return out
+
+
+def _cyl_faces(p1, p2, r, F, n=16):
+    a = [p2[i] - p1[i] for i in range(3)]
+    L = math.sqrt(sum(t * t for t in a))
+    if L < 1e-6 or r <= 0:
+        return
+    a = [t / L for t in a]
+    ref = (0, 0, 1) if abs(a[2]) < 0.9 else (1, 0, 0)
+    u = [a[1] * ref[2] - a[2] * ref[1], a[2] * ref[0] - a[0] * ref[2], a[0] * ref[1] - a[1] * ref[0]]
+    nu = math.sqrt(sum(t * t for t in u))
+    u = [t / nu for t in u]
+    w = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]]
+    ring = lambda p, t: tuple(p[i] + r * (math.cos(t) * u[i] + math.sin(t) * w[i]) for i in range(3))  # noqa
+    for k in range(n):
+        t0, t1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+        F.append((ring(p1, t0), ring(p1, t1), ring(p2, t1), ring(p2, t0)))
+        F.append((tuple(p1), ring(p1, t0), ring(p1, t1)))
+        F.append((tuple(p2), ring(p2, t0), ring(p2, t1)))
 
 
 def write_3d(s: Session, path: str) -> dict:
+    resolve_relations(s)
     w = _W3D()
-    n = 0
-    for it in s.items:
-        if not it.include:
-            continue
-        lay = LAYER_3D[it.cls]
-        if it.kind == "pipe":
-            w.cyl((it.x1, it.y1, it.z), (it.x2, it.y2, it.z), it.od / 2, lay)
-        elif it.kind == "valve":
-            w.prism([(it.x - it.lx / 2, it.y - it.ly / 2), (it.x + it.lx / 2, it.y - it.ly / 2),
-                     (it.x + it.lx / 2, it.y + it.ly / 2), (it.x - it.lx / 2, it.y + it.ly / 2)],
-                    it.z - it.lz / 2, it.z + it.lz / 2, lay)
-        elif it.kind == "vcyl":
-            w.cyl((it.x, it.y, it.z0), (it.x, it.y, it.z1), it.r, lay, n=24)
-        elif it.kind == "prism" and len(it.pts) >= 3 and it.z1 > it.z0:
-            w.prism([tuple(p) for p in it.pts], it.z0, it.z1, lay)
-        else:
-            continue
-        n += 1
+    mesh = surface_mesh(s)
+    for m in mesh:
+        for f in m["faces"]:
+            w.face(f, m["layer"])
     w.doc.saveas(path)
     chk = strict_check(path)
-    return {"items": n, "faces": w.faces, **chk}
+    return {"items": len(mesh), "faces": w.faces, **chk}
+
+
+def mesh_json(s: Session) -> dict:
+    """Triangles for the WebGL preview: per item flat xyz list (z up) + its class."""
+    resolve_relations(s)
+    out = []
+    for m in surface_mesh(s):
+        tri = []
+        for f in m["faces"]:
+            ts = [f] if len(f) == 3 else [(f[0], f[1], f[2]), (f[0], f[2], f[3])]
+            for t in ts:
+                for p in t:
+                    tri += [round(p[0], 4), round(p[1], 4), round(p[2], 4)]
+        out.append({"id": m["id"], "cls": m["cls"], "tri": tri})
+    return {"items": out}
 
 
 def write_2d(s: Session, path: str) -> dict:
@@ -740,10 +1073,12 @@ def write_2d(s: Session, path: str) -> dict:
 def box_rows(s: Session) -> list:
     rows = [["Name", "Shape", "Point 1 X", "Point 1 Y", "Point 1 Z", "Point 2 X", "Point 2 Y", "Point 2 Z", "Radius",
              "Height", "Layer", "Note"]]
+    resolve_relations(s)
+    d3 = []
     for it in s.items:
-        if not it.include:
+        if not _exported(it):
             continue
-        lay = LAYER_3D[it.cls]
+        lay = LAYER_3D.get(it.cls, "D3D_CUSTOM")
         if it.kind == "vcyl":
             rows.append([it.name, "Cylinder", it.x, it.y, it.z0, "", "", "", it.r, round(it.z1 - it.z0, 3), lay, ""])
         elif it.kind == "pipe":
@@ -758,10 +1093,20 @@ def box_rows(s: Session) -> list:
             rows.append([it.name, "Box", it.x - it.lx / 2, it.y - it.ly / 2, it.z - it.lz / 2, it.x + it.lx / 2,
                          it.y + it.ly / 2, it.z + it.lz / 2, "", "", lay, ""])
         else:
+            cut = any(c.parent == it.id and c.mode in ("raise", "hole") and _exported(c) for c in s.items)
+            if it.mode == "hole" or cut or not SG.is_axis_rect(it.pts):
+                why = ("pit / opening" if it.mode == "hole" else "has cut-outs (steps / pits)" if cut else
+                       "not an axis-aligned rectangle")
+                d3.append([it.name, "use 3D DXF import", "", "", it.z0, "", "", it.z1, "", round(it.z1 - it.z0, 3),
+                           lay, f"{why}: modelled in the 3D obstructions DXF ({len(it.pts)} vertices)"])
+                continue
             bb = _bbox(it.pts)
-            rect = len(it.pts) == 4 and abs(abs(_area(it.pts)) - (bb[2] - bb[0]) * (bb[3] - bb[1])) < 1e-3
             rows.append([it.name, "Box", round(bb[0], 4), round(bb[1], 4), it.z0, round(bb[2], 4), round(bb[3], 4),
-                         it.z1, "", "", lay, "" if rect else "non-rectangular outline: bounding box (use the 3D DXF)"])
+                         it.z1, "", "", lay, ""])
+    if d3:
+        rows.append([])
+        rows.append(["USE 3D DXF IMPORT - these surfaces are not boxes; import the 3D obstructions DXF for them"])
+        rows += d3
     return rows
 
 
@@ -775,12 +1120,12 @@ def overlay_png(s: Session, path: str, title: str = "") -> str:
     ax = fig.add_subplot(111)
     for _, flat in g["polys"]:
         ax.plot(flat[0::2], flat[1::2], color="#adb5bd", lw=0.4)
-    col = {"pipe": "#1971c2", "valve": "#d7263d", "equipment": "#f08c00", "building": "#495057", "structure": "#868e96",
-           "vessel": "#2f9e44"}
     for it in s.items:
-        if not it.include:
+        if not _exported(it):
             continue
-        ax.add_patch(Polygon(it.footprint(), closed=True, fc=col[it.cls], ec=col[it.cls], alpha=0.45, lw=0.6))
+        c = it.color or CLS_COLOR.get(it.cls, "#7048e8")
+        ax.add_patch(Polygon(it.footprint(), closed=True, fc=c, ec=c, alpha=0.45, lw=0.6,
+                             ls="--" if it.mode == "hole" else "-"))
     for lk in s.leaks:
         c = "#c92a2a" if lk.confirmed else "#f08c00"
         ax.plot([lk.x], [lk.y], marker="*" if lk.confirmed else "o", color=c, ms=8, mfc=c if lk.confirmed else "none")
@@ -827,10 +1172,10 @@ def export_all(s: Session, out_dir: str) -> dict:
     with open(f("items.csv"), "w", newline="", encoding="utf8") as fh:
         wr = csv.writer(fh)
         wr.writerow(["id", "kind", "class", "name", "layer", "include", "x1", "y1", "x2", "y2", "z", "od", "x", "y",
-                     "r", "z0", "z1", "note"])
+                     "r", "z0", "z1", "parent", "mode", "candidate", "note"])
         for it in s.items:
             wr.writerow([it.id, it.kind, it.cls, it.name, it.layer, it.include, it.x1, it.y1, it.x2, it.y2, it.z,
-                         it.od, it.x, it.y, it.r, it.z0, it.z1, it.note])
+                         it.od, it.x, it.y, it.r, it.z0, it.z1, it.parent, it.mode, it.candidate, it.note])
     res["files"]["csv"] = f("items.csv")
     res["files"]["png"] = overlay_png(s, f("overlay_check.png"))
     res["files"]["session"] = s.save(f("session.json"))

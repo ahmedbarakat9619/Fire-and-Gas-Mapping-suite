@@ -2,7 +2,7 @@
 
 # أداة DXF ← Detect3D (واجهة ويب محلية)
 
-أداة محلية تأخذ أي رسمة DXF وتُخرج ملفات جاهزة لـ Detect3D: رسمة 2D نظيفة بالإحداثيات المحلية، ونموذج 3D للعوائق، وجدول عناصر CAD Creation، ومصادر التسريب. الأداة عامة لأي مشروع وأي شكل خطوط أو معدات. التعرف على العناصر شبه أوتوماتيكي: الأداة تقترح، والمهندس يراجع ويعدّل قبل التصدير.
+أداة محلية تأخذ أي رسمة DXF وتُخرج ملفات جاهزة لـ Detect3D: رسمة 2D نظيفة بالإحداثيات المحلية، ونموذج 3D للعوائق، وجدول عناصر CAD Creation، ومصادر التسريب. الأداة عامة لأي مشروع وأي شكل خطوط أو معدات. المهندس يرسم الأسطح بنفسه بأدوات سريعة تلتصق بخطوط الرسمة، ولكل سطح ارتفاعه الخاص. الاقتراح الأوتوماتيكي اختياري، ولا يدخل أي مقترح في الملفات إلا بعد قبوله.
 
 ## التشغيل
 
@@ -15,20 +15,75 @@
 
 | # | الخطوة | ملاحظات |
 |---|---|---|
-| 1 | فتح الرسمة (مسار أو رفع ملف) | ملفات DWG تُحفظ أولاً من AutoCAD بصيغة AutoCAD 2018 DXF |
+| 1 | فتح الرسمة (مسار أو رفع ملف) أو تحميل جلسة | ملفات DWG تُحفظ أولاً من AutoCAD بصيغة AutoCAD 2018 DXF |
 | 2 | الوحدات، الـ window، نقطة الأصل، الدوران | الوحدات تُستنتج من أبعاد الرسمة لأن `$INSUNITS` كثيراً ما يكون خطأ. فعّل Snap لاختيار الأركان بدقة |
 | 3 | دور كل layer | piping / equipment / building / structure / auto / annotation (يظهر في الـ 2D فقط) / hide (يُحذف). الدور يُخمَّن من اسم الـ layer ويمكن تعديله |
-| 4 | القيم الافتراضية والتعرف | ارتفاع خط المنتصف للمواسير، وارتفاعات المعدات والمباني والإنشاءات والأوعية. نصوص `CL EL` / `B.O.P` / `T.O.P` / `EL` القريبة من الماسورة، ونصوص `H=` / `TOS` داخل الشكل، لها الأولوية على القيم الافتراضية |
-| 5 | المراجعة والتعديل | اختيار بالنقر أو بالسحب، وتضمين أو استبعاد، وتغيير الفئة والارتفاعات، وحذف. أدوات Box / Polygon / Pipe لإضافة ما لم يُكتشف، وأداة Leak لإضافة مصدر تسريب يلتصق بأقرب ماسورة |
-| 6 | التصدير | 2D DXF، و3D DXF، وملف xlsx، وCSV، وصورة مراجعة PNG، وملف الجلسة |
+| 4 ★ | رسم الأسطح (Trace) | الخطوة الأساسية: ارسم كل سطح بارتفاعه (بلاطات، معدات، مباني، حفر، أسقف، إنشاءات...). التفاصيل في القسم التالي |
+| 5 | المواسير والمحابس ومصادر التسريب | Pipe (edges): نقرة على حافة الماسورة ونقرة على الحافة الثانية (أو على خط المنتصف)، فيُحسب الـ OD ويُطابق بأقرب مقاس NPS. أداة Leak تلتصق بأقرب ماسورة |
+| 6 | المراجعة في 3D | زر الماوس الأيسر للدوران، والأيمن للتحريك، والعجلة للتكبير. النقر على مجسم يحدد صفه في الجدول |
+| 7 | التصدير | 2D DXF، و3D DXF، وملف xlsx، وCSV، وصورة مراجعة PNG، وملف الجلسة |
 
-## ما يتم التعرف عليه
+## رسم الأسطح (Trace)
+
+![Trace](img/surface_trace_2d.png)
+
+### أدوات الرسم
+
+| الأداة | الاختصار | الاستخدام |
+|---|---|---|
+| Pick inside | `P` | حرّك الماوس داخل أي مساحة مغلقة فيظهر حدها، وانقر لإضافتها. الأداة تقفل الفجوات الصغيرة بين الخطوط تلقائياً وتعلّمها باللون الماجنتا |
+| Walk edge | `W` | انقر على الأركان واحداً بعد الآخر. الـ snap يفضّل بالترتيب: طرف خط، ثم تقاطع، ثم منتصف، ثم أقرب نقطة، ثم عمودي. بعد أول ضلع تقترح الأداة متابعة الخط حتى الركن التالي: `Enter` أو `Space` للقبول، و`Tab` للتبديل بين التفرعات. يمكن كتابة طول (`5`) أو طول وزاوية (`5<90`) ثم `Enter`. للإقفال انقر على نقطة البداية أو اضغط `C`، و`Backspace` يلغي آخر نقطة |
+| Closed entity | `E` | انقر على polyline مغلق أو دائرة (الدائرة تتحول إلى أسطوانة رأسية) |
+| Box | `B` | اسحب مستطيلاً |
+| Split | `S` | ارسم خط قطع عبر سطح فينقسم إلى جزأين، ثم ارفع أو اخفض أي جزء |
+| Level from text | `L` | انقر على نص منسوب (`EL +0.300` أو `TOS 2500` أو `H=` أو `CL EL` أو `B.O.P`...) واختر تطبيقه على السطح المحدد أو على الأسطح الجديدة |
+
+أدوات مساعدة: `V` للتحديد، و`M` للقياس، و`F` لعرض الرسمة كاملة، و`F8` لتفعيل Ortho، و`Esc` للخروج من الأداة، و`Delete` لحذف المحدد، و`Ctrl+Z` / `Ctrl+Y` للتراجع والإعادة.
+
+### الارتفاعات والعلاقات
+
+لكل سطح: الاسم، والفئة (building / equipment / structure / slab / pit / roof / custom)، والبداية Z0، والارتفاع، والقمة Z1. تعديل الارتفاع يغيّر Z1، وتعديل Z1 يغيّر الارتفاع. يُسمح بـ Z0 سالب.
+
+علاقة السطح بسطح آخر (عمود relation):
+
+| العلاقة | المعنى |
+|---|---|
+| `-` (solid) | سطح مستقل: Z0 وZ1 كما هما مكتوبان |
+| on top of (stack) | فوق السطح الأب: Z0 = قمة الأب، ويتحرك معه لو تغيّر ارتفاعه |
+| raise | جزء من الأب بقمة مختلفة (درجة مرفوعة أو منخفضة). غطاء الأب يُقص مكانه |
+| hole in (hole) | حفرة أو فتحة في الأب: حوائط من قاع الحفرة حتى قمة الأب، بدون غطاء |
+
+لو فعّلت "drawn inside another surface" فأي سطح يُرسم داخل سطح آخر يوضع فوقه تلقائياً، والحفرة (pit) تصبح hole in. في نموذج الـ 3D لا يتكرر الغطاء: السطح الذي فوق سطح آخر ليس له غطاء سفلي.
+
+### الجدول والتعديل الجماعي
+
+حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
+
+### الحساسية (Trace tolerances)
+
+- Snap (افتراضي 10 مم): النقاط الأقرب من هذه المسافة تُعتبر نقطة واحدة.
+- Gap (افتراضي 50 مم): الفجوات الأصغر من هذه المسافة تُقفل في Pick inside.
+- "pipes do not cut areas" (مفعّل افتراضياً): خطوط layers المواسير لا تقسم المساحات، فالبلاطة التي تمر فوقها ماسورة تُختار كسطح واحد.
+
+### المقترحات (Suggest)
+
+زر Suggest اختياري. يقترح أسطحاً ومواسير من الرسمة، وكل ما يقترحه يظهر في تبويب Candidates بإطار متقطع. لا يدخل أي مقترح في الملفات إلا بعد قبوله (Accept).
+
+### المراجعة في 3D
+
+![3D](img/surface_trace_3d.png)
+
+### إغلاق الأداة
+
+زر Close tool يحفظ الجلسة ويوقف الخادم المحلي. الجلسات المحفوظة من النسخ السابقة تفتح بشكل عادي.
+
+## ما يقترحه زر Suggest
 
 - **مواسير**: خطان متوازيان المسافة بينهما تساوي OD قياسي، أو polyline عريض.
 - **محابس**: فجوة طولها بين 0.2 و1.2 م في حافتي الماسورة.
-- **معدات / مباني / إنشاءات**: أي شكل مغلق، سواء polyline مغلق أو حلقة من خطوط وأقواس منفصلة، حتى لو كان الشكل غير منتظم. يتحول إلى منشور ثلاثي الأبعاد.
+- **معدات / مباني / إنشاءات**: أي شكل مغلق، سواء polyline مغلق أو حلقة من خطوط وأقواس منفصلة، حتى لو كان الشكل غير منتظم.
 - **أوعية وخزانات**: دائرة نصف قطرها 0.25 م أو أكثر تتحول إلى أسطوانة رأسية.
-- **مقترحات مصادر التسريب**: دوائر صغيرة على الماسورة، والأطراف المفتوحة للمواسير الكبيرة. لا يُعتمد أي مقترح إلا بتأكيد المهندس، ومصادر التسريب المؤكدة فقط هي التي تدخل الملفات.
+- **مصادر تسريب**: دوائر صغيرة على الماسورة، والأطراف المفتوحة للمواسير الكبيرة. مصادر التسريب المؤكدة فقط هي التي تدخل الملفات.
 
 ### ما يُستبعد تلقائياً (ويمكن إعادته)
 
@@ -40,8 +95,8 @@
 ## ملفات الخرج
 
 - `*_2D_local.dxf`: الرسمة داخل الـ window بالمتر من نقطة الأصل (R2010، من primitives فقط)، ومعها مصادر التسريب المؤكدة.
-- `*_3D_obstructions.dxf`: المواسير أسطوانات، والمحابس صناديق، والأشكال المغلقة منشورات مثلّثة الغطاء، والأوعية أسطوانات رأسية. كلها 3DFACE على layers من نوع D3D_*.
-- `*_Detect3D_items.xlsx`: جدول CAD Creation (Box / Cylinder) ومصادر التسريب والإعدادات.
+- `*_3D_obstructions.dxf`: المواسير أسطوانات، والمحابس صناديق، والأسطح منشورات مثلّثة الغطاء (مع قص الحفر والدرجات)، والأوعية أسطوانات رأسية. كلها 3DFACE على layers من نوع D3D_* (منها D3D_SLABS وD3D_PITS وD3D_ROOFS وD3D_CUSTOM).
+- `*_Detect3D_items.xlsx`: جدول CAD Creation (Box / Cylinder) ومصادر التسريب والإعدادات. الأسطح التي ليست مستطيلاً موازياً للمحاور، أو المقصوصة، أو الحفر، تظهر في قسم منفصل بعنوان "USE 3D DXF IMPORT": هذه تُستورد من ملف الـ 3D DXF وليس كـ Box.
 - `*_items.csv`، و`*_overlay_check.png`، و`*_session.json`. الجلسة تُحفظ تلقائياً، وفتح نفس الرسمة مرة أخرى يعيد الشغل كما كان.
 
 كل ملف DXF يمر بفحص صارم:
@@ -58,12 +113,51 @@
 ## English summary
 
 `python -m fgsuite.web` (or `FG_Mapping_Suite.exe --web`) starts a local web tool (127.0.0.1 only, standard library
-HTTP server, no new dependencies). It opens any DXF, assigns a role to every layer, picks the plot window and the
-origin, and recognises pipes (edge pairs / wide polylines), valves (edge gaps), closed outlines of any shape
-(polylines or loops of separate lines and arcs) as extruded prisms, and big circles as vertical cylinders. It also
-proposes leak sources. The engineer reviews everything on a canvas and in editable tables, and can add boxes,
-polygons, pipes and leak sources by hand. The tool then exports an AutoCAD/Detect3D-safe 2D DXF in local metres, a
-3D obstruction DXF (3DFACE), a Detect3D CAD-Creation item table (xlsx), CSV, an overlay check PNG and a resumable
-session JSON. Every DXF passes a strict check (audit, undefined APPIDs, linetypes, styles and layers).
+HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
+valves & leaks → 3D check → export.
 
-Engine: `fgsuite/core/cad_convert.py`. Server and UI: `fgsuite/web/`. Tests: `tests/test_web_converter.py`.
+### Trace surfaces (step 4)
+
+Every surface is a prism with a class (building / equipment / structure / slab / pit / roof / custom), Z0, height
+and Z1. Height and Z1 are linked, and a negative Z0 is allowed.
+
+| Tool | Key | Use |
+|---|---|---|
+| Pick inside | `P` | Hover an enclosed area to highlight it, click to add. Small gaps (up to the gap tolerance) are closed and shown in magenta |
+| Walk edge | `W` | Click corners. Snap priority: end > intersection > mid > nearest > perpendicular. After the first edge the tool proposes following the line chain: `Enter`/`Space` accepts, `Tab` cycles branches. Type `5` or `5<90` + `Enter` for length/angle. Close with a click on the start point or `C`. `Backspace` removes the last point |
+| Closed entity | `E` | Click a closed polyline or a circle (circle → vertical cylinder) |
+| Box | `B` | Drag a rectangle |
+| Split | `S` | Draw a cut line across a surface; raise or lower either part afterwards |
+| Level from text | `L` | Click an elevation text (`EL`, `TOS`, `H=`, `CL EL`, `B.O.P`, …) and apply it to the selection or to new surfaces |
+
+Other keys: `V` select, `M` measure, `F` fit, `F8` ortho, `Esc` stop, `Delete`, `Ctrl+Z` / `Ctrl+Y`.
+
+Relations:
+- *solid*: independent.
+- *on top of*: Z0 = parent top, follows the parent.
+- *raise*: part of the parent with its own top; the parent's lid is cut there.
+- *hole in*: pit or opening; walls from its bottom up to the parent top, no lid.
+
+With "drawn inside another surface" on, a new surface drawn inside another one is stacked on it (a pit becomes a
+hole). The 3D mesh never produces double lids.
+
+Tolerances: snap 10 mm, gap 50 mm, and "pipes do not cut areas" (on by default, so a pipe running over a slab does
+not split it).
+
+**Suggest** is optional: it adds proposals as dashed *candidates* that are exported only after Accept. The table
+supports bulk edits (include/exclude, class, Z0, height, Z1, on top of…, independent, delete). The **3D view**
+(WebGL) orbits, pans and zooms; clicking a solid selects its row. **Close tool** saves the session and stops the
+server. Sessions saved by older versions still load.
+
+### Outputs
+
+- An AutoCAD/Detect3D-safe 2D DXF in local metres.
+- A 3D obstruction DXF (3DFACE, with holes and steps cut).
+- A Detect3D CAD-Creation item table (xlsx). Surfaces that are not axis-aligned rectangles (or are cut, or are
+  holes) are listed under "USE 3D DXF IMPORT" instead of as boxes.
+- CSV, an overlay check PNG and a resumable session JSON.
+
+Every DXF passes a strict check (audit, undefined APPIDs, linetypes, styles and layers).
+
+Engine: `fgsuite/core/cad_convert.py`; planar graph: `fgsuite/core/surface_graph.py`. Server and UI:
+`fgsuite/web/`. Tests: `tests/test_web_converter.py`, `tests/test_surface_trace.py`.

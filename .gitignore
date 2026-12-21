@@ -8,3 +8,4 @@ dist/
 download/
 tests/fixtures_private/
 *.private.*
+tests/data_private/
