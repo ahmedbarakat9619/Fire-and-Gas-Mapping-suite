@@ -434,8 +434,9 @@ def open_window(url: str):
     webbrowser.open(url)
 
 
-def _watchdog(st, srv, grace=45.0):
-    """App mode: once the window stops sending its heartbeat (closed), save and stop the server."""
+def _watchdog(st, srv, grace=180.0):
+    """App mode: once the window stops sending its heartbeat (closed), save and stop the server. Minimised windows
+    throttle timers to about once a minute, hence the long grace time."""
     while True:
         time.sleep(5)
         if time.time() - st.last_ping > grace:

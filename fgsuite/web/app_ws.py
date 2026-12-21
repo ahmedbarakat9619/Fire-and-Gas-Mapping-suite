@@ -160,7 +160,7 @@ WSX.plant={tab:'zones',tool:'sel',sel:new Set(),build(el){ const W=this;
    tabs($('pl_tabs'),PLANT_TABS.map(x=>[x[0],x[1]+' ('+P[x[0]].length+')',x[2]+' ('+P[x[0]].length+')']),this.tab,x=>this.showTab(x)); this.syncTable(); this.V.paint()},
  derived(){ this.V&&this.V.paint()}};
 async function fromDrawing(){ try{ const j=await api('/study/from_drawing',{leaks:true}); mark(); setStudy(j); const n=j.synced;
-   toast(L(`From the drawing: ${n.runs} pipe legs, ${n.fittings} valves, ${n.obstacles} obstacles, ${n.leaks} leak sources`,`من الرسمة: ${n.runs} خط مواسير، ${n.fittings} محبس، ${n.obstacles} عائق، ${n.leaks} مصدر تسرب`),'ok'); CADBG=null; await cadBackground(); render()}catch(e){} }
+   toast(L(`From the drawing: ${n.runs} pipe legs, ${n.fittings} valves, ${n.obstacles} obstacles, ${n.leaks} leak sources`,`من الرسمة: ${n.runs} خط مواسير، ${n.fittings} محبس، ${n.obstacles} عائق، ${n.leaks} مصدر تسرب`),'ok'); CADBG=null; await cadBackground(); if(WS!=='plant') go('plant'); else render(); WSX.plant.showTab(n.runs?'pipe_runs':n.obstacles?'obstacles':'leak_sources',true); WSX.plant.V&&WSX.plant.V.fit(projBB())}catch(e){} }
 async function autoCadDlg(){ const d={fluid:'Natural gas',pressure:50,pressure_unit:'barg',temp_c:40,h2s_ppm:0,occupancy:(REF.occupancy||[])[1]||'',ignition:(REF.ignition||[])[0]||'',congestion:(REF.congestion||[])[0]||'',single_line_nps:'2"',create_zones:true,replace_zones:false,confirm_leaks:true};
   const html=`<p class="hint">${L('Builds zones, equipment and leak sources from the open drawing (Drawing workspace) and the process data below. Review everything afterwards.','بيبني المناطق والمعدات ومصادر التسرب من الرسمة المفتوحة (مساحة "الرسمة") وبيانات العملية دي. راجع كل حاجة بعدها.')}</p><div class="grid g2" id="ac_f">${form(d,[['fluid','Fluid','المائع','sel',REF.fluids||[]],['pressure','Pressure','الضغط','num'],['pressure_unit','Unit','الوحدة','sel',['barg','psig','kPag','MPag']],['temp_c','Temperature °C','الحرارة °م','num'],['h2s_ppm','H2S ppm','H2S ppm','num'],
    ['occupancy','Occupancy','التواجد','sel',refOpt('occupancy','occupancy_ar')],['ignition','Ignition','الاشتعال','sel',refOpt('ignition','ignition_ar')],['congestion','Congestion','الازدحام','sel',refOpt('congestion','congestion_ar')],['single_line_nps','Single-line pipe size','مقاس الخط المفرد'],['create_zones','Create zones','إنشاء مناطق','bool'],['replace_zones','Replace existing zones','استبدال المناطق الحالية','bool'],['confirm_leaks','Mark leaks confirmed','اعتبار التسريبات مؤكدة','bool']])}</div>`;
@@ -383,7 +383,7 @@ let HB=null;
 async function boot(){ document.documentElement.dataset.theme=THEME; try{ const w=localStorage.getItem('fg_ws'); if(w&&WSDEF.some(x=>x.id===w)) WS=w}catch(e){}
   try{ setStudy(await api('/study/state')); }catch(e){ return}
   applyLang(); HB=setInterval(()=>fetch('/api/ping',{method:'POST',body:'{}'}).catch(()=>{}),5000);
-  window.addEventListener('message',async e=>{ if(e.origin!==location.origin) return; const m=e.data||{}; if(m.type==='drawing-changed'){ CADBG=null; await cadBackground(); invalidate()} if(m.type==='to-study'){ await fromDrawing(); go('plant')} });
+  window.addEventListener('message',async e=>{ if(e.origin!==location.origin) return; const m=e.data||{}; if(m.type==='drawing-changed'){ CADBG=null; await cadBackground(); invalidate()} if(m.type==='to-study') await fromDrawing() });
   window.addEventListener('resize',()=>{ const x=WSX[WS]; x&&x.V&&x.V.resize()})}
 boot();
 """
