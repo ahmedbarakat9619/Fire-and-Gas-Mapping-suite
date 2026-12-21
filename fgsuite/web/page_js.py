@@ -11,7 +11,7 @@ const MODE_LBL={solid:'-',stack:'on top of',raise:'step of',hole:'hole in'};
 const SNAP_MODES=['window','origin','walk','box','split','pipe','measure','pipe2e','route','move','copy','rotate'];
 let S=null,G=null,TX=[],V={cx:0,cy:0,k:1},mode='pan',view='2d',sel=new Set(),drag=null,mouse=null,curTab='surf',geoBB=null,saveT=null;
 let draft=[],batches=[],hover=null,snapRes=null,chainsPv=null,chainIdx=0,pipeP1=null,splitT=null,graph=null,graphBusy=null,justDragged=false,CLS_COL={};
-let UNDO=[],REDO=[];
+let UNDO=[],REDO=[]; var THM={cv:'#fff',ink:'#18212b',mute:'#66768a',sel:'#000',cv3:[.96,.97,.98]}, HIDE=new Set();
 let route=[],xform=null,lastRow=null;
 const cv=$('cv'),ctx=cv.getContext('2d');
 
@@ -21,7 +21,7 @@ async function api(path,body,raw){
   const r=await fetch(path,o); const j=await r.json();
   if(!r.ok||j.error){toast((j.error||'error')+(j.trace?'\n'+j.trace.split('\n').slice(-3).join('\n'):''),true);throw j}
   return j}
-function setState(j){S=j; CLS_COL=Object.assign({},j.cls_color||{}); for(const it of (S.items||[])) it.fp=it.fp||fpOf(it); refreshSide(); renderTable(); draw(); if(view==='3d') mesh3dLater()}
+function setState(j){S=j; CLS_COL=Object.assign({},j.cls_color||{}); for(const it of (S.items||[])) it.fp=it.fp||fpOf(it); refreshSide(); renderTable(); draw(); if(view!=='2d') mesh3dLater()}
 function invalidateGraph(){graph=null;graphBusy=null;hover=null;snapRes=null}
 async function loadGeo(fitView){ if(!S||!S.open) return; G=await api('/api/geometry'); TX=(await api('/api/texts')).texts; computeBB(); if(fitView) fit(); draw(); try{ if(window.parent!==window) window.parent.postMessage({type:'drawing-changed'},location.origin)}catch(e){} }
 function computeBB(){let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;for(const [l,f] of G.polys){for(let i=0;i<f.length;i+=2){const x=f[i],y=f[i+1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}geoBB=[x0,y0,x1,y1]}
@@ -90,15 +90,16 @@ async function closeTool(){ if(!confirm('Save the session and close the local to
 function esc(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
 // ---------------------------------------------------------------- view / canvas
-function resize(){const r=$('main').getBoundingClientRect(); cv.width=r.width*DPR(); cv.height=r.height*DPR(); draw(); if(window.gl3dResize) gl3dResize()}
+function resize(){const r=$('v2').getBoundingClientRect(); if(!r.width) return; cv.width=r.width*DPR(); cv.height=r.height*DPR(); draw(); if(window.gl3dResize) gl3dResize()}
 window.addEventListener('resize',resize);
 const W=()=>cv.width, H=()=>cv.height;
 const sx=x=>(x-V.cx)*V.k+W()/2, sy=y=>H()/2-(y-V.cy)*V.k;
 const wx=px=>(px-W()/2)/V.k+V.cx, wy=py=>(H()/2-py)/V.k+V.cy;
 function fit(){ if(!geoBB) return; let [x0,y0,x1,y1]=geoBB; if(G&&G.window){const xs=G.window.map(p=>p[0]),ys=G.window.map(p=>p[1]);x0=Math.min(...xs);x1=Math.max(...xs);y0=Math.min(...ys);y1=Math.max(...ys)}
   V.cx=(x0+x1)/2;V.cy=(y0+y1)/2;V.k=Math.min(W()/((x1-x0)||1),H()/((y1-y0)||1))*0.92;draw()}
-function setView(v){view=v; $('vt2').classList.toggle('on',v==='2d'); $('vt3').classList.toggle('on',v==='3d'); cv.style.display=v==='2d'?'block':'none'; $('gl').style.display=v==='3d'?'block':'none';
-  $('tools').style.display=v==='2d'?'flex':'none'; if(v==='3d'){openStep(6); gl3dShow()} else draw(); setGuide()}
+function setView(v){view=v; for(const [id,k] of [['vt2','2d'],['vts','split'],['vt3','3d']]) $(id).classList.toggle('on',v===k);
+  const w0=cv.width; $('v2').style.display=v==='3d'?'none':'block'; $('v3').style.display=v==='2d'?'none':'block'; resize(); if(w0&&cv.width&&v!=='3d') V.k*=cv.width/w0; if(window.gl3dResize) gl3dResize();
+  if(v!=='2d'){openStep(6); gl3dShow()} draw(); setGuide()}
 const isSurf=it=>it.kind==='prism'||it.kind==='vcyl'||it.kind==='sphere'||(it.kind==='run'&&it.cls!=='pipe');
 const isPipe=it=>it.kind==='pipe'||it.kind==='valve'||(it.kind==='run'&&it.cls==='pipe');
 function zr(it){ if(it.kind==='run'){const zs=(it.path||[]).map(p=>p.length>2?p[2]:it.z);return [Math.min(...zs)-it.od/2,Math.max(...zs)+it.od/2]}
@@ -109,7 +110,7 @@ function hashCol(t){let h=0;for(const c of String(t))h=(h*31+c.charCodeAt(0))>>>
 function colOf(it){return it.color||CLS_COL[it.cls]||toHex(hashCol(it.cls))}
 function toHex(c){const d=document.createElement('canvas').getContext('2d');d.fillStyle=c;return d.fillStyle}
 function areaOf(p){let a=0;for(let i=0,j=p.length-1;i<p.length;j=i++)a+=(p[j][0]*p[i][1]-p[i][0]*p[j][1]);return a/2}
-function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#fff'; ctx.fillRect(0,0,W(),H()); if(!G||!S||view!=='2d') return; const d=DPR();
+function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fillRect(0,0,W(),H()); if(!G||!S||view==='3d') return; const d=DPR();
   const roleOf=li=>S.roles[G.layers[li]]||'auto'; const byRole={};
   for(const [li,f] of G.polys){const r=roleOf(li);(byRole[r]=byRole[r]||[]).push(f)}
   ctx.lineWidth=1*d;
@@ -120,20 +121,20 @@ function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#fff'; ctx.fillRe
       ctx.save(); ctx.translate(X,Y); ctx.rotate(-rot*Math.PI/180); ctx.font=Math.min(ph,60)+'px Segoe UI'; ctx.fillText(t,0,0); ctx.restore()}}
   if(G.window){ctx.setLineDash([8,5]);ctx.strokeStyle='#2b8a3e';ctx.lineWidth=1.5*d;poly(G.window,true);ctx.stroke();ctx.setLineDash([])}
   const showEx=$('showex').checked;
-  const its=S.items.filter(it=>it.include||showEx||it.candidate).slice().sort((a,b)=>Math.abs(areaOf(b.fp))-Math.abs(areaOf(a.fp)));
+  const its=S.items.filter(it=>(it.include||showEx||it.candidate)&&!HIDE.has(it.cls)).slice().sort((a,b)=>Math.abs(areaOf(b.fp))-Math.abs(areaOf(a.fp)));
   ctx.font=(11*d)+'px Segoe UI';
   for(const it of its){ const c=colOf(it); poly(it.fp,true);
     if(it.candidate){ctx.fillStyle='#9c36b51a';ctx.fill();ctx.setLineDash([5,4]);ctx.strokeStyle='#9c36b5';ctx.lineWidth=1.3*d;ctx.stroke();ctx.setLineDash([])}
     else if(!it.include){ctx.setLineDash([4,4]);ctx.strokeStyle='#adb5bd';ctx.lineWidth=1*d;ctx.stroke();ctx.setLineDash([])}
     else{ctx.fillStyle=c+(it.mode==='hole'?'33':'55');ctx.fill();if(it.mode==='hole')ctx.setLineDash([6,3]);ctx.strokeStyle=c;ctx.lineWidth=1.3*d;ctx.stroke();ctx.setLineDash([])}
-    if(sel.has(it.id)){ctx.strokeStyle='#000';ctx.lineWidth=2.6*d;ctx.stroke()}
-    if(it.kind==='run'&&it.path.length>1){ctx.strokeStyle=sel.has(it.id)?'#000':'#ffffffcc';ctx.lineWidth=1*d;ctx.setLineDash([6,3,1,3]);poly(it.path,false);ctx.stroke();ctx.setLineDash([]);
+    if(sel.has(it.id)){ctx.strokeStyle=THM.sel;ctx.lineWidth=2.6*d;ctx.stroke()}
+    if(it.kind==='run'&&it.path.length>1){ctx.strokeStyle=sel.has(it.id)?THM.sel:'#ffffffcc';ctx.lineWidth=1*d;ctx.setLineDash([6,3,1,3]);poly(it.path,false);ctx.stroke();ctx.setLineDash([]);
       for(let i=1;i<it.path.length;i++){const a=it.path[i-1],b=it.path[i];if(Math.hypot(b[0]-a[0],b[1]-a[1])<1e-6&&Math.abs(b[2]-a[2])>1e-6){ctx.beginPath();ctx.arc(sx(b[0]),sy(b[1]),Math.max(4*d,it.od/2*V.k),0,7);ctx.strokeStyle='#0b7285';ctx.lineWidth=2*d;ctx.stroke()}}}
     if(it.group&&sel.has(it.id)){}
     for(const q of it.closures||[]){ctx.strokeStyle='#e64980';ctx.lineWidth=3*d;ctx.beginPath();ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]));ctx.stroke()}
     if(isSurf(it)&&(it.include||it.candidate)){ const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]); const wpx=(Math.max(...xs)-Math.min(...xs))*V.k, hpx=(Math.max(...ys)-Math.min(...ys))*V.k;
-      if(wpx>60*d&&hpx>22*d){ const cx=xs.reduce((a,b)=>a+b)/xs.length, cy=ys.reduce((a,b)=>a+b)/ys.length; ctx.fillStyle='#1f2933'; ctx.textAlign='center';
-        ctx.fillText(it.name,sx(cx),sy(cy)-2*d); ctx.fillStyle='#52606d'; ctx.fillText((it.mode==='hole'?'bottom ':'top ')+(it.mode==='hole'?it.z0:it.z1).toFixed(2)+' m',sx(cx),sy(cy)+11*d); ctx.textAlign='left'}}}
+      if(wpx>60*d&&hpx>22*d){ const cx=xs.reduce((a,b)=>a+b)/xs.length, cy=ys.reduce((a,b)=>a+b)/ys.length; ctx.fillStyle=THM.ink; ctx.textAlign='center';
+        ctx.fillText(it.name,sx(cx),sy(cy)-2*d); ctx.fillStyle=THM.mute; ctx.fillText((it.mode==='hole'?'bottom ':'top ')+(it.mode==='hole'?it.z0:it.z1).toFixed(2)+' m',sx(cx),sy(cy)+11*d); ctx.textAlign='left'}}}
   if(graph&&['pick','walk'].includes(mode)){ctx.strokeStyle='#e64980';ctx.lineWidth=2.5*d;ctx.beginPath();for(const q of graph.closures){ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]))}ctx.stroke()}
   const lblLeak=S.leaks.length<12||V.k>60*d;
   for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),c=l.confirmed?'#c92a2a':'#f08c00';ctx.beginPath();ctx.arc(x,y,(l.confirmed?5:3.5)*d,0,7);
@@ -248,7 +249,7 @@ function setGuide(){ if(view==='3d') return guide('3D: left-drag rotate · right
   if(['move','copy','rotate'].includes(mode)&&!sel.size) g='<b>Select items first</b> (click / drag with <kbd>V</kbd>), then press '+mode[0].toUpperCase()+'.'; guide(g)}
 async function setMode(m){ if(['move','copy','rotate'].includes(m)&&!sel.size){toast('Select items first (V), then '+m,true);m='select'} mode=m; draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;hover=null;route=[];xform=null;hideTyped();hidePopup();
   document.querySelectorAll('button[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m)); cv.style.cursor=m==='pan'?'grab':'crosshair';
-  if(view!=='2d'&&m!=='pan') setView('2d');
+  if(view==='3d'&&m!=='pan') setView('split');
   setGuide(); draw();
   if(S&&S.open&&(SNAP_MODES.includes(m)||['pick','entity','tpipe','cline'].includes(m))&&m!=='window'){ try{await ensureGraph()}catch(e){} }}
 document.addEventListener('keydown',e=>{ const tag=e.target.tagName; if(tag==='INPUT'&&e.target.id!=='typedin'||tag==='SELECT'||tag==='TEXTAREA') return;
@@ -338,7 +339,7 @@ function applyLevel(how,v){ snapshot(); for(const it of selItems()){
 // ---------------------------------------------------------------- selection
 function pipLocal(x,y,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const [xi,yi]=p[i],[xj,yj]=p[j];if((yi>y)!=(yj>y)&&x<(xj-xi)*(y-yi)/((yj-yi)||1e-12)+xi)c=!c}return c}
 function itemAt(w,filter){ const showEx=$('showex').checked; let hit=null,area=1e18;
-  for(const it of S.items){ if(filter&&!filter(it)) continue; if(!it.include&&!showEx&&!it.candidate) continue; if(pipLocal(w[0],w[1],it.fp)){const a=Math.abs(areaOf(it.fp));if(a<area){area=a;hit=it}}} return hit}
+  for(const it of S.items){ if(filter&&!filter(it)) continue; if(!it.include&&!showEx&&!it.candidate||HIDE.has(it.cls)) continue; if(pipLocal(w[0],w[1],it.fp)){const a=Math.abs(areaOf(it.fp));if(a<area){area=a;hit=it}}} return hit}
 function withGroups(ids){ const gs=new Set(S.items.filter(i=>ids.includes(i.id)&&i.group).map(i=>i.group)); return gs.size?S.items.filter(i=>ids.includes(i.id)||(i.group&&gs.has(i.group))).map(i=>i.id):ids}
 function pickAt(w,toggle,single){ const hit=itemAt(w); if(!hit) return; const ids=single?[hit.id]:withGroups([hit.id]);
   if(toggle&&sel.has(hit.id)) ids.forEach(i=>sel.delete(i)); else ids.forEach(i=>sel.add(i)); showRow(hit); setGuide()}
@@ -475,7 +476,7 @@ function descendants(id){const out=new Set([id]);let grow=true;while(grow){grow=
 function plain(){return JSON.stringify({items:S.items.map(({fp,...r})=>r),leaks:S.leaks})}
 function snapshot(){ if(!S) return; UNDO.push(plain()); if(UNDO.length>100) UNDO.shift(); REDO=[]}
 function undoReset(){UNDO=[];REDO=[]}
-function restore(js){ const d=JSON.parse(js); S.items=d.items; S.leaks=d.leaks; for(const it of S.items) it.fp=fpOf(it); sel=new Set([...sel].filter(id=>S.items.some(i=>i.id===id))); renderTable(); draw(); refreshSide(); queueSave(true); if(view==='3d') mesh3dLater()}
+function restore(js){ const d=JSON.parse(js); S.items=d.items; S.leaks=d.leaks; for(const it of S.items) it.fp=fpOf(it); sel=new Set([...sel].filter(id=>S.items.some(i=>i.id===id))); renderTable(); draw(); refreshSide(); queueSave(true); if(view!=='2d') mesh3dLater()}
 function undo(){ if(!UNDO.length) return toast('Nothing to undo'); REDO.push(plain()); restore(UNDO.pop()); toast('Undone')}
 function redo(){ if(!REDO.length) return toast('Nothing to redo'); UNDO.push(plain()); restore(REDO.pop()); toast('Redone')}
 let savePending=null;
@@ -483,7 +484,7 @@ function queueSave(leaksToo){ clearTimeout(saveT); savePending=leaksToo?'both':'
 async function flushSave(){ clearTimeout(saveT); if(!savePending||!S) return; const what=savePending; savePending=null;
   const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r)}); if(what==='both'){await api('/api/leaks',{leaks:S.leaks})}
   const keepSel=sel; S.items=j.items; for(const it of S.items) it.fp=it.fp||fpOf(it); sel=keepSel; $('warns').innerHTML=(j.warnings||[]).map(esc).join('<br>'); refreshSide(); renderTable(); draw()}
-function changed(){ resolveLocal(); for(const it of S.items) it.fp=fpOf(it); renderTable(); refreshSide(); draw(); queueSave(false); if(view==='3d') mesh3dLater()}
+function changed(){ resolveLocal(); for(const it of S.items) it.fp=fpOf(it); renderTable(); refreshSide(); draw(); queueSave(false); if(view!=='2d') mesh3dLater()}
 function changedLeaks(){ renderTable(); refreshSide(); draw(); clearTimeout(saveT); saveT=setTimeout(async()=>{const j=await api('/api/leaks',{leaks:S.leaks}); S.leaks=j.leaks; refreshSide()},400)}
 function selItems(){return S.items.filter(i=>sel.has(i.id))}
 function bulk(k,v){snapshot();selItems().forEach(i=>i[k]=v);changed()}
@@ -578,8 +579,8 @@ $('tb').addEventListener('change',e=>{ const t=e.target; const tr=t.closest('tr'
  changed()});
 $('tb').addEventListener('click',e=>{ const tr=e.target.closest('tr'); if(!tr||!tr.dataset.id||e.target.closest('input,select,button')) return; const id=tr.dataset.id;
   if(e.shiftKey&&lastRow){ const ids=[...document.querySelectorAll('#tb tr[data-id]')].map(r=>r.dataset.id); const a=ids.indexOf(lastRow),b=ids.indexOf(id); if(a>=0&&b>=0){ for(let k=Math.min(a,b);k<=Math.max(a,b);k++) sel.add(ids[k]); renderTable(); draw(); return} }
-  if(!e.ctrlKey&&!e.metaKey) sel.clear(); sel.has(id)?sel.delete(id):sel.add(id); lastRow=id; renderTable(); draw(); setGuide(); if(view==='3d') gl3dDraw()});
+  if(!e.ctrlKey&&!e.metaKey) sel.clear(); sel.has(id)?sel.delete(id):sel.add(id); lastRow=id; renderTable(); draw(); setGuide(); if(view!=='2d') gl3dDraw()});
 function selRows(on){ for(const r of document.querySelectorAll('#tb tr[data-id]')) on?sel.add(r.dataset.id):sel.delete(r.dataset.id); renderTable(); draw(); setGuide()}
 function zoomTo(id){const it=S.items.find(i=>i.id===id);const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]);V.cx=(Math.min(...xs)+Math.max(...xs))/2;V.cy=(Math.min(...ys)+Math.max(...ys))/2;V.k=Math.min(W()/(Math.max(...xs)-Math.min(...xs)+4),H()/(Math.max(...ys)-Math.min(...ys)+4));sel=new Set([id]);if(view!=='2d')setView('2d');renderTable();draw()}
-function zoomXY(x,y){V.cx=x;V.cy=y;V.k=Math.max(V.k,H()/8);if(view!=='2d')setView('2d');draw()}
+function zoomXY(x,y){V.cx=x;V.cy=y;V.k=Math.max(V.k,H()/8);if(view==='3d')setView('split');draw()}
 """

@@ -18,7 +18,7 @@ function glInit(){ if(GL) return true; GL=glc.getContext('webgl',{antialias:true
   const sh=(t,s)=>{const o=GL.createShader(t);GL.shaderSource(o,s);GL.compileShader(o);if(!GL.getShaderParameter(o,GL.COMPILE_STATUS))throw GL.getShaderInfoLog(o);return o};
   P3=GL.createProgram();GL.attachShader(P3,sh(GL.VERTEX_SHADER,VS));GL.attachShader(P3,sh(GL.FRAGMENT_SHADER,FS));GL.linkProgram(P3);
   GL.enable(GL.DEPTH_TEST); return true}
-function gl3dResize(){ const r=$('main').getBoundingClientRect(); glc.width=r.width*DPR(); glc.height=r.height*DPR(); FB=null; if(view==='3d') gl3dDraw()}
+function gl3dResize(){ const r=$('v3').getBoundingClientRect(); if(!r.width) return; glc.width=r.width*DPR(); glc.height=r.height*DPR(); FB=null; if(view!=='2d') gl3dDraw()}
 window.gl3dResize=gl3dResize;
 async function gl3dShow(){ if(!glInit()) return; gl3dResize(); await flushSave(); await loadMesh(true)}
 function mesh3dLater(){ clearTimeout(meshT); meshT=setTimeout(()=>loadMesh(false),500)}
@@ -46,7 +46,7 @@ function gl3dDraw(pick){ if(!GL||!BUF) return; GL.viewport(0,0,glc.width,glc.hei
   GL.uniformMatrix4fv(GL.getUniformLocation(P3,'uM'),false,camMat());
   const sid=[...sel].map(id=>ID_OF.indexOf(id)).filter(k=>k>=0); GL.uniform1f(GL.getUniformLocation(P3,'uSel'),sid.length?sid[0]:-9);
   GL.uniform1f(GL.getUniformLocation(P3,'uPick'),pick?1:0);
-  if(pick) GL.clearColor(0,0,0,1); else GL.clearColor(0.96,0.97,0.98,1);
+  if(pick) GL.clearColor(0,0,0,1); else{ const c=THM.cv3; GL.clearColor(c[0],c[1],c[2],1)}
   GL.clear(GL.COLOR_BUFFER_BIT|GL.DEPTH_BUFFER_BIT);
   if(!pick&&gridBuf) bindDraw(gridBuf,false,GL.LINES);
   bindDraw(BUF,pick,GL.TRIANGLES)}
@@ -54,7 +54,7 @@ function gl3dPick(px,py){ gl3dDraw(true); const d=new Uint8Array(4); GL.readPixe
   const id=d[0]+d[1]*256+d[2]*65536-1; return id>=0&&id<ID_OF.length?ID_OF[id]:null}
 glc.addEventListener('contextmenu',e=>e.preventDefault());
 glc.addEventListener('mousedown',e=>{glDrag={x:e.clientX,y:e.clientY,b:e.button,shift:e.shiftKey,moved:false};glc.style.cursor='grabbing'});
-window.addEventListener('mouseup',e=>{ if(!glDrag) return; const d=glDrag; glDrag=null; glc.style.cursor='grab'; if(d.moved||view!=='3d') return;
+window.addEventListener('mouseup',e=>{ if(!glDrag) return; const d=glDrag; glDrag=null; glc.style.cursor='grab'; if(d.moved||view==='2d') return;
   const r=glc.getBoundingClientRect(); const id=gl3dPick((e.clientX-r.left)*DPR(),(e.clientY-r.top)*DPR());
   if(!e.shiftKey) sel.clear(); if(id){sel.add(id); const it=S.items.find(i=>i.id===id); if(it) showRow(it); toast(id+(it?' · '+it.cls+' · Z '+(+it.z0||it.z||0).toFixed(2)+' → '+(+it.z1||it.z||0).toFixed(2)+' m':''))} renderTable(); gl3dDraw()});
 glc.addEventListener('mousemove',e=>{ if(!glDrag) return; const dx=e.clientX-glDrag.x,dy=e.clientY-glDrag.y; if(Math.abs(dx)+Math.abs(dy)>2) glDrag.moved=true; glDrag.x=e.clientX; glDrag.y=e.clientY;
@@ -62,6 +62,6 @@ glc.addEventListener('mousemove',e=>{ if(!glDrag) return; const dx=e.clientX-glD
     CAM.tx+=(sa*dx-ca*Math.sin(CAM.el)*dy)*s*-1; CAM.ty+=(-ca*dx-sa*Math.sin(CAM.el)*dy)*s*-1; CAM.tz+=Math.cos(CAM.el)*dy*s }
   else { CAM.az-=dx*0.008; CAM.el=Math.max(-0.1,Math.min(1.55,CAM.el+dy*0.008)) } gl3dDraw()});
 glc.addEventListener('wheel',e=>{e.preventDefault();CAM.dist*=e.deltaY<0?1/1.15:1.15;gl3dDraw()},{passive:false});
-function gl3dDrawIfOpen(){ if(view==='3d') gl3dDraw() }
+function gl3dDrawIfOpen(){ if(view!=='2d') gl3dDraw() }
 resize(); init();
 """
