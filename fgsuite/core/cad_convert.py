@@ -29,6 +29,7 @@ import ezdxf
 
 from . import cad as C
 from . import piping as P
+from . import shapes as SH
 from . import surface_graph as SG
 
 ROLES = ("auto", "piping", "equipment", "building", "structure", "annotation", "hide")
@@ -62,6 +63,20 @@ CLS_COLOR = {"pipe": "#1971c2", "valve": "#d7263d", "equipment": "#f08c00", "bui
              "structure": "#868e96", "vessel": "#2f9e44", "slab": "#a9a18c", "pit": "#9c36b5", "roof": "#e8590c",
              "custom": "#7048e8"}
 SURFACE_CLASSES = ("building", "equipment", "structure", "slab", "pit", "roof", "custom")
+KINDS = ("prism", "vcyl", "run", "sphere", "pipe", "valve")
+KIND_HELP = {"prism": "any plan outline extruded from Z0 to Z1 (walls, slabs, skids, steps, pits)",
+             "vcyl": "vertical cylinder (vessel, column, tank, riser)",
+             "run": "pipe / tube along any 3D path: elbows, risers, sloped legs; also horizontal cylinders",
+             "sphere": "sphere (spherical vessel, ball)",
+             "pipe": "straight pipe (centre line + OD)", "valve": "valve / fitting box"}
+
+
+def layer_for(cls: str) -> str:
+    """3D layer of a class: the standard D3D_ layers, or D3D_<CLASS> for any user class name."""
+    if cls in LAYER_3D:
+        return LAYER_3D[cls]
+    name = re.sub(r"[^A-Z0-9_]+", "_", (cls or "custom").upper()).strip("_")[:28] or "CUSTOM"
+    return "D3D_" + name
 MODES = ("solid", "stack", "raise", "hole")
 MODE_HELP = {"solid": "stands on its own (Z0 / Z1 as typed)",
              "stack": "sits ON TOP of the parent surface: Z0 = parent top, follows the parent",
@@ -99,8 +114,8 @@ class Defaults:
 @dataclass
 class Item:
     id: str
-    kind: str            # pipe | valve | prism | vcyl
-    cls: str             # pipe | valve | equipment | building | structure | vessel  (-> 3D layer)
+    kind: str            # prism | vcyl | run | sphere | pipe | valve
+    cls: str             # pipe | valve | equipment | building | structure | vessel | ... or any name (-> 3D layer)
     name: str
     layer: str = ""
     include: bool = True
@@ -129,6 +144,10 @@ class Item:
     src: str = ""            # pick | walk | entity | box | poly | suggest | split ...
     candidate: bool = False  # proposal from "Suggest": not exported until accepted
     closures: list = field(default_factory=list)  # gap-closing segments used by "pick inside" [[x1,y1,x2,y2]]
+    # runs (pipes / tubes along any path): centre line [[x, y, z], ...], bend radius (m, 0 = sharp corners)
+    path: list = field(default_factory=list)
+    bend: float = 0.0
+    group: str = ""          # items of one configuration move / select / hide together
 
     @classmethod
     def from_dict(cls, d):
@@ -149,10 +168,29 @@ class Item:
         if self.kind == "valve":
             return [(self.x - self.lx / 2, self.y - self.ly / 2), (self.x + self.lx / 2, self.y - self.ly / 2),
                     (self.x + self.lx / 2, self.y + self.ly / 2), (self.x - self.lx / 2, self.y + self.ly / 2)]
-        if self.kind == "vcyl":
+        if self.kind in ("vcyl", "sphere"):
             return [(self.x + self.r * math.cos(t / 24 * 2 * math.pi), self.y + self.r * math.sin(t / 24 * 2 * math.pi))
                     for t in range(24)]
+        if self.kind == "run":
+            return SH.run_outline(self.run_path(), self.od)
         return [tuple(p) for p in self.pts]
+
+    def run_path(self):
+        """Centre line of a run with its elbows (filleted when a bend radius is set)."""
+        P = SH.clean_path([(p[0], p[1], p[2] if len(p) > 2 else self.z) for p in self.path])
+        return SH.fillet_path(P, self.bend) if self.bend > 0 else P
+
+    def zrange(self):
+        if self.kind == "run":
+            zs = [p[2] if len(p) > 2 else self.z for p in self.path] or [0.0]
+            return min(zs) - self.od / 2, max(zs) + self.od / 2
+        if self.kind == "sphere":
+            return self.z - self.r, self.z + self.r
+        if self.kind in ("pipe",):
+            return self.z - self.od / 2, self.z + self.od / 2
+        if self.kind == "valve":
+            return self.z - self.lz / 2, self.z + self.lz / 2
+        return self.z0, self.z1
 
 
 @dataclass
@@ -902,6 +940,8 @@ class _W3D:
         self.faces = 0
 
     def face(self, pts, layer):
+        if layer not in self.doc.layers:
+            self.doc.layers.add(layer, color=3)
         if len(pts) == 3:
             pts = (*pts, pts[2])
         self.msp.add_3dface(pts, dxfattribs={"layer": layer})
@@ -934,7 +974,16 @@ def resolve_relations(s: Session) -> list:
             visit(p, depth + 1)
             if it.parent:  # may have been cleared by the cycle guard
                 h = it.z1 - it.z0
-                if it.mode == "stack":
+                if it.kind in ("run", "sphere", "pipe", "valve"):
+                    if it.mode == "stack":  # resting on the parent's top
+                        dz = p.z1 - it.zrange()[0]
+                        if abs(dz) > 1e-6:
+                            move_item(it, 0, 0, dz)
+                    elif it.mode != "solid":
+                        it.mode = "stack"
+                        dz = p.z1 - it.zrange()[0]
+                        move_item(it, 0, 0, dz)
+                elif it.mode == "stack":
                     it.z0 = round(p.z1, 4)
                     it.z1 = round(it.z0 + max(h, 0.0), 4)
                 elif it.mode == "raise":
@@ -977,9 +1026,13 @@ def surface_mesh(s: Session) -> list:
             F.append(tuple((p[0], p[1], z) for p in t))
     for it in items:
         F = []
-        lay = LAYER_3D.get(it.cls, "D3D_CUSTOM")
+        lay = layer_for(it.cls)
         if it.kind == "pipe":
             _cyl_faces((it.x1, it.y1, it.z), (it.x2, it.y2, it.z), it.od / 2, F)
+        elif it.kind == "run":
+            SH.tube_faces(it.run_path(), it.od / 2, F, n=16 if it.od < 0.6 else 24)
+        elif it.kind == "sphere":
+            SH.sphere_faces((it.x, it.y, it.z), it.r, F)
         elif it.kind == "valve":
             r = [(it.x - it.lx / 2, it.y - it.ly / 2), (it.x + it.lx / 2, it.y - it.ly / 2),
                  (it.x + it.lx / 2, it.y + it.ly / 2), (it.x - it.lx / 2, it.y + it.ly / 2)]
@@ -1078,7 +1131,16 @@ def box_rows(s: Session) -> list:
     for it in s.items:
         if not _exported(it):
             continue
-        lay = LAYER_3D.get(it.cls, "D3D_CUSTOM")
+        lay = layer_for(it.cls)
+        if it.kind == "run":
+            rows_run, extra = _run_rows(it, lay)
+            rows += rows_run
+            d3 += extra
+            continue
+        if it.kind == "sphere":
+            d3.append([it.name, "use 3D DXF import", round(it.x, 4), round(it.y, 4), round(it.z - it.r, 4), "", "",
+                       round(it.z + it.r, 4), it.r, round(2 * it.r, 3), lay, "sphere: modelled in the 3D obstructions DXF"])
+            continue
         if it.kind == "vcyl":
             rows.append([it.name, "Cylinder", it.x, it.y, it.z0, "", "", "", it.r, round(it.z1 - it.z0, 3), lay, ""])
         elif it.kind == "pipe":
@@ -1108,6 +1170,77 @@ def box_rows(s: Session) -> list:
         rows.append(["USE 3D DXF IMPORT - these surfaces are not boxes; import the 3D obstructions DXF for them"])
         rows += d3
     return rows
+
+
+def _run_rows(it: Item, lay: str):
+    """CAD Creation rows for a run: vertical legs -> Cylinder, horizontal legs -> Box; sloped legs and the elbows
+    are only in the 3D obstructions DXF (the boxes overlap at the corners, so the obstruction is still covered)."""
+    rows, d3 = [], []
+    r = it.od / 2
+    P = SH.clean_path([(p[0], p[1], p[2] if len(p) > 2 else it.z) for p in it.path])
+    for k, (a, b) in enumerate(zip(P[:-1], P[1:])):
+        nm = f"{it.name}-{k + 1}" if len(P) > 2 else it.name
+        h = math.hypot(b[0] - a[0], b[1] - a[1])
+        dz = b[2] - a[2]
+        if h < 1e-6:
+            rows.append([nm, "Cylinder", round(a[0], 4), round(a[1], 4), round(min(a[2], b[2]), 4), "", "", "",
+                         round(r, 4), round(abs(dz), 3), lay, "vertical leg (riser)"])
+        elif abs(dz) < 1e-6:
+            dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
+            ex, ey = r * math.sqrt(max(0, 1 - (dx / h) ** 2)), r * math.sqrt(max(0, 1 - (dy / h) ** 2))
+            rows.append([nm, "Box", round(min(a[0], b[0]) - ex, 4), round(min(a[1], b[1]) - ey, 4), round(a[2] - r, 4),
+                         round(max(a[0], b[0]) + ex, 4), round(max(a[1], b[1]) + ey, 4), round(a[2] + r, 4), "", "",
+                         lay, "horizontal leg as box"])
+        else:
+            d3.append([nm, "use 3D DXF import", "", "", round(min(a[2], b[2]) - r, 4), "", "", round(max(a[2], b[2]) + r, 4),
+                       round(r, 4), "", lay, "sloped leg: modelled in the 3D obstructions DXF"])
+    return rows, d3
+
+
+def move_item(it: Item, dx: float, dy: float, dz: float = 0.0):
+    """Translate any item in place."""
+    it.x1 += dx; it.x2 += dx; it.y1 += dy; it.y2 += dy  # noqa: E702
+    it.x += dx; it.y += dy  # noqa: E702
+    it.z += dz
+    it.z0 += dz; it.z1 += dz  # noqa: E702
+    it.pts = [[round(p[0] + dx, 4), round(p[1] + dy, 4)] for p in it.pts]
+    it.path = [[round(p[0] + dx, 4), round(p[1] + dy, 4), round((p[2] if len(p) > 2 else 0.0) + dz, 4)] for p in it.path]
+    it.closures = [[c[0] + dx, c[1] + dy, c[2] + dx, c[3] + dy] for c in it.closures]
+    for k in ("x1", "x2", "y1", "y2", "x", "y", "z", "z0", "z1"):
+        setattr(it, k, round(getattr(it, k), 4))
+
+
+def rotate_item(it: Item, deg: float, cx: float, cy: float):
+    """Rotate any item in plan about (cx, cy)."""
+    a = math.radians(deg)
+    c, s_ = math.cos(a), math.sin(a)
+
+    def R(x, y):
+        return (round(cx + (x - cx) * c - (y - cy) * s_, 4), round(cy + (x - cx) * s_ + (y - cy) * c, 4))
+    it.x1, it.y1 = R(it.x1, it.y1)
+    it.x2, it.y2 = R(it.x2, it.y2)
+    it.x, it.y = R(it.x, it.y)
+    it.pts = [list(R(p[0], p[1])) for p in it.pts]
+    it.path = [[*R(p[0], p[1]), p[2] if len(p) > 2 else 0.0] for p in it.path]
+    it.closures = [[*R(q[0], q[1]), *R(q[2], q[3])] for q in it.closures]
+    if it.kind == "valve" and abs(s_) > 0.7:
+        it.lx, it.ly = it.ly, it.lx
+
+
+def convert_item(it: Item, shape: str) -> Item:
+    """Change the shape of an item keeping its plan size and heights (prism / vcyl / hcyl / sphere)."""
+    pts = it.footprint()
+    z0, z1 = it.zrange()
+    d = SH.fit_shape(pts, shape, z0, max(z1 - z0, 0.01))
+    for k in ("pts", "path"):
+        setattr(it, k, [])
+    for k, v in d.items():
+        setattr(it, k, v)
+    if d["kind"] == "run":
+        it.z = d["path"][0][2]
+    if d["kind"] != "prism":
+        it.parent, it.mode = (it.parent, it.mode) if it.mode == "stack" else ("", "solid")
+    return it
 
 
 def overlay_png(s: Session, path: str, title: str = "") -> str:
@@ -1172,10 +1305,11 @@ def export_all(s: Session, out_dir: str) -> dict:
     with open(f("items.csv"), "w", newline="", encoding="utf8") as fh:
         wr = csv.writer(fh)
         wr.writerow(["id", "kind", "class", "name", "layer", "include", "x1", "y1", "x2", "y2", "z", "od", "x", "y",
-                     "r", "z0", "z1", "parent", "mode", "candidate", "note"])
+                     "r", "z0", "z1", "parent", "mode", "group", "candidate", "path", "bend", "note"])
         for it in s.items:
             wr.writerow([it.id, it.kind, it.cls, it.name, it.layer, it.include, it.x1, it.y1, it.x2, it.y2, it.z,
-                         it.od, it.x, it.y, it.r, it.z0, it.z1, it.parent, it.mode, it.candidate, it.note])
+                         it.od, it.x, it.y, it.r, it.z0, it.z1, it.parent, it.mode, it.group, it.candidate,
+                         json.dumps(it.path) if it.path else "", it.bend, it.note])
     res["files"]["csv"] = f("items.csv")
     res["files"]["png"] = overlay_png(s, f("overlay_check.png"))
     res["files"]["session"] = s.save(f("session.json"))
