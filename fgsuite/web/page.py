@@ -16,7 +16,7 @@ header b{font-size:15px;white-space:nowrap}header .sub{color:#c7ced6;font-size:1
 #hdrfile{overflow:hidden;text-overflow:ellipsis;direction:rtl;max-width:40vw}header button{white-space:nowrap}
 header button{background:#3e4c59;color:#fff;border-color:#52606d}header button:hover{border-color:#fff}
 header button.x:hover{background:#c92a2a;border-color:#c92a2a}
-#side{grid-row:2/4;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:6px 10px 30px}
+#side{grid-row:2/4;overflow-y:auto;overflow-x:hidden;background:var(--panel);border-right:1px solid var(--line);padding:6px 10px 30px}
 #main{position:relative;overflow:hidden;background:#fff}
 #bottom{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 canvas{display:block;width:100%;height:100%}
@@ -34,7 +34,7 @@ button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:
 button:hover{border-color:#9aa5b1}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button.b{background:var(--acc2);color:#fff;border-color:var(--acc2)}
 button.on{background:var(--hi);border-color:var(--acc);color:var(--acc);font-weight:600}
 button:disabled{opacity:.45;cursor:default}
-.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{flex:1}.row>button{flex:0 0 auto}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{flex:1;min-width:0}.row>button{flex:0 0 auto}
 .kv{font-size:12px;color:var(--mute)}.kv b{color:var(--ink)}
 .hint{font-size:12px;color:var(--mute);margin:4px 0}
 .ar{direction:rtl;text-align:right;font-size:12.5px;color:#334e68;background:#f0f4f8;border-radius:4px;padding:5px 7px;margin:4px 0}
@@ -77,7 +77,7 @@ a{color:var(--acc2)}
 #closed{display:none;position:fixed;inset:0;background:#1f2933;color:#fff;z-index:20;align-items:center;justify-content:center;font-size:18px;text-align:center}
 </style></head><body>
 <div id="app">
-<header><b>F&G Mapping Suite</b><span class="sub">DXF &rarr; Detect3D (2D + 3D) &middot; local tool &middot; v4.1 (surface tracing)</span><span class="grow"></span>
+<header><b>F&G Mapping Suite</b><span class="sub">DXF &rarr; Detect3D (2D + 3D) &middot; local tool &middot; v5.0</span><span class="grow"></span>
 <span class="sub" id="hdrfile">no drawing</span><button onclick="undo()" title="Undo (Ctrl+Z)">&#8630; Undo</button><button onclick="redo()" title="Redo (Ctrl+Y)">&#8631; Redo</button>
 <button class="x" onclick="closeTool()" title="Save the session and stop the local tool">&#10005; Close tool</button></header>
 
@@ -118,10 +118,14 @@ a{color:var(--acc2)}
    <button data-m="split" onclick="setMode('split')"><b>Split</b><small>cut a surface in two <kbd>S</kbd></small></button>
    <button data-m="level" onclick="setMode('level')"><b>Level from text</b><small>EL / TOS / H= <kbd>L</kbd></small></button>
   </div>
-  <label style="margin-top:8px;font-weight:600;color:var(--ink)">New surfaces</label>
-  <label>Class</label><select id="newcls" onchange="clsDefaults()"></select>
+  <label style="margin-top:8px;font-weight:600;color:var(--ink)">New items</label>
+  <div class="row"><div><label>Shape</label><select id="newshape" title="how the traced outline becomes 3D">
+    <option value="prism">Extrusion (any outline)</option><option value="vcyl">Vertical cylinder</option><option value="hcyl">Horizontal cylinder</option><option value="sphere">Sphere</option><option value="riser">Vertical pipe / riser</option></select></div>
+   <div><label>Class (choose or type any name)</label><input id="newcls" list="clslist" onchange="clsDefaults()" placeholder="equipment"></div></div>
+  <datalist id="clslist"></datalist>
   <div class="row"><div><label>Z0 bottom (m)</label><input type="number" step="0.05" id="newz0" value="0"></div>
    <div><label>Height (m)</label><input type="number" step="0.05" id="newh" value="2.5"></div></div>
+  <p class="hint">The shape is fitted to the traced outline: a cylinder / sphere takes the outline's width as its diameter; a horizontal cylinder lies along the long side. Change it later in the table (shape column).</p>
   <label style="display:flex;gap:6px;align-items:flex-start;color:var(--ink)"><input type="checkbox" id="autorel" checked style="margin-top:2px"> drawn inside another surface &rarr; sits on top of it (a pit &rarr; hole in it)</label>
   <details style="margin-top:6px"><summary class="kv">Trace tolerances</summary>
    <div class="row"><div><label>Snap (mm)</label><input type="number" id="tsnap" step="1" min="0.1"></div><div><label>Close gaps up to (mm)</label><input type="number" id="tgap" step="5" min="0"></div><button onclick="saveTol()" style="margin-top:18px">Apply</button></div>
@@ -135,15 +139,20 @@ a{color:var(--acc2)}
   </details>
  </div></div>
 
- <div class="step" id="st5"><div class="hd" onclick="openStep(5)"><span class="n">5</span>Pipes, valves &amp; leaks<span class="st" id="st5s"></span></div><div class="bd">
-  <div class="ar">الماسورة: انقر على خط الحافة الأولى وبعدين التانية، القطر والمحور بيتحسبوا لوحدهم. أو ارسم المحور بنقرتين واختار المقاس.</div>
+ <div class="step" id="st5"><div class="hd" onclick="openStep(5)"><span class="n">5</span>Piping, valves &amp; leaks<span class="st" id="st5s"></span></div><div class="bd">
+  <div class="ar"><b>Trace pipe</b>: انقر مرة واحدة على أي خط في الماسورة وهي هتتتبع لوحدها كل المسار بالأكواع والمحابس لحد آخرها. <b>Route</b>: ارسم أي مسار بنفسك (أفقي ورأسي). المقاس والقطر بيتقروا من الرسمة.</div>
   <div class="big">
+   <button data-m="tpipe" onclick="setMode('tpipe')"><b>Trace pipe</b><small>one click, follows elbows <kbd>T</kbd></small></button>
+   <button data-m="route" onclick="setMode('route')"><b>Route</b><small>any path, risers <kbd>R</kbd></small></button>
+   <button data-m="cline" onclick="setMode('cline')"><b>Centre line</b><small>single-line pipe <kbd>K</kbd></small></button>
    <button data-m="pipe2e" onclick="setMode('pipe2e')"><b>Pipe by edges</b><small>click both edge lines</small></button>
-   <button data-m="pipe" onclick="setMode('pipe')"><b>Pipe by centreline</b><small>start + end</small></button>
    <button data-m="valve" onclick="setMode('valve')"><b>Valve</b><small>click on a pipe</small></button>
    <button data-m="leak" onclick="setMode('leak')"><b>Leak source</b><small>click on a pipe</small></button>
   </div>
-  <div class="row"><div><label>Size (centreline tool)</label><select id="newnps"></select></div><div><label>CL elevation (m)</label><input type="number" step="0.01" id="newcl" value="1.0"></div></div>
+  <div class="row"><div><label>Size (Route / Centre line)</label><select id="newnps"></select></div><div><label>CL elevation (m)</label><input type="number" step="0.01" id="newcl" value="1.0"></div></div>
+  <div class="row"><div><label>Elbows (Route)</label><select id="newbend"><option value="0">sharp corners</option><option value="1">R = 1 D (short)</option><option value="1.5" selected>R = 1.5 D (long)</option><option value="3">R = 3 D</option><option value="5">R = 5 D (bend)</option></select></div>
+   <div><label>&nbsp;</label><label style="display:flex;gap:5px;align-items:center;color:var(--ink);margin:0"><input type="checkbox" id="gapleaks" checked> valves / flanges found by Trace &rarr; leak proposals</label></div></div>
+  <p class="hint">Vertical legs: in Route type <kbd>z</kbd> + level (e.g. <kbd>z4.5</kbd>). Risers drawn as circles: Shape = "Vertical pipe / riser" + Closed entity. Several pipes / a rack = select them and <b>Group</b> (<kbd>Ctrl+G</kbd>).</p>
   <p class="hint">Z from a drawing text: select pipes, then <b>Level from text</b> and click the text (CL EL / B.O.P / T.O.P).</p>
  </div></div>
 
@@ -165,7 +174,10 @@ a{color:var(--acc2)}
  <div id="viewtabs"><button id="vt2" class="on" onclick="setView('2d')">Plan (2D)</button><button id="vt3" onclick="setView('3d')">3D view</button></div>
  <div id="tools">
   <button data-m="pan" onclick="setMode('pan')" title="Drag to pan, wheel to zoom (Esc)">&#9995; Pan <kbd>Esc</kbd></button>
-  <button data-m="select" onclick="setMode('select')" title="Click / drag a box; Shift adds">&#11016; Select <kbd>V</kbd></button>
+  <button data-m="select" onclick="setMode('select')" title="Click; drag left-to-right = inside, right-to-left = touched; Shift/Ctrl add">&#11016; Select <kbd>V</kbd></button>
+  <button data-m="move" onclick="setMode('move')">&#10021; Move <kbd>M</kbd></button>
+  <button data-m="copy" onclick="setMode('copy')">&#10697; Copy <kbd>C</kbd></button>
+  <button data-m="rotate" onclick="setMode('rotate')">&#10227; Rotate <kbd>O</kbd></button>
   <div class="sep"></div>
   <button data-m="pick" onclick="setMode('pick')">Pick inside <kbd>P</kbd></button>
   <button data-m="walk" onclick="setMode('walk')">Walk edge <kbd>W</kbd></button>
@@ -174,9 +186,10 @@ a{color:var(--acc2)}
   <button data-m="split" onclick="setMode('split')">Split <kbd>S</kbd></button>
   <button data-m="level" onclick="setMode('level')">Level text <kbd>L</kbd></button>
   <div class="sep"></div>
-  <button data-m="pipe2e" onclick="setMode('pipe2e')">Pipe (edges)</button>
+  <button data-m="tpipe" onclick="setMode('tpipe')">Trace pipe <kbd>T</kbd></button>
+  <button data-m="route" onclick="setMode('route')">Route <kbd>R</kbd></button>
   <button data-m="leak" onclick="setMode('leak')">Leak</button>
-  <button data-m="measure" onclick="setMode('measure')">Measure <kbd>M</kbd></button>
+  <button data-m="measure" onclick="setMode('measure')">Measure <kbd>D</kbd></button>
   <div class="sep"></div>
   <button onclick="fit()">Fit view <kbd>F</kbd></button>
   <label><input type="checkbox" id="snap" checked> Snap</label>

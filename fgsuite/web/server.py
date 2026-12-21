@@ -73,7 +73,8 @@ class State:
                 "roles_all": K.ROLES, "role_help": K.ROLE_HELP, "units_all": list(K.C.UNITS),
                 "items": [self.item_json(it) for it in s.items], "leaks": [asdict(l) for l in s.leaks],
                 "zones": s.zones, "last_export": self.last_export, "classes": K.SURFACE_CLASSES, "modes": K.MODES,
-                "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR}
+                "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR, "kinds": K.KINDS, "kind_help": K.KIND_HELP,
+                "version": TOOL_VERSION}
 
     def default_out(self):
         return os.path.join(self.workdir, (self.s.name if self.s else "drawing") + "_Detect3D")
@@ -240,6 +241,27 @@ def make_handler(st: State):
                             r["nps"] = nps or f"OD {r['od']:.3f} m"
                             r["od_nps"] = od or r["od"]
                         return self._json({"pipe": r})
+                    elif u.path == "/api/trace/pipe":
+                        g = st.trace_graph(purpose="snap")
+                        r = K.SH.trace_pipe(g, float(d["x"]), float(d["y"]), float(d["r"]))
+                        if "od" in r:
+                            od, nps = K.P._match_od(r["od"])
+                            r["nps"] = nps or f"OD {r['od'] * 1000:.0f} mm"
+                            r["od_nps"] = od or r["od"]
+                        return self._json({"pipe": r})
+                    elif u.path == "/api/trace/centreline":
+                        g = st.trace_graph(purpose="snap")
+                        return self._json({"line": K.SH.centreline_chain(g, float(d["x"]), float(d["y"]), float(d["r"]),
+                                                                          bool(d.get("through_tees", True)))})
+                    elif u.path == "/api/fit":
+                        return self._json({"item": K.SH.fit_shape([tuple(p) for p in d["pts"]], d["shape"],
+                                                                  float(d["z0"]), float(d["h"]))})
+                    elif u.path == "/api/items/convert":
+                        ids = set(d.get("ids", []))
+                        for it in s.items:
+                            if it.id in ids and it.kind in ("prism", "vcyl", "sphere", "run"):
+                                K.convert_item(it, d["shape"])
+                        K.resolve_relations(s)
                     elif u.path == "/api/trace/entity":
                         return self._json({"entity": K.pick_entity(s, float(d["x"]), float(d["y"]), float(d["r"]))})
                     elif u.path == "/api/text_at":
@@ -298,7 +320,7 @@ def make_handler(st: State):
     return H
 
 
-TOOL_VERSION = "4.1"
+TOOL_VERSION = "5.0"
 
 
 class _Server(ThreadingHTTPServer):

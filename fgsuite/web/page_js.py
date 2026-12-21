@@ -6,11 +6,13 @@ const DPR=()=>window.devicePixelRatio||1;
 const ROLE_COL={auto:'#7d8a96',piping:'#4dabf7',equipment:'#ffa94d',building:'#343a40',structure:'#adb5bd',annotation:'#d0d5da',hide:'#ffffff'};
 const NPS={'1/2"':0.0213,'3/4"':0.0267,'1"':0.0334,'1-1/2"':0.0483,'2"':0.0603,'3"':0.0889,'4"':0.1143,'6"':0.1683,'8"':0.2191,'10"':0.2731,'12"':0.3239,'14"':0.3556,'16"':0.4064,'18"':0.4572,'20"':0.508,'24"':0.6096,'30"':0.762,'36"':0.9144};
 const PRE={building:'BLD',equipment:'EQ',structure:'ST',slab:'SL',pit:'PIT',roof:'RF',custom:'CU',vessel:'VS',pipe:'P',valve:'V'};
+const SHAPE_LBL={prism:'extrusion (any outline)',vcyl:'vertical cylinder',hcyl:'horizontal cylinder',sphere:'sphere',riser:'vertical pipe / riser'};
 const MODE_LBL={solid:'-',stack:'on top of',raise:'step of',hole:'hole in'};
-const SNAP_MODES=['window','origin','walk','box','split','pipe','measure','pipe2e'];
+const SNAP_MODES=['window','origin','walk','box','split','pipe','measure','pipe2e','route','move','copy','rotate'];
 let S=null,G=null,TX=[],V={cx:0,cy:0,k:1},mode='pan',view='2d',sel=new Set(),drag=null,mouse=null,curTab='surf',geoBB=null,saveT=null;
 let draft=[],batches=[],hover=null,snapRes=null,chainsPv=null,chainIdx=0,pipeP1=null,splitT=null,graph=null,graphBusy=null,justDragged=false,CLS_COL={};
 let UNDO=[],REDO=[];
+let route=[],xform=null,lastRow=null;
 const cv=$('cv'),ctx=cv.getContext('2d');
 
 function toast(t,err){const e=$('toast');e.textContent=t;e.className=err?'err':'';e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',err?9000:3500)}
@@ -43,7 +45,7 @@ async function clearWindow(){ invalidateGraph(); setState(await api('/api/window
 async function loadSession(){ undoReset(); invalidateGraph(); setState(await api('/api/session/load',{path:$('sesspath').value})); await loadGeo(true); openStep(4)}
 async function saveTol(){ const sn=+$('tsnap').value/1000, gp=+$('tgap').value/1000; if(!(sn>0)) return toast('Snap must be > 0',true);
   invalidateGraph(); setState(await api('/api/settings',{defaults:{trace_snap:sn,trace_gap:gp,trace_ignore_piping:$('tpipe').checked?1:0}})); await ensureGraph(); toast('Trace graph rebuilt')}
-function clsDefaults(){ const c=$('newcls').value, d=S?S.defaults:{}; const h={equipment:d.equipment_h,building:d.building_h,structure:d.structure_h,slab:d.slab_h,pit:d.pit_depth,roof:d.roof_h,custom:d.custom_h}[c];
+function clsDefaults(){ const c=$('newcls').value.trim(), d=S?S.defaults:{}; const h={equipment:d.equipment_h,building:d.building_h,structure:d.structure_h,slab:d.slab_h,pit:d.pit_depth,roof:d.roof_h,custom:d.custom_h}[c];
   if(h!==undefined){$('newh').value=(+h).toFixed(2)} $('newz0').value=c==='pit'?(-(+h||1)).toFixed(2):'0'}
 function refreshSide(){
   if(!S||!S.open){ $('info').innerHTML='Work folder: <b>'+(S?S.workdir:'')+'</b>'; return}
@@ -53,13 +55,13 @@ function refreshSide(){
   $('rot').value=S.settings.rot_deg||0; $('unitsWhy').textContent=i.units_reason;
   const w=S.settings.window; $('frame').innerHTML=`Origin (drawing units): <b>${(+S.settings.origin_x).toFixed(1)}, ${(+S.settings.origin_y).toFixed(1)}</b><br>Window: <b>${w&&w.length?w.map(v=>(+v).toFixed(0)).join(', '):'whole drawing'}</b>`;
   const lay=Object.keys(S.roles).sort(); $('layers').innerHTML=lay.map(l=>`<tr><td title="${esc(l)}"><span class="dot" style="background:${ROLE_COL[S.roles[l]]}"></span>${esc(l)}</td><td>${S.info.layers[l]||''}</td><td><select data-layer="${esc(l)}" onchange="setRole(this.dataset.layer,this.value)">${S.roles_all.map(r=>`<option ${r==S.roles[l]?'selected':''}>${r}</option>`).join('')}</select></td></tr>`).join('');
-  if(!$('newcls').options.length){ $('newcls').innerHTML=S.classes.map(c=>`<option ${c==='equipment'?'selected':''}>${c}</option>`).join(''); clsDefaults()}
+  { const all=[...new Set([...(S.classes||[]),'vessel','pipe',...S.items.map(i=>i.cls)])]; $('clslist').innerHTML=all.map(c=>`<option value="${esc(c)}">`).join(''); if(!$('newcls').value){$('newcls').value='equipment';clsDefaults()} }
   for(const k of ['pipe_cl_z','min_vessel_r']){const e=$('df_'+k); if(e&&document.activeElement!==e) e.value=S.defaults[k]}
   if(document.activeElement!==$('tsnap')) $('tsnap').value=(S.defaults.trace_snap*1000).toFixed(1);
   if(document.activeElement!==$('tgap')) $('tgap').value=(S.defaults.trace_gap*1000).toFixed(0);
   $('tpipe').checked=(S.defaults.trace_ignore_piping===undefined?1:+S.defaults.trace_ignore_piping)>=0.5;
   $('outdir').value=S.out_dir||'';
-  const surf=S.items.filter(x=>isSurf(x)&&!x.candidate), pipes=S.items.filter(x=>(x.kind==='pipe'||x.kind==='valve')&&!x.candidate), cand=S.items.filter(x=>x.candidate);
+  const surf=S.items.filter(x=>isSurf(x)&&!x.candidate), pipes=S.items.filter(x=>isPipe(x)&&!x.candidate), cand=S.items.filter(x=>x.candidate);
   $('counts').textContent=`${surf.filter(x=>x.include).length} surfaces · ${pipes.filter(x=>x.include).length} pipes/valves · ${S.leaks.filter(l=>l.confirmed).length} leaks · ${cand.length} candidates`;
   $('tb_cand').textContent=`Candidates${cand.length?' ('+cand.length+')':''}`;
   const done=(n,ok,txt)=>{$('st'+n).classList.toggle('done',!!ok);$('st'+n+'s').textContent=txt||''};
@@ -93,8 +95,15 @@ function fit(){ if(!geoBB) return; let [x0,y0,x1,y1]=geoBB; if(G&&G.window){cons
   V.cx=(x0+x1)/2;V.cy=(y0+y1)/2;V.k=Math.min(W()/((x1-x0)||1),H()/((y1-y0)||1))*0.92;draw()}
 function setView(v){view=v; $('vt2').classList.toggle('on',v==='2d'); $('vt3').classList.toggle('on',v==='3d'); cv.style.display=v==='2d'?'block':'none'; $('gl').style.display=v==='3d'?'block':'none';
   $('tools').style.display=v==='2d'?'flex':'none'; if(v==='3d'){openStep(6); gl3dShow()} else draw(); setGuide()}
-const isSurf=it=>it.kind==='prism'||it.kind==='vcyl';
-function colOf(it){return it.color||CLS_COL[it.cls]||'#7048e8'}
+const isSurf=it=>it.kind==='prism'||it.kind==='vcyl'||it.kind==='sphere'||(it.kind==='run'&&it.cls!=='pipe');
+const isPipe=it=>it.kind==='pipe'||it.kind==='valve'||(it.kind==='run'&&it.cls==='pipe');
+function zr(it){ if(it.kind==='run'){const zs=(it.path||[]).map(p=>p.length>2?p[2]:it.z);return [Math.min(...zs)-it.od/2,Math.max(...zs)+it.od/2]}
+  if(it.kind==='sphere') return [it.z-it.r,it.z+it.r]; if(it.kind==='pipe') return [it.z-it.od/2,it.z+it.od/2]; if(it.kind==='valve') return [it.z-it.lz/2,it.z+it.lz/2]; return [it.z0,it.z1]}
+function shapeOf(it){ if(it.kind==='run') return it.path.length===2&&Math.abs(it.path[0][2]-it.path[1][2])<1e-6&&it.cls!=='pipe'?'hcyl':'run'; return it.kind}
+function runLen(it){let L=0;const P=it.path||[];for(let i=1;i<P.length;i++)L+=Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1],(P[i][2]||0)-(P[i-1][2]||0));return L}
+function hashCol(t){let h=0;for(const c of String(t))h=(h*31+c.charCodeAt(0))>>>0;return 'hsl('+(h%360)+',55%,45%)'}
+function colOf(it){return it.color||CLS_COL[it.cls]||toHex(hashCol(it.cls))}
+function toHex(c){const d=document.createElement('canvas').getContext('2d');d.fillStyle=c;return d.fillStyle}
 function areaOf(p){let a=0;for(let i=0,j=p.length-1;i<p.length;j=i++)a+=(p[j][0]*p[i][1]-p[i][0]*p[j][1]);return a/2}
 function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#fff'; ctx.fillRect(0,0,W(),H()); if(!G||!S||view!=='2d') return; const d=DPR();
   const roleOf=li=>S.roles[G.layers[li]]||'auto'; const byRole={};
@@ -114,13 +123,17 @@ function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#fff'; ctx.fillRe
     else if(!it.include){ctx.setLineDash([4,4]);ctx.strokeStyle='#adb5bd';ctx.lineWidth=1*d;ctx.stroke();ctx.setLineDash([])}
     else{ctx.fillStyle=c+(it.mode==='hole'?'33':'55');ctx.fill();if(it.mode==='hole')ctx.setLineDash([6,3]);ctx.strokeStyle=c;ctx.lineWidth=1.3*d;ctx.stroke();ctx.setLineDash([])}
     if(sel.has(it.id)){ctx.strokeStyle='#000';ctx.lineWidth=2.6*d;ctx.stroke()}
+    if(it.kind==='run'&&it.path.length>1){ctx.strokeStyle=sel.has(it.id)?'#000':'#ffffffcc';ctx.lineWidth=1*d;ctx.setLineDash([6,3,1,3]);poly(it.path,false);ctx.stroke();ctx.setLineDash([]);
+      for(let i=1;i<it.path.length;i++){const a=it.path[i-1],b=it.path[i];if(Math.hypot(b[0]-a[0],b[1]-a[1])<1e-6&&Math.abs(b[2]-a[2])>1e-6){ctx.beginPath();ctx.arc(sx(b[0]),sy(b[1]),Math.max(4*d,it.od/2*V.k),0,7);ctx.strokeStyle='#0b7285';ctx.lineWidth=2*d;ctx.stroke()}}}
+    if(it.group&&sel.has(it.id)){}
     for(const q of it.closures||[]){ctx.strokeStyle='#e64980';ctx.lineWidth=3*d;ctx.beginPath();ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]));ctx.stroke()}
     if(isSurf(it)&&(it.include||it.candidate)){ const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]); const wpx=(Math.max(...xs)-Math.min(...xs))*V.k, hpx=(Math.max(...ys)-Math.min(...ys))*V.k;
       if(wpx>60*d&&hpx>22*d){ const cx=xs.reduce((a,b)=>a+b)/xs.length, cy=ys.reduce((a,b)=>a+b)/ys.length; ctx.fillStyle='#1f2933'; ctx.textAlign='center';
         ctx.fillText(it.name,sx(cx),sy(cy)-2*d); ctx.fillStyle='#52606d'; ctx.fillText((it.mode==='hole'?'bottom ':'top ')+(it.mode==='hole'?it.z0:it.z1).toFixed(2)+' m',sx(cx),sy(cy)+11*d); ctx.textAlign='left'}}}
   if(graph&&['pick','walk'].includes(mode)){ctx.strokeStyle='#e64980';ctx.lineWidth=2.5*d;ctx.beginPath();for(const q of graph.closures){ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]))}ctx.stroke()}
-  for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),c=l.confirmed?'#c92a2a':'#f08c00';ctx.beginPath();ctx.arc(x,y,5*d,0,7);
-    ctx.strokeStyle=c;ctx.lineWidth=1.8*d;ctx.stroke();if(l.confirmed){ctx.fillStyle=c;ctx.fill()}ctx.fillStyle=c;ctx.fillText(l.tag,x+7*d,y-6*d)}
+  const lblLeak=S.leaks.length<12||V.k>60*d;
+  for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),c=l.confirmed?'#c92a2a':'#f08c00';ctx.beginPath();ctx.arc(x,y,(l.confirmed?5:3.5)*d,0,7);
+    ctx.strokeStyle=c;ctx.lineWidth=1.8*d;ctx.stroke();if(l.confirmed){ctx.fillStyle=c;ctx.fill()} if(l.confirmed||lblLeak){ctx.fillStyle=c;ctx.fillText(l.tag,x+7*d,y-6*d)}}
   ctx.strokeStyle='#c92a2a';ctx.lineWidth=1.5*d;const ox=sx(0),oy=sy(0),dd=12*d;ctx.beginPath();ctx.moveTo(ox-dd,oy);ctx.lineTo(ox+dd,oy);ctx.moveTo(ox,oy-dd);ctx.lineTo(ox,oy+dd);ctx.stroke();ctx.fillStyle='#c92a2a';ctx.fillText('0,0',ox+4,oy+14*d);
   // tool feedback
   if(mode==='pick'&&hover){poly(hover.pts,true);ctx.fillStyle='rgba(232,89,12,.22)';ctx.fill();ctx.strokeStyle='#e8590c';ctx.lineWidth=2*d;ctx.stroke();
@@ -128,7 +141,15 @@ function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#fff'; ctx.fillRe
   if(splitT){const it=S.items.find(i=>i.id===splitT);if(it){poly(it.fp,true);ctx.strokeStyle='#1864ab';ctx.lineWidth=3*d;ctx.stroke()}}
   const cur=curPt();
   ctx.strokeStyle='#e8590c';ctx.lineWidth=1.6*d;
-  if(drag&&drag.rect&&cur){ctx.setLineDash([6,4]);const a=drag.w,b=cur;poly([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]],true);ctx.stroke();ctx.setLineDash([])}
+  if(drag&&drag.rect&&cur){const a=drag.w,b=cur,cross=mode==='select'&&b[0]<a[0];poly([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]],true);
+    if(mode==='select'){ctx.fillStyle=cross?'rgba(47,158,68,.10)':'rgba(24,100,171,.10)';ctx.fill();ctx.strokeStyle=cross?'#2f9e44':'#1864ab'} if(cross||mode!=='select')ctx.setLineDash([6,4]);ctx.stroke();ctx.setLineDash([])}
+  if(route.length){ctx.strokeStyle='#1971c2';ctx.lineWidth=2.5*d;poly(route,false);ctx.stroke(); if(cur&&!drag){ctx.setLineDash([6,4]);const a=route[route.length-1];ctx.beginPath();ctx.moveTo(sx(a[0]),sy(a[1]));ctx.lineTo(sx(cur[0]),sy(cur[1]));ctx.stroke();ctx.setLineDash([]);
+      const L=Math.hypot(cur[0]-a[0],cur[1]-a[1]),ang=Math.atan2(cur[1]-a[1],cur[0]-a[0])*180/Math.PI;ctx.fillStyle='#1971c2';ctx.fillText(L.toFixed(3)+' m  '+ang.toFixed(1)+'°  Z '+a[2].toFixed(2),sx(cur[0])+10*d,sy(cur[1])+18*d)}
+    for(let i=0;i<route.length;i++){const p=route[i];ctx.fillStyle='#1971c2';ctx.fillRect(sx(p[0])-3*d,sy(p[1])-3*d,6*d,6*d); if(i&&Math.abs(p[2]-route[i-1][2])>1e-6){ctx.fillText('↕ '+route[i-1][2].toFixed(2)+'→'+p[2].toFixed(2),sx(p[0])+8*d,sy(p[1])-8*d)}}}
+  if(xform&&xform.base&&cur&&!drag){ const b=xform.base; ctx.strokeStyle='#e8590c';ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(sx(b[0]),sy(b[1]));ctx.lineTo(sx(cur[0]),sy(cur[1]));ctx.stroke();ctx.setLineDash([]);
+    const ang=xform.kind==='rotate'?(xform.ref?Math.atan2(cur[1]-b[1],cur[0]-b[0])-Math.atan2(xform.ref[1]-b[1],xform.ref[0]-b[0]):0):0, dx=cur[0]-b[0],dy=cur[1]-b[1];
+    if(xform.kind!=='rotate'||xform.ref){ ctx.strokeStyle='#e8590c';ctx.lineWidth=1.5*d; for(const it of selItems()){ poly(it.fp.map(p=>xform.kind==='rotate'?rotP(p,b,ang):[p[0]+dx,p[1]+dy]),true); ctx.stroke() }
+      ctx.fillStyle='#e8590c'; ctx.fillText(xform.kind==='rotate'?(ang*180/Math.PI).toFixed(1)+'°':`dx ${dx.toFixed(3)}  dy ${dy.toFixed(3)} m`,sx(cur[0])+10*d,sy(cur[1])+18*d)}}
   if(draft.length){ poly(draft,false); ctx.stroke(); if(cur&&!drag){ctx.setLineDash([6,4]);const a=draft[draft.length-1];ctx.beginPath();ctx.moveTo(sx(a[0]),sy(a[1]));ctx.lineTo(sx(cur[0]),sy(cur[1]));ctx.stroke();ctx.setLineDash([]);
       const L=Math.hypot(cur[0]-a[0],cur[1]-a[1]),ang=Math.atan2(cur[1]-a[1],cur[0]-a[0])*180/Math.PI; ctx.fillStyle='#e8590c'; ctx.fillText(L.toFixed(3)+' m  '+ang.toFixed(1)+'°',sx(cur[0])+10*d,sy(cur[1])+18*d)}
     for(const p of draft){ctx.fillStyle='#e8590c';ctx.fillRect(sx(p[0])-2.5*d,sy(p[1])-2.5*d,5*d,5*d)}
@@ -162,19 +183,20 @@ function requestPick(w){ if(!graph) return; pickWant=w; if(pickBusy) return; pic
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 cv.addEventListener('wheel',e=>{e.preventDefault();const w=evW(e),f=e.deltaY<0?1.2:1/1.2;V.k*=f;const w2=evW(e);V.cx+=w[0]-w2[0];V.cy+=w[1]-w2[1];draw()},{passive:false});
 cv.addEventListener('mousedown',e=>{ hidePopup(); const w=evW(e); justDragged=false;
-  if(e.button===1||e.button===2||mode==='pan'){drag={pan:true,x:e.clientX,y:e.clientY,cx:V.cx,cy:V.cy};cv.style.cursor='grabbing';return}
-  if(['window','box','select'].includes(mode)) drag={rect:true,w:(mode==='select'?w:(curPt()||w)),shift:e.shiftKey,x:e.clientX,y:e.clientY}});
+  if(e.button===1||e.button===2||mode==='pan'){drag={pan:true,x:e.clientX,y:e.clientY,cx:V.cx,cy:V.cy,w,shift:e.shiftKey||e.ctrlKey,alt:e.altKey};cv.style.cursor='grabbing';return}
+  if(['window','box','select'].includes(mode)) drag={rect:true,w:(mode==='select'?w:(curPt()||w)),shift:e.shiftKey||e.ctrlKey,alt:e.altKey,x:e.clientX,y:e.clientY}});
 cv.addEventListener('mousemove',e=>{ const w=evW(e); mouse=w;
   if(drag&&drag.pan){V.cx=drag.cx-(e.clientX-drag.x)*DPR()/V.k;V.cy=drag.cy+(e.clientY-drag.y)*DPR()/V.k;if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)>3)justDragged=true;draw();return}
   if(SNAP_MODES.includes(mode)) requestSnap(w); else snapRes=null;
   if(mode==='pick') requestPick(w);
   if(mode!=='pick'){const c=curPt();$('status').textContent=`X ${c[0].toFixed(3)}  Y ${c[1].toFixed(3)} m`+(snapRes&&SNAP_MODES.includes(mode)&&$('snap').checked?'  ·  snap: '+snapRes.kind:'')}
   draw()});
-cv.addEventListener('mouseup',async e=>{ if(!drag) return; const d=drag; drag=null; cv.style.cursor=mode==='pan'?'grab':'crosshair'; if(d.pan) return;
+cv.addEventListener('mouseup',async e=>{ if(!drag) return; const d=drag; drag=null; cv.style.cursor=mode==='pan'?'grab':'crosshair';
+  if(d.pan){ if(mode==='pan'&&e.button===0&&!justDragged){ if(!d.shift) sel.clear(); pickAt(d.w,true,d.alt); renderTable(); draw()} return}
   const a=d.w,b=curPt()||a; const small=Math.abs(a[0]-b[0])*V.k<5&&Math.abs(a[1]-b[1])*V.k<5; if(!small) justDragged=true;
   if(mode==='window'&&!small){invalidateGraph();setState(await api('/api/window',{x0:a[0],y0:a[1],x1:b[0],y1:b[1]}));await loadGeo(false);toast('Window set - now pick the origin');setMode('origin')}
   else if(mode==='box'&&!small){addSurface([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]],{src:'box'})}
-  else if(mode==='select'){ if(!d.shift) sel.clear(); if(small) pickAt(b,true); else rectSel(a,b); renderTable(); draw()} });
+  else if(mode==='select'){ if(!d.shift) sel.clear(); if(small) pickAt(b,true,d.alt); else rectSel(a,b,d.alt); renderTable(); draw()} });
 cv.addEventListener('click',async e=>{ if(justDragged){justDragged=false;return} if(e.button!==0) return; const w=curPt()||evW(e), raw=evW(e);
   if(mode==='origin'){ if(S.items.length&&!confirm('Set local (0,0) here? Existing items move with the drawing.'))return; invalidateGraph(); setState(await api('/api/origin',{x:w[0],y:w[1]}));await loadGeo(true);toast('Origin set - now trace the surfaces');openStep(4);setMode('pick')}
   else if(mode==='pick') await pickClick(raw);
@@ -185,13 +207,23 @@ cv.addEventListener('click',async e=>{ if(justDragged){justDragged=false;return}
   else if(mode==='leak') addLeak(raw);
   else if(mode==='valve') addValve(raw);
   else if(mode==='pipe2e') await pipe2eClick(raw);
+  else if(mode==='tpipe') await tracePipeClick(raw);
+  else if(mode==='cline') await centrelineClick(raw);
+  else if(mode==='route') routeClick(w);
+  else if(mode==='move'||mode==='copy'||mode==='rotate') xformClick(w);
   else if(mode==='pipe'||mode==='measure'){ if(!draft.length){draft=[w]} else { const a=draft[0]; draft=[]; if(mode==='pipe') addPipe(a,w); else toast('Distance '+Math.hypot(w[0]-a[0],w[1]-a[1]).toFixed(3)+' m  (dx '+(w[0]-a[0]).toFixed(3)+', dy '+(w[1]-a[1]).toFixed(3)+')')} draw()} });
-cv.addEventListener('dblclick',e=>{ if(mode==='walk'&&draft.length>=3){ finishWalk() } });
+cv.addEventListener('dblclick',e=>{ if(mode==='walk'&&draft.length>=3){ finishWalk() } else if(mode==='route'&&route.length>=2){ finishRoute() } });
 
 // ---------------------------------------------------------------- tools
 const GUIDE={
  pan:'Drag to pan, wheel to zoom. Choose a tool on the left: <b>Pick inside</b> is the fastest way to trace a surface.',
- select:'Click a surface (or drag a box) to select it; <kbd>Shift</kbd> adds. Edit heights in the table below. <kbd>Delete</kbd> removes.',
+ select:'Click an item (whole group; <kbd>Alt</kbd> = one item). Drag <b>left→right</b> = items fully inside, <b>right→left</b> = items touched. <kbd>Shift</kbd>/<kbd>Ctrl</kbd> add/remove · <kbd>Ctrl+A</kbd> all · <kbd>Ctrl+G</kbd> group · <kbd>M</kbd> move · <kbd>C</kbd> copy · <kbd>O</kbd> rotate · <kbd>Delete</kbd>.',
+ tpipe:'<b>Click any line of a pipe</b> (edge or centre line): the whole run is followed through elbows, valves and flanges up to its ends / the header. Size and OD are read from the drawing. Z = "CL elevation".',
+ cline:'Click a single-line pipe (centre line): it is followed up to the next branch (straight on through tees). Size from the "Size" list.',
+ route:'Click the bends of the pipe route. Type <kbd>2.5</kbd> or <kbd>2.5&lt;90</kbd> for a leg, <kbd>Z</kbd> then a level (e.g. <kbd>z4.5</kbd>) for a vertical leg (riser / drop). <kbd>Enter</kbd> or double-click = finish, <kbd>Backspace</kbd> = undo a point.',
+ move:'Select items first. Click the <b>base point</b>, then the <b>target</b> (snap works), or type <kbd>dx,dy</kbd> / <kbd>dx,dy,dz</kbd> and <kbd>Enter</kbd>.',
+ copy:'Select items first. Click the <b>base point</b>, then each <b>target</b> (several copies); type <kbd>dx,dy[,dz]</kbd> for an exact offset. <kbd>Esc</kbd> ends.',
+ rotate:'Select items first. Click the <b>centre</b>, then type the angle (degrees, counter-clockwise) and <kbd>Enter</kbd> - or click a reference point and the target point.',
  window:'Drag a rectangle around the study area (only this part is used).',
  origin:'Click the local (0,0) point - e.g. the SW corner of the fence (snap helps).',
  pick:'Move inside an area: the outline lights up. <b>Click</b> to add it as a surface. Magenta = a small gap that was closed. <kbd>Esc</kbd> stops.',
@@ -204,34 +236,51 @@ const GUIDE={
  pipe:'Click the start, then the end of the centre line (size from the "Size" list).',
  valve:'Click on a pipe where the valve is.',
  leak:'Click on a pipe at the leak point (it takes the pipe elevation).',
- measure:'Click two points.'};
+ measure:'Click two points (<kbd>D</kbd>).'};
 function guide(h){$('guide').innerHTML=h}
 function setGuide(){ if(view==='3d') return guide('3D: left-drag rotate · right-drag pan · wheel zoom · click a solid to select it.'); if(!S||!S.open) return guide('Open a DXF to start.');
-  let g=GUIDE[mode]||''; if(mode==='split'&&splitT) g='Now click two points of the cut line across <b>'+esc(splitT)+'</b>.'; if(mode==='pipe2e'&&pipeP1) g='Now click the <b>second</b> edge line.'; guide(g)}
-async function setMode(m){ mode=m; draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;hover=null;hideTyped();hidePopup();
+  let g=GUIDE[mode]||''; if(mode==='split'&&splitT) g='Now click two points of the cut line across <b>'+esc(splitT)+'</b>.'; if(mode==='pipe2e'&&pipeP1) g='Now click the <b>second</b> edge line.';
+  if(xform&&xform.base) g=xform.kind==='rotate'?(xform.ref?'Click the target direction (or type the angle).':'Type the angle and <kbd>Enter</kbd>, or click a reference point.'):'Click the target point (or type <kbd>dx,dy[,dz]</kbd>).';
+  if(['move','copy','rotate'].includes(mode)&&!sel.size) g='<b>Select items first</b> (click / drag with <kbd>V</kbd>), then press '+mode[0].toUpperCase()+'.'; guide(g)}
+async function setMode(m){ if(['move','copy','rotate'].includes(m)&&!sel.size){toast('Select items first (V), then '+m,true);m='select'} mode=m; draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;hover=null;route=[];xform=null;hideTyped();hidePopup();
   document.querySelectorAll('button[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m)); cv.style.cursor=m==='pan'?'grab':'crosshair';
   if(view!=='2d'&&m!=='pan') setView('2d');
   setGuide(); draw();
-  if(S&&S.open&&(SNAP_MODES.includes(m)||['pick','entity'].includes(m))&&m!=='window'){ try{await ensureGraph()}catch(e){} }}
+  if(S&&S.open&&(SNAP_MODES.includes(m)||['pick','entity','tpipe','cline'].includes(m))&&m!=='window'){ try{await ensureGraph()}catch(e){} }}
 document.addEventListener('keydown',e=>{ const tag=e.target.tagName; if(tag==='INPUT'&&e.target.id!=='typedin'||tag==='SELECT'||tag==='TEXTAREA') return;
   if(e.target.id==='typedin'){ if(e.key==='Enter'){applyTyped();e.preventDefault()} else if(e.key==='Escape'){hideTyped()} return}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();return undo()}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();return redo()}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();return selectAll()}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='g'){e.preventDefault();return e.shiftKey?ungroupSel():groupSel()}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){e.preventDefault();return dupSel()}
   if(e.ctrlKey||e.metaKey||e.altKey) return;
-  if(e.key==='Escape'){ if(draft.length||pipeP1||splitT){draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;setGuide();draw()} else setMode('pan'); return}
+  if(e.key==='Escape'){ if(draft.length||pipeP1||splitT||route.length||(xform&&xform.base)){draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;route=[];if(xform)xform.base=null,xform.ref=null;setGuide();draw()} else if(mode==='select'&&sel.size){clearSel()} else setMode('pan'); return}
   if(e.key==='F8'){e.preventDefault();$('ortho').checked=!$('ortho').checked;toast('Ortho '+($('ortho').checked?'on':'off'));return}
   if(e.key==='Tab'&&chainsPv&&chainsPv.length){e.preventDefault();chainIdx=(chainIdx+1)%chainsPv.length;draw();return}
   if((e.key==='Enter'||e.key===' ')&&mode==='walk'){e.preventDefault(); if(chainsPv&&chainsPv.length) acceptChain(); else if(draft.length>=3) finishWalk(); return}
+  if(e.key==='Enter'&&mode==='route'){e.preventDefault(); return finishRoute()}
+  if(e.key==='Backspace'&&mode==='route'&&route.length){e.preventDefault();route.pop();draw();return}
   if(e.key==='Backspace'&&mode==='walk'&&draft.length){e.preventDefault();const n=batches.pop()||1;draft.splice(draft.length-n,n);chainsPv=null;draw();return}
   if(e.key==='Delete'){return delSel()}
-  if(/^[0-9.]$/.test(e.key)&&['walk','pipe','measure'].includes(mode)&&draft.length){e.preventDefault();showTyped(e.key);return}
+  if(/^[0-9.\-]$/.test(e.key)&&(['walk','pipe','measure'].includes(mode)&&draft.length||mode==='route'&&route.length||xform&&xform.base)){e.preventDefault();showTyped(e.key);return}
   const k=e.key.toLowerCase();
+  if(mode==='route'&&k==='z'&&route.length){e.preventDefault();showTyped('z');return}
   if(mode==='walk'&&k==='c'&&draft.length>=3) return finishWalk();
-  const map={p:'pick',w:'walk',e:'entity',b:'box',s:'split',l:'level',v:'select',m:'measure'}; if(map[k]){openStep(4);return setMode(map[k])}
+  const map={p:'pick',w:'walk',e:'entity',b:'box',s:'split',l:'level',v:'select',d:'measure',t:'tpipe',k:'cline',r:'route',m:'move',c:'copy',o:'rotate'};
+  if(map[k]){ openStep(['tpipe','cline','route'].includes(map[k])?5:4); return setMode(map[k])}
   if(k==='f') fit(); });
-function showTyped(ch){ const t=$('typed'); const c=mouse||draft[draft.length-1]; t.style.left=Math.min(sx(c[0])/DPR()+14,$('main').clientWidth-170)+'px'; t.style.top=(sy(c[1])/DPR()+14)+'px'; t.style.display='block'; $('typedin').value=ch; $('typedin').focus()}
+function showTyped(ch){ const t=$('typed'); const c=mouse||draft[draft.length-1]||route[route.length-1]||(xform&&xform.base); t.style.left=Math.min(sx(c[0])/DPR()+14,$('main').clientWidth-170)+'px'; t.style.top=(sy(c[1])/DPR()+14)+'px'; t.style.display='block'; $('typedin').value=ch; $('typedin').focus()}
 function hideTyped(){ $('typed').style.display='none'; $('typedin').blur()}
-function applyTyped(){ const v=$('typedin').value.trim(); hideTyped(); const m=v.match(/^([0-9.]+)\s*(?:<\s*(-?[0-9.]+))?$/); if(!m) return toast('Type a length, or length<angle (degrees from East, counter-clockwise)',true);
+function applyTyped(){ const v=$('typedin').value.trim(); hideTyped();
+  if(xform&&xform.base){ if(xform.kind==='rotate'){ const a=parseFloat(v); if(isNaN(a)) return toast('Type an angle in degrees',true); return doRotate(xform.base,a)}
+    const q=v.split(/[ ,;]+/).map(Number); if(q.length<2||q.some(isNaN)) return toast('Type dx,dy or dx,dy,dz (metres)',true); return doMove(q[0],q[1],q[2]||0)}
+  if(mode==='route'){ const zm=v.match(/^z\s*=?\s*(-?[0-9.]+)$/i); const a=route[route.length-1];
+    if(zm){ route.push([a[0],a[1],+(+zm[1]).toFixed(4)]); $('newcl').value=zm[1]; return draw()}
+    const m2=v.match(/^([0-9.]+)\s*(?:<\s*(-?[0-9.]+))?$/); if(!m2) return toast('Type a length, length<angle, or z<level> for a vertical leg',true);
+    let ang; if(m2[2]!==undefined) ang=+m2[2]*Math.PI/180; else { const c=curPt()||[a[0]+1,a[1]]; ang=Math.atan2(c[1]-a[1],c[0]-a[0]) }
+    route.push([+(a[0]+m2[1]*Math.cos(ang)).toFixed(4),+(a[1]+m2[1]*Math.sin(ang)).toFixed(4),a[2]]); return draw()}
+  const m=v.match(/^([0-9.]+)\s*(?:<\s*(-?[0-9.]+))?$/); if(!m) return toast('Type a length, or length<angle (degrees from East, counter-clockwise)',true);
   const L=+m[1]; const a=draft[draft.length-1]; let ang; if(m[2]!==undefined) ang=+m[2]*Math.PI/180; else { const c=curPt()||[a[0]+1,a[1]]; ang=Math.atan2(c[1]-a[1],c[0]-a[0]) }
   const p=[+(a[0]+L*Math.cos(ang)).toFixed(4),+(a[1]+L*Math.sin(ang)).toFixed(4)];
   if(mode==='walk'){draft.push(p);batches.push(1);draw()} else { const a0=draft[0]; draft=[]; if(mode==='pipe') addPipe(a0,p); else toast('Distance '+L.toFixed(3)+' m'); draw()}}
@@ -252,6 +301,8 @@ function acceptChain(auto){ const c=chainsPv[chainIdx%chainsPv.length]; chainsPv
 function finishWalk(){ const pts=draft.slice(); draft=[];batches=[];chainsPv=null; if(pts.length<3) return toast('At least 3 points',true); addSurface(pts,{src:'walk'}); draw()}
 async function entityClick(w){ const j=await api('/api/trace/entity',{x:w[0],y:w[1],r:8*DPR()/V.k}); const en=j.entity;
   if(!en) return toast('No closed polyline / circle under the cursor',true);
+  const shp=$('newshape').value;
+  if(en.circle&&shp!=='prism'&&shp!=='vcyl'){ const [x,y,r]=en.circle; const o=[];for(let t=0;t<24;t++)o.push([x+r*Math.cos(t*Math.PI/12),y+r*Math.sin(t*Math.PI/12)]); return addShaped(o,shp,{src:'entity',layer:en.layer})}
   if(en.circle){ snapshot(); const [x,y,r]=en.circle; const cls=$('newcls').value; const it=blank('vcyl',cls==='equipment'?'vessel':cls); it.x=x;it.y=y;it.r=r;it.z0=+$('newz0').value;it.z1=it.z0+(+$('newh').value);it.layer=en.layer;it.src='entity';
     it.id=nextId(PRE[it.cls]||'CY');it.name=it.id;autoParent(it);S.items.push(it);sel=new Set([it.id]);changed();toast(`${it.id} added: vertical cylinder r=${r.toFixed(3)} m`);return}
   addSurface(en.pts,{src:'entity',layer:en.layer})}
@@ -262,7 +313,7 @@ async function pipe2eClick(raw){ if(!pipeP1){pipeP1=raw;setGuide();draw();return
   snapshot(); const it=blank('pipe','pipe'); Object.assign(it,{x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2,od:r.od_nps,nps:r.nps,z:+$('newcl').value,src:'edges'});
   it.id=nextId('P');it.name=it.id+' '+r.nps;it.note=`edges ${(r.od*1000).toFixed(0)} mm apart -> ${r.nps}`;S.items.push(it);sel=new Set([it.id]);changed();tab('pipe');toast(`${it.id}: ${r.nps} (measured ${(r.od*1000).toFixed(0)} mm), length ${r.length} m`)}
 async function levelClick(raw,e){ const j=await api('/api/text_at',{x:raw[0],y:raw[1],r:6*DPR()/V.k}); const h=j.hit; if(!h) return toast('Click on a text',true);
-  const lv=h.level; const items=selItems(); const surf=items.filter(isSurf), pipes=items.filter(i=>i.kind==='pipe'||i.kind==='valve');
+  const lv=h.level; const items=selItems(); const surf=items.filter(isSurf), pipes=items.filter(isPipe);
   if(!lv) return toast(`"${h.text}" has no number I can use`,true);
   let html=`<div class="t">"${esc(h.text)}"</div><div class="kv">read as <b>${lv.kind}</b> = <b>${lv.value.toFixed(3)} m</b></div>`;
   const B=(fn,t,def)=>`<button class="${def?'p':''}" onclick="${fn};hidePopup()">${t}</button>`;
@@ -274,6 +325,8 @@ async function levelClick(raw,e){ const j=await api('/api/text_at',{x:raw[0],y:r
 function showPopup(html,e){const p=$('popup');p.innerHTML=html+'<div style="text-align:right;margin-top:6px"><button onclick="hidePopup()">Close</button></div>';const r=$('main').getBoundingClientRect();p.style.left=Math.min(e.clientX-r.left+10,r.width-350)+'px';p.style.top=Math.min(e.clientY-r.top+10,r.height-220)+'px';p.style.display='block'}
 function hidePopup(){$('popup').style.display='none'}
 function applyLevel(how,v){ snapshot(); for(const it of selItems()){
+  if(it.kind==='run'&&isPipe(it)){ const r=it.od/2, z=how==='bop'?v+r:how==='top'?v-r:v; moveIt(it,0,0,z-(it.path.length?it.path[0][2]:it.z)); continue}
+  if(isSurf(it)&&!(it.kind==='prism'||it.kind==='vcyl')){ if(how==='z1') setZ0(it,v-(zr(it)[1]-zr(it)[0])); else if(how==='h') setH(it,v); else if(how==='z0') setZ0(it,v); continue}
   if(isSurf(it)){ if(how==='z1'){ if(it.mode==='hole') it.z0=v; else it.z1=Math.max(v,it.z0+0.01)} else if(how==='h'){ if(it.mode==='hole') it.z0=it.z1-v; else it.z1=it.z0+v} else if(how==='z0'){const h=it.z1-it.z0; it.z0=v; if(it.mode!=='hole') it.z1=v+h; if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent=''}} }
   else if(it.kind==='pipe'||it.kind==='valve'){ const r=(it.kind==='pipe'?it.od:it.lz)/2; it.z=how==='bop'?v+r:how==='top'?v-r:v } }
   changed(); toast('Level applied')}
@@ -282,18 +335,41 @@ function applyLevel(how,v){ snapshot(); for(const it of selItems()){
 function pipLocal(x,y,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const [xi,yi]=p[i],[xj,yj]=p[j];if((yi>y)!=(yj>y)&&x<(xj-xi)*(y-yi)/((yj-yi)||1e-12)+xi)c=!c}return c}
 function itemAt(w,filter){ const showEx=$('showex').checked; let hit=null,area=1e18;
   for(const it of S.items){ if(filter&&!filter(it)) continue; if(!it.include&&!showEx&&!it.candidate) continue; if(pipLocal(w[0],w[1],it.fp)){const a=Math.abs(areaOf(it.fp));if(a<area){area=a;hit=it}}} return hit}
-function pickAt(w,toggle){ const hit=itemAt(w); if(hit){ if(toggle&&sel.has(hit.id)) sel.delete(hit.id); else sel.add(hit.id); showRow(hit)} }
-function showRow(it){ const t=it.candidate?'cand':isSurf(it)?'surf':'pipe'; if(curTab!==t&&curTab!=='leak') tab(t); else renderTable(); const row=document.querySelector(`tr[data-id="${CSS.escape(it.id)}"]`); if(row) row.scrollIntoView({block:'nearest'})}
-function rectSel(a,b){const x0=Math.min(a[0],b[0]),x1=Math.max(a[0],b[0]),y0=Math.min(a[1],b[1]),y1=Math.max(a[1],b[1]);const showEx=$('showex').checked;
-  for(const it of S.items){ if(!it.include&&!showEx&&!it.candidate) continue; if(it.fp.every(p=>p[0]>=x0&&p[0]<=x1&&p[1]>=y0&&p[1]<=y1)) sel.add(it.id)}}
+function withGroups(ids){ const gs=new Set(S.items.filter(i=>ids.includes(i.id)&&i.group).map(i=>i.group)); return gs.size?S.items.filter(i=>ids.includes(i.id)||(i.group&&gs.has(i.group))).map(i=>i.id):ids}
+function pickAt(w,toggle,single){ const hit=itemAt(w); if(!hit) return; const ids=single?[hit.id]:withGroups([hit.id]);
+  if(toggle&&sel.has(hit.id)) ids.forEach(i=>sel.delete(i)); else ids.forEach(i=>sel.add(i)); showRow(hit); setGuide()}
+function selectAll(){ if(!S||!S.open) return; const showEx=$('showex').checked; sel=new Set(S.items.filter(i=>!i.candidate&&(i.include||showEx)).map(i=>i.id)); renderTable(); draw(); toast(sel.size+' items selected'); setGuide()}
+function selSameClass(){ const cl=new Set(selItems().map(i=>i.cls)); if(!cl.size) return toast('Select one item first',true); S.items.forEach(i=>{if(!i.candidate&&cl.has(i.cls))sel.add(i.id)}); renderTable(); draw(); toast(sel.size+' items selected')}
+function invertSel(){ sel=new Set(S.items.filter(i=>!i.candidate&&!sel.has(i.id)).map(i=>i.id)); renderTable(); draw()}
+function groupSel(){ if(sel.size<2) return toast('Select two or more items to group',true); snapshot(); let n=1; const gs=new Set(S.items.map(i=>i.group)); while(gs.has('G'+String(n).padStart(2,'0'))) n++;
+  const g='G'+String(n).padStart(2,'0'); selItems().forEach(i=>i.group=g); changed(); toast(sel.size+' items grouped as '+g+' (rename it in the group column) - a click now selects the whole group, Alt+click = one item')}
+function ungroupSel(){ snapshot(); selItems().forEach(i=>i.group=''); changed(); toast('Ungrouped')}
+function showRow(it){ const t=it.candidate?'cand':isPipe(it)?'pipe':'surf'; if(curTab!==t&&curTab!=='leak') tab(t); else renderTable(); const row=document.querySelector(`tr[data-id="${CSS.escape(it.id)}"]`); if(row) row.scrollIntoView({block:'nearest'})}
+function rectSel(a,b,single){const x0=Math.min(a[0],b[0]),x1=Math.max(a[0],b[0]),y0=Math.min(a[1],b[1]),y1=Math.max(a[1],b[1]);const showEx=$('showex').checked, cross=b[0]<a[0];
+  const ins=p=>p[0]>=x0&&p[0]<=x1&&p[1]>=y0&&p[1]<=y1, R=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]], hit=[];
+  const segX=(p,q,r,t)=>{const o=(a,b,c)=>Math.sign((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]));return o(p,q,r)!==o(p,q,t)&&o(r,t,p)!==o(r,t,q)};
+  for(const it of S.items){ if(!it.include&&!showEx&&!it.candidate) continue; const fp=it.fp; if(!fp||!fp.length) continue;
+    let ok; if(!cross) ok=fp.every(ins); else { ok=fp.some(ins)||R.some(c=>pipLocal(c[0],c[1],fp));
+      if(!ok) for(let i=0;i<fp.length&&!ok;i++){const p=fp[i],q=fp[(i+1)%fp.length];for(let j=0;j<4&&!ok;j++) if(segX(p,q,R[j],R[(j+1)%4])) ok=true} }
+    if(ok) hit.push(it.id)}
+  (single?hit:withGroups(hit)).forEach(i=>sel.add(i)); if(hit.length) toast(hit.length+' item(s) '+(cross?'touched':'inside')); setGuide()}
 
 // ---------------------------------------------------------------- items
 function nextId(pre){let n=1;const ids=new Set(S.items.map(i=>i.id));while(ids.has(pre+String(n).padStart(3,'0')))n++;return pre+String(n).padStart(3,'0')}
 function fpOf(it){ if(it.kind==='pipe'){const L=Math.hypot(it.x2-it.x1,it.y2-it.y1)||1e-9,nx=-(it.y2-it.y1)/L*it.od/2,ny=(it.x2-it.x1)/L*it.od/2;return[[it.x1+nx,it.y1+ny],[it.x2+nx,it.y2+ny],[it.x2-nx,it.y2-ny],[it.x1-nx,it.y1-ny]]}
   if(it.kind==='valve') return [[it.x-it.lx/2,it.y-it.ly/2],[it.x+it.lx/2,it.y-it.ly/2],[it.x+it.lx/2,it.y+it.ly/2],[it.x-it.lx/2,it.y+it.ly/2]];
-  if(it.kind==='vcyl'){const o=[];for(let t=0;t<24;t++)o.push([it.x+it.r*Math.cos(t/24*2*Math.PI),it.y+it.r*Math.sin(t/24*2*Math.PI)]);return o}
+  if(it.kind==='vcyl'||it.kind==='sphere'){const o=[];for(let t=0;t<24;t++)o.push([it.x+it.r*Math.cos(t/24*2*Math.PI),it.y+it.r*Math.sin(t/24*2*Math.PI)]);return o}
+  if(it.kind==='run') return runOutline(it.path,it.od);
   return it.pts}
-function blank(kind,cls){return {id:'',kind,cls,name:'',layer:'(drawn)',include:true,note:'',x1:0,y1:0,x2:0,y2:0,z:0,od:0,nps:'',x:0,y:0,lx:0,ly:0,lz:0,r:0,z0:0,z1:0,pts:[],parent:'',mode:'solid',color:'',src:'',candidate:false,closures:[]}}
+function runOutline(path,od){ const r=Math.max(od/2,1e-4); const P=[]; for(const p of path||[]) if(!P.length||Math.hypot(p[0]-P[P.length-1][0],p[1]-P[P.length-1][1])>1e-6) P.push([p[0],p[1]]);
+  if(P.length<2){const c=P[0]||[0,0],o=[];for(let t=0;t<24;t++)o.push([c[0]+r*Math.cos(t*Math.PI/12),c[1]+r*Math.sin(t*Math.PI/12)]);return o}
+  const u=(x,y)=>{const n=Math.hypot(x,y)||1;return [x/n,y/n]}; const L=[],R=[];
+  for(let i=0;i<P.length;i++){ let nx,ny,k=1; const p=P[i];
+    if(i===0||i===P.length-1){const d=i===0?u(P[1][0]-p[0],P[1][1]-p[1]):u(p[0]-P[i-1][0],p[1]-P[i-1][1]);nx=-d[1];ny=d[0]}
+    else{const d1=u(p[0]-P[i-1][0],p[1]-P[i-1][1]),d2=u(P[i+1][0]-p[0],P[i+1][1]-p[1]);const m=u(-d1[1]-d2[1],d1[0]+d2[0]);nx=m[0];ny=m[1];k=1/Math.max(nx*-d1[1]+ny*d1[0],0.34)}
+    L.push([p[0]+nx*r*k,p[1]+ny*r*k]);R.push([p[0]-nx*r*k,p[1]-ny*r*k])}
+  return L.concat(R.reverse())}
+function blank(kind,cls){return {id:'',kind,cls,name:'',layer:'(drawn)',include:true,note:'',x1:0,y1:0,x2:0,y2:0,z:0,od:0,nps:'',x:0,y:0,lx:0,ly:0,lz:0,r:0,z0:0,z1:0,pts:[],parent:'',mode:'solid',color:'',src:'',candidate:false,closures:[],path:[],bend:0,group:''}}
 function insidePoly(inner,outer){ const xs=outer.map(p=>p[0]),ys=outer.map(p=>p[1]); const b=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)], t=1e-3;
   const cx=inner.reduce((a,p)=>a+p[0],0)/inner.length, cy=inner.reduce((a,p)=>a+p[1],0)/inner.length;
   for(const p of [...inner,[cx,cy]]){ if(p[0]<b[0]-t||p[0]>b[2]+t||p[1]<b[1]-t||p[1]>b[3]+t) return false; if(!pipLocal(p[0],p[1],outer)&&!onEdge(p,outer,t)) return false } return true}
@@ -301,6 +377,7 @@ function onEdge(p,poly,t){for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[
 function containing(fp,self){ let best=null,ba=1e18; for(const s of S.items){ if(s===self||s.kind!=='prism'||s.candidate||!s.include) continue; const a=Math.abs(areaOf(s.pts)); if(a<=Math.abs(areaOf(fp))+1e-9) continue; if(a<ba&&insidePoly(fp,s.pts)){ba=a;best=s}} return best}
 function autoParent(it){ if(!$('autorel').checked) return; const p=containing(it.kind==='prism'?it.pts:fpOf(it),it); if(!p) return; it.parent=p.id; it.mode=(it.cls==='pit'&&it.kind==='prism')?'hole':'stack'}
 function addSurface(pts,ex){ ex=ex||{}; pts=pts.map(p=>[+(+p[0]).toFixed(4),+(+p[1]).toFixed(4)]); const a=Math.abs(areaOf(pts)); if(a<1e-4) return toast('Area too small',true);
+  const shp=$('newshape').value; if(shp!=='prism') return addShaped(pts,shp,ex);
   const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
   const dup=S.items.find(s=>s.kind==='prism'&&!s.candidate&&Math.abs(Math.abs(areaOf(s.pts))-a)<=a*0.002+1e-6&&Math.abs(Math.min(...s.pts.map(p=>p[0]))-Math.min(...xs))<1e-3&&Math.abs(Math.min(...s.pts.map(p=>p[1]))-Math.min(...ys))<1e-3);
   if(dup){ sel=new Set([dup.id]); showRow(dup); draw(); return toast(`Already traced as ${dup.id}`,true)}
@@ -311,20 +388,81 @@ function addSurface(pts,ex){ ex=ex||{}; pts=pts.map(p=>[+(+p[0]).toFixed(4),+(+p
   toast(`${it.id} added · ${cls} · ${a.toFixed(2)} m²`+(it.parent?` · ${MODE_LBL[it.mode]} ${it.parent}`:'')+` · Z ${r.z0.toFixed(2)} → ${r.z1.toFixed(2)} m`)}
 function addPipe(a,b){snapshot();const it=blank('pipe','pipe');const n=$('newnps').value;it.x1=a[0];it.y1=a[1];it.x2=b[0];it.y2=b[1];it.od=NPS[n];it.nps=n;it.z=+$('newcl').value;it.src='centreline';it.id=nextId('P');it.name=it.id+' '+n;S.items.push(it);sel=new Set([it.id]);changed();tab('pipe');toast(it.id+' added')}
 function segD(x,y,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],L2=dx*dx+dy*dy||1e-12;let t=((x-a[0])*dx+(y-a[1])*dy)/L2;t=Math.max(0,Math.min(1,t));return [Math.hypot(x-(a[0]+t*dx),y-(a[1]+t*dy)),[a[0]+t*dx,a[1]+t*dy]]}
-function nearestPipe(w,maxd){let best=null; for(const it of S.items){ if(it.kind!=='pipe'||!it.include||it.candidate) continue; const [d,p]=segD(w[0],w[1],[it.x1,it.y1],[it.x2,it.y2]); if(d<maxd&&(!best||d<best[0])) best=[d,p,it]} return best}
+function nearestPipe(w,maxd){let best=null; for(const it of S.items){ if(!it.include||it.candidate) continue;
+    if(it.kind==='pipe'){ const [d,p]=segD(w[0],w[1],[it.x1,it.y1],[it.x2,it.y2]); if(d<maxd&&(!best||d<best[0])) best=[d,p,it,it.z,[it.x2-it.x1,it.y2-it.y1]]}
+    else if(it.kind==='run'){ const P=it.path; for(let i=1;i<P.length;i++){ const a=P[i-1],b=P[i]; const [d,p]=segD(w[0],w[1],a,b); if(d<maxd&&(!best||d<best[0])){ const L=Math.hypot(b[0]-a[0],b[1]-a[1]); const t=L>1e-9?Math.hypot(p[0]-a[0],p[1]-a[1])/L:0; best=[d,p,it,a[2]+t*(b[2]-a[2]),[b[0]-a[0],b[1]-a[1]]]} } } }
+  return best}
 function addLeak(w){ const best=nearestPipe(w,1.0); snapshot();
-  let x=w[0],y=w[1],z=+$('newcl').value; if(best){x=best[1][0];y=best[1][1];z=best[2].z}
+  let x=w[0],y=w[1],z=+$('newcl').value; if(best){x=best[1][0];y=best[1][1];z=best[3]}
   let n=1; const tags=new Set(S.leaks.map(l=>l.tag)); while(tags.has('LS-'+String(n).padStart(2,'0'))) n++;
   S.leaks.push({tag:'LS-'+String(n).padStart(2,'0'),x:+x.toFixed(3),y:+y.toFixed(3),z:+z.toFixed(3),kind:'user',confirmed:true,note:best?'on '+best[2].name:'free point'}); changedLeaks(); tab('leak')}
 function addValve(w){ const best=nearestPipe(w,1.0); if(!best) return toast('Click on (or near) a pipe',true); snapshot(); const p=best[2],[x,y]=best[1];
-  const along=Math.abs(p.x2-p.x1)>=Math.abs(p.y2-p.y1), L=Math.max(0.3,p.od*2.2), Wd=p.od*1.6; const it=blank('valve','valve');
-  Object.assign(it,{x:+x.toFixed(4),y:+y.toFixed(4),z:p.z,lx:along?L:Wd,ly:along?Wd:L,lz:Wd,src:'click',note:'on '+p.name}); it.id=nextId('V'); it.name=it.id; S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); toast(it.id+' added on '+p.name)}
+  const along=Math.abs(best[4][0])>=Math.abs(best[4][1]), L=Math.max(0.3,p.od*2.2), Wd=p.od*1.6; const it=blank('valve','valve');
+  Object.assign(it,{x:+x.toFixed(4),y:+y.toFixed(4),z:+best[3].toFixed(4),lx:along?L:Wd,ly:along?Wd:L,lz:Wd,src:'click',note:'on '+p.name}); it.id=nextId('V'); it.name=it.id; S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); toast(it.id+' added on '+p.name)}
+
+// ---------------------------------------------------------------- shapes, pipe runs, move / copy / rotate
+function clsNow(){ return ($('newcls').value||'custom').trim()||'custom'}
+async function addShaped(pts,shp,ex){ ex=ex||{}; const z0=+$('newz0').value, h=+$('newh').value||0.1; let cls=clsNow();
+  if(shp==='riser'){ const j=await api('/api/fit',{pts,shape:'vcyl',z0,h}); const f=j.item; snapshot(); const it=blank('run','pipe');
+    const od=2*f.r; let nps=''; for(const [k,v] of Object.entries(NPS)) if(Math.abs(v-od)<0.004) nps=k;
+    Object.assign(it,{path:[[f.x,f.y,z0],[f.x,f.y,z0+h]],od:+(NPS[nps]||od).toFixed(4),nps:nps||('OD '+(od*1000).toFixed(0)+' mm'),z:z0,src:ex.src||'riser',layer:ex.layer||'(traced)'});
+    it.id=nextId('P'); it.name=it.id+' riser'; S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); return toast(`${it.id}: vertical pipe ${it.nps}, Z ${z0} → ${z0+h} m`)}
+  const j=await api('/api/fit',{pts,shape:shp,z0,h}); const f=j.item; snapshot();
+  if(shp==='vcyl'&&cls==='equipment') cls='vessel';
+  const it=Object.assign(blank(f.kind,cls),f); it.src=ex.src||''; it.layer=ex.layer||'(traced)'; if(it.kind==='run') it.z=f.path[0][2];
+  it.id=nextId(PRE[cls]||(f.kind==='sphere'?'SP':'CY')); it.name=it.id; it.note=SHAPE_LBL[shp]+' fitted to the outline';
+  autoParent(it); if(it.parent&&it.kind!=='vcyl') it.mode='stack'; S.items.push(it); sel=new Set([it.id]); changed(); tab('surf');
+  const zz=zr(S.items.find(i=>i.id===it.id)); toast(`${it.id} added · ${SHAPE_LBL[shp]} · ${cls} · Z ${zz[0].toFixed(2)} → ${zz[1].toFixed(2)} m`)}
+function addRun(path2d,od,nps,src,note){ const z=+$('newcl').value; snapshot(); const it=blank('run','pipe');
+  Object.assign(it,{path:path2d.map(p=>[p[0],p[1],p.length>2?p[2]:z]),od,nps,z,src,note:note||''}); it.id=nextId('P'); it.name=it.id+' '+nps;
+  S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); return it}
+async function tracePipeClick(raw){ if(!graph) await ensureGraph(); guide('Following the pipe ...');
+  const j=await api('/api/trace/pipe',{x:raw[0],y:raw[1],r:8*DPR()/V.k}); const r=j.pipe; setGuide(); if(r.error) return toast(r.error,true);
+  const it=addRun(r.path,+(+r.od_nps).toFixed(4),r.nps,'trace',`traced: edges ${(r.od*1000).toFixed(0)} mm apart, ${r.gaps.length} fitting gap(s)`);
+  let msg=`${it.id}: ${r.nps} · ${r.length.toFixed(2)} m · ${r.path.length-1} legs/bends`;
+  if(r.gaps.length&&$('gapleaks').checked){ const tags=new Set(S.leaks.map(l=>l.tag)); let n=1;
+    for(const g of r.gaps){ while(tags.has('LS-'+String(n).padStart(2,'0'))) n++; const t='LS-'+String(n).padStart(2,'0'); tags.add(t);
+      S.leaks.push({tag:t,x:g.x,y:g.y,z:+$('newcl').value,kind:'fitting',confirmed:false,note:`fitting gap ${g.length} m on ${it.id} (valve / flange?)`})}
+    changedLeaks(); msg+=` · ${r.gaps.length} leak proposals (valves/flanges) in the Leak sources tab`}
+  const br=r.branches.filter(b=>!b.end_tee).length; if(br) msg+=` · ${br} branch(es) - click them to trace`; toast(msg)}
+async function centrelineClick(raw){ if(!graph) await ensureGraph(); const j=await api('/api/trace/centreline',{x:raw[0],y:raw[1],r:8*DPR()/V.k}); const r=j.line;
+  if(r.error) return toast(r.error,true); const n=$('newnps').value; const it=addRun(r.path,NPS[n],n,'centreline'); toast(`${it.id}: ${n} · ${r.length.toFixed(2)} m along the centre line`)}
+function routeClick(w){ const z=route.length?route[route.length-1][2]:+$('newcl').value; const p=[+w[0].toFixed(4),+w[1].toFixed(4),z];
+  if(route.length&&Math.hypot(p[0]-route[route.length-1][0],p[1]-route[route.length-1][1])*V.k<3) return; route.push(p); draw()}
+function finishRoute(){ if(route.length<2) return toast('At least 2 points',true); const n=$('newnps').value, pts=route.slice(); route=[];
+  const it=addRun(pts,NPS[n],n,'route'); it.bend=+$('newbend').value>0?+(+$('newbend').value*NPS[n]).toFixed(4):0; changed(); toast(`${it.id}: ${n} route, ${runLen(it).toFixed(2)} m`)}
+function rotP(p,c,a){const co=Math.cos(a),si=Math.sin(a);return [c[0]+(p[0]-c[0])*co-(p[1]-c[1])*si,c[1]+(p[0]-c[0])*si+(p[1]-c[1])*co]}
+const r4=v=>+(+v).toFixed(4);
+function moveIt(it,dx,dy,dz){ it.x1=r4(it.x1+dx);it.x2=r4(it.x2+dx);it.y1=r4(it.y1+dy);it.y2=r4(it.y2+dy);it.x=r4(it.x+dx);it.y=r4(it.y+dy);it.z=r4(it.z+dz);it.z0=r4(it.z0+dz);it.z1=r4(it.z1+dz);
+  it.pts=it.pts.map(p=>[r4(p[0]+dx),r4(p[1]+dy)]); it.path=(it.path||[]).map(p=>[r4(p[0]+dx),r4(p[1]+dy),r4((p[2]||0)+dz)]); it.closures=(it.closures||[]).map(q=>[q[0]+dx,q[1]+dy,q[2]+dx,q[3]+dy])}
+function rotIt(it,c,a){ const R=p=>rotP(p,c,a).map(r4); [it.x1,it.y1]=R([it.x1,it.y1]);[it.x2,it.y2]=R([it.x2,it.y2]);[it.x,it.y]=R([it.x,it.y]);
+  it.pts=it.pts.map(p=>R(p)); it.path=(it.path||[]).map(p=>[...R(p),p[2]]); it.closures=(it.closures||[]).map(q=>[...R([q[0],q[1]]),...R([q[2],q[3]])]);
+  if(it.kind==='valve'&&Math.abs(Math.sin(a))>0.7){const t=it.lx;it.lx=it.ly;it.ly=t}}
+function detach(moved){ for(const i of S.items) if(moved.has(i.id)&&i.parent&&!moved.has(i.parent)&&i.mode!=='stack'){i.parent='';i.mode='solid'} }
+function cloneSel(){ const map={}, gmap={}, out=[]; for(const it of selItems()){ const {fp,...rest}=it; const c=JSON.parse(JSON.stringify(rest)); c.id=nextId(PRE[c.cls]||(c.kind==='run'?'P':'CU')); map[it.id]=c.id;
+    if(c.group){ gmap[c.group]=gmap[c.group]||(c.group+'-copy'); c.group=gmap[c.group]} if(/^[A-Z]+[0-9]{3}/.test(c.name)) c.name=c.name.replace(/^[A-Z]+[0-9]{3}/,c.id); S.items.push(c); out.push(c)}
+  for(const c of out) if(c.parent&&map[c.parent]) c.parent=map[c.parent]; return out}
+function doMove(dx,dy,dz){ snapshot(); let its=selItems(); if(mode==='copy'){ its=cloneSel(); } const ids=new Set(its.map(i=>i.id));
+  for(const it of its) moveIt(it,dx,dy,dz||0); detach(ids); if(mode==='copy'){ /* keep copying from the same base */ } else xform.base=null;
+  sel=new Set([...ids]); changed(); toast((mode==='copy'?'Copied ':'Moved ')+its.length+` item(s) by ${dx.toFixed(3)}, ${dy.toFixed(3)}${dz?', '+dz.toFixed(3):''} m`); setGuide()}
+function doRotate(c,deg){ snapshot(); const a=deg*Math.PI/180; const ids=new Set(sel); for(const it of selItems()) rotIt(it,c,a); detach(ids); xform.base=null;xform.ref=null; changed(); toast(`Rotated ${ids.size} item(s) by ${deg.toFixed(2)}°`); setGuide()}
+function xformClick(w){ if(!sel.size) return toast('Select items first',true); if(!xform) xform={kind:mode};
+  if(!xform.base){ xform.base=w; setGuide(); if(mode==='rotate') showTyped(''); return draw()}
+  if(mode==='rotate'){ if(!xform.ref){xform.ref=w;hideTyped();setGuide();return draw()} const b=xform.base; return doRotate(b,(Math.atan2(w[1]-b[1],w[0]-b[0])-Math.atan2(xform.ref[1]-b[1],xform.ref[0]-b[0]))*180/Math.PI)}
+  doMove(w[0]-xform.base[0],w[1]-xform.base[1],0)}
+function dupSel(){ if(!sel.size) return; snapshot(); const c=cloneSel(); for(const it of c) moveIt(it,1,1,0); sel=new Set(c.map(i=>i.id)); changed(); toast(c.length+' item(s) duplicated (offset 1 m) - press M to place them')}
+async function convertSel(){ const shp=$('bv_shape').value; const ids=selItems().filter(i=>['prism','vcyl','sphere','run'].includes(i.kind)).map(i=>i.id); if(!ids.length) return toast('Select surfaces first',true);
+  snapshot(); await flushSave(); setState(await api('/api/items/convert',{ids,shape:shp})); toast(ids.length+' item(s) → '+SHAPE_LBL[shp])}
+function bulkDz(){ const v=+$('bv_dz').value; if(!v) return toast('Type a ΔZ first',true); snapshot(); for(const it of selItems()){ moveIt(it,0,0,v); if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent=''} } changed(); toast('Moved up/down by '+v+' m')}
+function setZ0(it,v){ const [a,b]=zr(it); if(isSurf(it)&&(it.kind==='prism'||it.kind==='vcyl')){const h=it.z1-it.z0;it.z0=v;if(it.mode!=='hole')it.z1=v+h;if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent=''}} else moveIt(it,0,0,v-a)}
+function setH(it,v){ if(it.kind==='prism'||it.kind==='vcyl'){ if(it.mode==='hole') it.z0=it.z1-v; else it.z1=it.z0+v} else if(it.kind==='sphere'){const z0=it.z-it.r;it.r=v/2;it.z=z0+it.r} else if(it.kind==='run'){const z0=zr(it)[0];it.od=v;moveIt(it,0,0,z0-zr(it)[0])}}
 
 // ---------------------------------------------------------------- relations (same rules as the server, for instant feedback)
 function resolveLocal(){ const by={}; for(const i of S.items) by[i.id]=i; const st={};
   const visit=(it,d)=>{ if(st[it.id]===2) return; if(st[it.id]===1||d>200){it.parent='';it.mode='solid';return} st[it.id]=1; const p=it.parent?by[it.parent]:null;
-    if(it.parent&&(!p||p===it||!isSurf(p))){it.parent=''} else if(p){ visit(p,d+1); if(it.parent){ const h=it.z1-it.z0;
-      if(it.mode==='stack'){it.z0=+p.z1.toFixed(4);it.z1=+(it.z0+Math.max(h,0)).toFixed(4)} else if(it.mode==='raise'){it.z0=+p.z0.toFixed(4)} else if(it.mode==='hole'){it.z1=+p.z1.toFixed(4)} } }
+    if(it.parent&&(!p||p===it||!(p.kind==='prism'||p.kind==='vcyl'))){it.parent=''} else if(p){ visit(p,d+1); if(it.parent){ const h=it.z1-it.z0;
+      if(['run','sphere','pipe','valve'].includes(it.kind)){ it.mode='stack'; const dz=p.z1-zr(it)[0]; if(Math.abs(dz)>1e-6) moveIt(it,0,0,dz)}
+      else if(it.mode==='stack'){it.z0=+p.z1.toFixed(4);it.z1=+(it.z0+Math.max(h,0)).toFixed(4)} else if(it.mode==='raise'){it.z0=+p.z0.toFixed(4)} else if(it.mode==='hole'){it.z1=+p.z1.toFixed(4)} } }
     if(!it.parent) it.mode='solid'; st[it.id]=2 };
   for(const i of S.items) visit(i,0)}
 function descendants(id){const out=new Set([id]);let grow=true;while(grow){grow=false;for(const i of S.items){if(i.parent&&out.has(i.parent)&&!out.has(i.id)){out.add(i.id);grow=true}}}return out}
@@ -346,12 +484,15 @@ function changedLeaks(){ renderTable(); refreshSide(); draw(); clearTimeout(save
 function selItems(){return S.items.filter(i=>sel.has(i.id))}
 function bulk(k,v){snapshot();selItems().forEach(i=>i[k]=v);changed()}
 function bulkNum(how){ const v=+$('bv_'+how).value; if($('bv_'+how).value==='') return toast('Type a value first',true); snapshot();
-  for(const i of selItems()){ if(!isSurf(i)){ if(how==='cl'&&(i.kind==='pipe'||i.kind==='valve')) i.z=v; continue}
+  for(const i of selItems()){ if(how==='cl'&&i.kind==='run'&&i.cls==='pipe'){ const z=i.path.length?i.path[0][2]:i.z; moveIt(i,0,0,v-z); continue}
+    if(!isSurf(i)){ if(how==='cl'&&(i.kind==='pipe'||i.kind==='valve')) i.z=v; continue}
+    if(!(i.kind==='prism'||i.kind==='vcyl')){ if(how==='z0') setZ0(i,v); else if(how==='h') setH(i,v); else if(how==='z1') setZ0(i,v-(zr(i)[1]-zr(i)[0])); continue}
     if(how==='z0'){const h=i.z1-i.z0;i.z0=v;if(i.mode!=='hole')i.z1=v+h;if(i.mode==='stack'||i.mode==='raise'){i.mode='solid';i.parent=''}}
     else if(how==='h'){ if(i.mode==='hole') i.z0=i.z1-v; else i.z1=i.z0+v } else if(how==='z1'){ if(i.mode==='hole') i.z0=v; else i.z1=v } }
   changed()}
-function bulkCls(){const c=$('bv_cls').value;snapshot();selItems().forEach(i=>{if(i.kind==='prism'||(i.kind==='vcyl'))i.cls=c});changed()}
-function bulkNps(){const n=$('bv_nps').value;snapshot();selItems().forEach(i=>{if(i.kind==='pipe'){i.nps=n;i.od=NPS[n];i.name=i.name.replace(/ [^ ]*"$/,'')+' '+n}});changed()}
+function bulkCls(){const c=$('bv_cls').value.trim();if(!c)return toast('Type or choose a class',true);snapshot();selItems().forEach(i=>{if(i.kind!=='valve')i.cls=c});changed()}
+function bulkNps(){const n=$('bv_nps').value;snapshot();selItems().forEach(i=>{if(i.kind==='pipe'||i.kind==='run'){i.nps=n;i.od=NPS[n];i.name=i.name.replace(/ [^ ]*"$/,'')+' '+n}});changed()}
+function bulkBend(){const v=+$('bv_bend').value;snapshot();selItems().forEach(i=>{if(i.kind==='run')i.bend=v>0?+(v*i.od).toFixed(4):0});changed();toast(v>0?'Elbows: R = '+v+' D':'Elbows as drawn')}
 function bulkParent(){ const ss=selItems().filter(isSurf); if(!ss.length) return toast('Select surfaces first',true); mode='parentpick'; document.querySelectorAll('button[data-m]').forEach(b=>b.classList.remove('on')); guide('Click the surface the selected one(s) sit on (or <kbd>Esc</kbd>).');
   cv.addEventListener('click',async function h(e){ cv.removeEventListener('click',h,true); const p=itemAt(evW(e),i=>i.kind==='prism'&&!i.candidate); setMode('select'); if(!p) return toast('No surface there',true);
     snapshot(); for(const i of selItems().filter(isSurf)){ if(descendants(i.id).has(p.id)||i===p) continue; i.parent=p.id; i.mode=(i.cls==='pit'&&i.kind==='prism')?'hole':'stack'} changed(); toast('Now on top of '+p.id)},true)}
@@ -366,35 +507,43 @@ function leakDelUnconfirmed(){snapshot();S.leaks=S.leaks.filter(l=>l.confirmed);
 // ---------------------------------------------------------------- tables
 function tab(t){curTab=t;for(const k of ['surf','pipe','leak','cand'])$('tb_'+k).classList.toggle('on',k===t);renderTable()}
 const num=(v,step,f)=>`<input type="number" step="${step||0.01}" value="${(+v).toFixed(3)}" data-f="${f}">`;
+function selTools(){ return `<span class="sep"></span><button onclick="selectAll()" title="Ctrl+A">All</button><button onclick="selSameClass()">Same class</button><button onclick="invertSel()">Invert</button><span class="sep"></span><button onclick="groupSel()" title="Ctrl+G - make one configuration">Group</button><button onclick="ungroupSel()" title="Ctrl+Shift+G">Ungroup</button><span class="sep"></span><button onclick="setMode('move')" title="M">Move</button><button onclick="setMode('copy')" title="C">Copy</button><button onclick="setMode('rotate')" title="O">Rotate</button> ΔZ <input type="number" step="0.05" id="bv_dz"><button onclick="bulkDz()">Shift</button>`}
 function bulkBar(){ const n=sel.size, clsOpts=(S.classes||[]).map(c=>`<option>${c}</option>`).join('');
   if(curTab==='surf') return `Selected <b>${n}</b>: <button onclick="bulk('include',true)">Include</button><button onclick="bulk('include',false)">Exclude</button><span class="sep"></span>
-   class <select id="bv_cls">${clsOpts}</select><button onclick="bulkCls()">Set</button><span class="sep"></span>
+   class <input id="bv_cls" list="clslist" style="width:90px"><button onclick="bulkCls()">Set</button> shape <select id="bv_shape">${Object.entries(SHAPE_LBL).filter(([k])=>k!=='riser').map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select><button onclick="convertSel()">Convert</button><span class="sep"></span>
    Z0 <input type="number" step="0.05" id="bv_z0"><button onclick="bulkNum('z0')">Set</button> Height <input type="number" step="0.05" id="bv_h"><button onclick="bulkNum('h')">Set</button> Top Z1 <input type="number" step="0.05" id="bv_z1"><button onclick="bulkNum('z1')">Set</button><span class="sep"></span>
-   <button onclick="bulkParent()" title="click the surface they sit on">On top of…</button><button onclick="bulkSolo()">Independent</button><span class="sep"></span><button onclick="delSel()">Delete</button><button onclick="clearSel()">Clear selection</button>`;
+   <button onclick="bulkParent()" title="click the surface they sit on">On top of…</button><button onclick="bulkSolo()">Independent</button><span class="sep"></span><button onclick="delSel()">Delete</button><button onclick="clearSel()">Clear selection</button>${selTools()}`;
   if(curTab==='pipe') return `Selected <b>${n}</b>: <button onclick="bulk('include',true)">Include</button><button onclick="bulk('include',false)">Exclude</button><span class="sep"></span>
-   CL Z <input type="number" step="0.01" id="bv_cl"><button onclick="bulkNum('cl')">Set</button> size <select id="bv_nps">${Object.keys(NPS).map(k=>`<option>${k}</option>`).join('')}</select><button onclick="bulkNps()">Set</button><span class="sep"></span><button onclick="delSel()">Delete</button><button onclick="clearSel()">Clear selection</button>`;
+   CL Z <input type="number" step="0.01" id="bv_cl"><button onclick="bulkNum('cl')">Set</button> size <select id="bv_nps">${Object.keys(NPS).map(k=>`<option>${k}</option>`).join('')}</select><button onclick="bulkNps()">Set</button> bend R <input type="number" step="0.5" id="bv_bend" title="elbow radius in pipe diameters (0 = as drawn)"><button onclick="bulkBend()">Set</button><span class="sep"></span><button onclick="delSel()">Delete</button><button onclick="clearSel()">Clear selection</button>${selTools()}`;
   if(curTab==='leak') return `<button onclick="leakAll(true)">Confirm all</button><button onclick="leakAll(false)">Un-confirm all</button><button onclick="leakDelUnconfirmed()">Delete un-confirmed</button><span class="hint">Only confirmed leak sources are exported.</span>`;
   return `Candidates from <b>Suggest</b> are not exported until accepted. <button onclick="accept(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Accept selected</button><button onclick="reject(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Reject selected</button><span class="sep"></span><button onclick="accept(new Set(S.items.filter(x=>x.candidate&&x.include).map(x=>x.id)))">Accept all included</button><button onclick="if(confirm('Reject all candidates?'))reject(new Set(S.items.filter(x=>x.candidate).map(x=>x.id)))">Reject all</button>`}
 function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='';$('bulk').innerHTML='';return}
  const keep={}; document.querySelectorAll('#bulk input,#bulk select').forEach(e=>keep[e.id]=e.value); $('bulk').innerHTML=bulkBar(); for(const k in keep){const e=$(k); if(e&&keep[k]!=='') e.value=keep[k]}
  const cb=(i)=>`<td><input type="checkbox" data-f="sel" ${sel.has(i.id)?'checked':''}></td>`;
+ const allcb=`<th><input type="checkbox" title="select all rows" onclick="selRows(this.checked)"></th>`;
+ const grp=(i)=>`<td><input type="text" data-f="group" value="${esc(i.group||'')}" style="width:54px" placeholder="-"></td>`;
+ const shapeSel=(i)=>{ const cur=i.kind==='run'?'hcyl':i.kind; return `<select data-f="shape">${['prism','vcyl','hcyl','sphere'].map(k=>`<option value="${k}" ${k===cur?'selected':''}>${SHAPE_LBL[k]}</option>`).join('')}</select>`};
  const z=(i)=>`<button onclick="zoomTo('${i.id}')">zoom</button>`;
  if(curTab==='surf'){
-  $('th').innerHTML='<tr><th></th><th>incl.</th><th>ID</th><th>name</th><th>class</th><th>Z0 bottom</th><th>height</th><th>Z1 top</th><th>relation</th><th>parent</th><th>area m²</th><th>colour</th><th>from</th><th>note</th><th></th></tr>';
+  $('th').innerHTML='<tr>'+allcb+'<th>incl.</th><th>ID</th><th>name</th><th>class</th><th>shape</th><th>Z0 bottom</th><th>height</th><th>Z1 top</th><th>relation</th><th>parent</th><th>group</th><th>area m²</th><th>colour</th><th>from</th><th>note</th><th></th></tr>';
   const rows=S.items.filter(i=>isSurf(i)&&!i.candidate);
   const prisms=S.items.filter(i=>i.kind==='prism'&&!i.candidate);
   $('tb').innerHTML=rows.map(i=>{ const desc=descendants(i.id); const par=prisms.filter(p=>!desc.has(p.id));
-   const rel=`<select data-f="mode">${(i.kind==='vcyl'?['solid','stack']:['solid','stack','raise','hole']).map(m=>`<option value="${m}" ${m===i.mode?'selected':''}>${MODE_LBL[m]}</option>`).join('')}</select>`;
+   const rel=`<select data-f="mode">${(i.kind!=='prism'?['solid','stack']:['solid','stack','raise','hole']).map(m=>`<option value="${m}" ${m===i.mode?'selected':''}>${MODE_LBL[m]}</option>`).join('')}</select>`;
    const ps=`<select data-f="parent"><option value=""></option>${par.map(p=>`<option ${p.id===i.parent?'selected':''}>${esc(p.id)}</option>`).join('')}</select>`;
-   const cls=`<select data-f="cls">${(S.classes||[]).concat(i.kind==='vcyl'?['vessel']:[]).map(c=>`<option ${c===i.cls?'selected':''}>${c}</option>`).join('')}</select>`;
-   const ar=i.kind==='vcyl'?Math.PI*i.r*i.r:Math.abs(areaOf(i.pts));
-   return `<tr data-id="${esc(i.id)}" class="${sel.has(i.id)?'sel':''} ${i.include?'':'off'}">${cb(i)}<td><input type="checkbox" data-f="include" ${i.include?'checked':''}></td><td>${esc(i.id)}</td><td><input type="text" data-f="name" value="${esc(i.name)}"></td><td>${cls}</td>
-    <td>${num(i.z0,0.05,'z0')}</td><td>${num(i.z1-i.z0,0.05,'h')}</td><td>${num(i.z1,0.05,'z1')}</td><td>${rel}</td><td>${ps}</td><td>${ar.toFixed(2)}</td><td><input type="color" data-f="color" value="${i.color||CLS_COL[i.cls]||'#7048e8'}"></td><td title="${esc(i.layer)}">${esc(i.src||i.layer).slice(0,14)}</td><td title="${esc(i.note)}">${esc(i.note).slice(0,50)}</td><td>${z(i)}</td></tr>`}).join('')||'<tr><td colspan="15" class="hint">No surfaces yet - use <b>Pick inside</b>, <b>Walk edge</b>, <b>Closed entity</b> or <b>Box</b>.</td></tr>';
+   const cls=`<input type="text" list="clslist" data-f="cls" value="${esc(i.cls)}" style="width:84px">`;
+   const ar=(i.kind==='vcyl'||i.kind==='sphere')?Math.PI*i.r*i.r:Math.abs(areaOf(i.fp)); const [za,zb]=zr(i);
+   return `<tr data-id="${esc(i.id)}" class="${sel.has(i.id)?'sel':''} ${i.include?'':'off'}">${cb(i)}<td><input type="checkbox" data-f="include" ${i.include?'checked':''}></td><td>${esc(i.id)}</td><td><input type="text" data-f="name" value="${esc(i.name)}"></td><td>${cls}</td><td>${shapeSel(i)}</td>
+    <td>${num(za,0.05,'z0')}</td><td>${num(zb-za,0.05,'h')}</td><td>${num(zb,0.05,'z1')}</td><td>${rel}</td><td>${ps}</td>${grp(i)}<td>${ar.toFixed(2)}</td><td><input type="color" data-f="color" value="${i.color||CLS_COL[i.cls]||'#7048e8'}"></td><td title="${esc(i.layer)}">${esc(i.src||i.layer).slice(0,14)}</td><td title="${esc(i.note)}">${esc(i.note).slice(0,50)}</td><td>${z(i)}</td></tr>`}).join('')||'<tr><td colspan="17" class="hint">No surfaces yet - use <b>Pick inside</b>, <b>Walk edge</b>, <b>Closed entity</b> or <b>Box</b> (choose the <b>shape</b> first: extrusion, cylinder, sphere ...).</td></tr>';
  } else if(curTab==='pipe'){
-  $('th').innerHTML='<tr><th></th><th>incl.</th><th>ID</th><th>name</th><th>kind</th><th>size</th><th>OD (m)</th><th>CL Z (m)</th><th>length (m)</th><th>note</th><th></th></tr>';
-  const rows=S.items.filter(i=>(i.kind==='pipe'||i.kind==='valve')&&!i.candidate);
-  $('tb').innerHTML=rows.map(i=>`<tr data-id="${esc(i.id)}" class="${sel.has(i.id)?'sel':''} ${i.include?'':'off'}">${cb(i)}<td><input type="checkbox" data-f="include" ${i.include?'checked':''}></td><td>${esc(i.id)}</td><td><input type="text" data-f="name" value="${esc(i.name)}"></td><td>${i.kind}</td>
-    <td>${i.kind==='pipe'?`<select data-f="nps">${Object.keys(NPS).concat(NPS[i.nps]?[]:[i.nps]).map(k=>`<option ${k===i.nps?'selected':''}>${esc(k)}</option>`).join('')}</select>`:''}</td><td>${i.kind==='pipe'?num(i.od,0.001,'od'):''}</td><td>${num(i.z,0.01,'z')}</td><td>${i.kind==='pipe'?Math.hypot(i.x2-i.x1,i.y2-i.y1).toFixed(2):''}</td><td title="${esc(i.note)}">${esc(i.note).slice(0,60)}</td><td>${z(i)}</td></tr>`).join('')||'<tr><td colspan="11" class="hint">No pipes yet - use <b>Pipe by edges</b> or <b>Pipe by centreline</b> (step 5).</td></tr>';
+  $('th').innerHTML='<tr>'+allcb+'<th>incl.</th><th>ID</th><th>name</th><th>kind</th><th>size</th><th>OD (m)</th><th>CL Z (m)</th><th>Z range</th><th>elbows R</th><th>length (m)</th><th>legs</th><th>group</th><th>note</th><th></th></tr>';
+  const rows=S.items.filter(i=>isPipe(i)&&!i.candidate);
+  $('tb').innerHTML=rows.map(i=>{ const isr=i.kind==='run', hasSize=isr||i.kind==='pipe'; const P=i.path||[]; const [za,zb]=zr(i);
+    const legs=isr?(()=>{let v=0,h=0,sl=0;for(let k=1;k<P.length;k++){const dz=Math.abs(P[k][2]-P[k-1][2]),dh=Math.hypot(P[k][0]-P[k-1][0],P[k][1]-P[k-1][1]);if(dh<1e-6&&dz>1e-6)v++;else if(dz<1e-6)h++;else sl++}return `${h} horiz.${v?' · '+v+' vertical':''}${sl?' · '+sl+' sloped':''}`})():'';
+    const kind=isr?(P.length>2?'run':'pipe'):i.kind;
+    return `<tr data-id="${esc(i.id)}" class="${sel.has(i.id)?'sel':''} ${i.include?'':'off'}">${cb(i)}<td><input type="checkbox" data-f="include" ${i.include?'checked':''}></td><td>${esc(i.id)}</td><td><input type="text" data-f="name" value="${esc(i.name)}"></td><td>${kind}</td>
+    <td>${hasSize?`<select data-f="nps">${Object.keys(NPS).concat(NPS[i.nps]?[]:[i.nps]).map(k=>`<option ${k===i.nps?'selected':''}>${esc(k)}</option>`).join('')}</select>`:''}</td><td>${hasSize?num(i.od,0.001,'od'):''}</td><td>${num(isr&&P.length?P[0][2]:i.z,0.01,'z')}</td><td>${za.toFixed(2)} → ${zb.toFixed(2)}</td>
+    <td>${isr?`<input type="number" step="0.5" min="0" data-f="bendD" value="${i.bend>0?(i.bend/i.od).toFixed(1):0}" title="elbow radius in pipe diameters (0 = as drawn / as traced)">`:''}</td><td>${isr?runLen(i).toFixed(2):i.kind==='pipe'?Math.hypot(i.x2-i.x1,i.y2-i.y1).toFixed(2):''}</td><td>${legs}</td>${grp(i)}<td title="${esc(i.note)}">${esc(i.note).slice(0,60)}</td><td>${z(i)}</td></tr>`}).join('')||'<tr><td colspan="15" class="hint">No pipes yet - use <b>Trace pipe</b> (one click follows the whole run through elbows), <b>Route</b>, <b>Centre line</b> or <b>Pipe by edges</b> (step 5).</td></tr>';
  } else if(curTab==='leak'){
   $('th').innerHTML='<tr><th>confirmed</th><th>tag</th><th>kind</th><th>X (m)</th><th>Y (m)</th><th>Z (m)</th><th>note</th><th></th></tr>';
   $('tb').innerHTML=S.leaks.map((l,k)=>`<tr data-k="${k}" class="${l.confirmed?'':'off'}"><td><input type="checkbox" data-l="confirmed" ${l.confirmed?'checked':''}></td><td><input type="text" data-l="tag" value="${esc(l.tag)}"></td><td>${esc(l.kind)}</td><td><input type="number" step="0.01" data-l="x" value="${l.x}"></td><td><input type="number" step="0.01" data-l="y" value="${l.y}"></td><td><input type="number" step="0.01" data-l="z" value="${l.z}"></td><td title="${esc(l.note)}">${esc(l.note).slice(0,70)}</td><td><button onclick="zoomXY(${l.x},${l.y})">zoom</button> <button onclick="snapshot();S.leaks.splice(${k},1);changedLeaks()">del</button></td></tr>`).join('')||'<tr><td colspan="8" class="hint">No leak sources yet - use the <b>Leak source</b> tool (step 5).</td></tr>';
@@ -410,7 +559,11 @@ $('tb').addEventListener('change',e=>{ const t=e.target; const tr=t.closest('tr'
  const it=S.items.find(i=>i.id===tr.dataset.id); const f=t.dataset.f; if(!it||!f) return;
  if(f==='sel'){ t.checked?sel.add(it.id):sel.delete(it.id); renderTable(); draw(); return}
  snapshot();
- if(f==='include') it.include=t.checked; else if(f==='name') it.name=t.value; else if(f==='cls') it.cls=t.value; else if(f==='color') it.color=t.value;
+ if(f==='shape'){ sel=new Set([it.id]); $('bulk').innerHTML=bulkBar(); $('bv_shape').value=t.value; UNDO.pop(); return convertSel()}
+ if(f==='include') it.include=t.checked; else if(f==='name') it.name=t.value; else if(f==='cls') it.cls=t.value.trim()||it.cls; else if(f==='color') it.color=t.value; else if(f==='group') it.group=t.value.trim();
+ else if(f==='bendD'){ it.bend=+t.value>0?+(+t.value*it.od).toFixed(4):0 }
+ else if(f==='z'&&it.kind==='run'){ const z0=it.path.length?it.path[0][2]:it.z; moveIt(it,0,0,+t.value-z0) }
+ else if(!(it.kind==='prism'||it.kind==='vcyl')&&['z0','h','z1'].includes(f)){ const v=+t.value; if(f==='z0') setZ0(it,v); else if(f==='h') setH(it,v); else setZ0(it,v-(zr(it)[1]-zr(it)[0])) }
  else if(f==='nps'){it.nps=t.value; if(NPS[t.value]) it.od=NPS[t.value]}
  else if(f==='h'){ const v=+t.value; if(it.mode==='hole') it.z0=it.z1-v; else it.z1=it.z0+v }
  else if(f==='z0'){ const h=it.z1-it.z0; it.z0=+t.value; if(it.mode!=='hole') it.z1=it.z0+h; if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent='';toast(it.id+' is now independent (its Z0 was typed)')} }
@@ -419,7 +572,10 @@ $('tb').addEventListener('change',e=>{ const t=e.target; const tr=t.closest('tr'
  else if(f==='parent'){ it.parent=t.value; if(it.parent&&it.mode==='solid') it.mode=(it.cls==='pit'&&it.kind==='prism')?'hole':'stack'; if(!it.parent) it.mode='solid' }
  else { it[f]=+t.value; if(f==='od'){for(const [k,v] of Object.entries(NPS)) if(Math.abs(v-it.od)<0.003) it.nps=k} }
  changed()});
-$('tb').addEventListener('click',e=>{ const tr=e.target.closest('tr'); if(!tr||!tr.dataset.id||e.target.closest('input,select,button')) return; const id=tr.dataset.id; if(!e.shiftKey&&!e.ctrlKey) sel.clear(); sel.has(id)?sel.delete(id):sel.add(id); renderTable(); draw(); if(view==='3d') gl3dDraw()});
+$('tb').addEventListener('click',e=>{ const tr=e.target.closest('tr'); if(!tr||!tr.dataset.id||e.target.closest('input,select,button')) return; const id=tr.dataset.id;
+  if(e.shiftKey&&lastRow){ const ids=[...document.querySelectorAll('#tb tr[data-id]')].map(r=>r.dataset.id); const a=ids.indexOf(lastRow),b=ids.indexOf(id); if(a>=0&&b>=0){ for(let k=Math.min(a,b);k<=Math.max(a,b);k++) sel.add(ids[k]); renderTable(); draw(); return} }
+  if(!e.ctrlKey&&!e.metaKey) sel.clear(); sel.has(id)?sel.delete(id):sel.add(id); lastRow=id; renderTable(); draw(); setGuide(); if(view==='3d') gl3dDraw()});
+function selRows(on){ for(const r of document.querySelectorAll('#tb tr[data-id]')) on?sel.add(r.dataset.id):sel.delete(r.dataset.id); renderTable(); draw(); setGuide()}
 function zoomTo(id){const it=S.items.find(i=>i.id===id);const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]);V.cx=(Math.min(...xs)+Math.max(...xs))/2;V.cy=(Math.min(...ys)+Math.max(...ys))/2;V.k=Math.min(W()/(Math.max(...xs)-Math.min(...xs)+4),H()/(Math.max(...ys)-Math.min(...ys)+4));sel=new Set([id]);if(view!=='2d')setView('2d');renderTable();draw()}
 function zoomXY(x,y){V.cx=x;V.cy=y;V.k=Math.max(V.k,H()/8);if(view!=='2d')setView('2d');draw()}
 """
