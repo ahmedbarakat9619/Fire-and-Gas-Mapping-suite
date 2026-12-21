@@ -38,6 +38,10 @@
 
 البرنامج عام لأي مائع (مكتبة مدمجة + موائع المشروع) وأي شكل مشروع (هواء طلق، غرف مقفولة، Modules) وأي إصدار Detect3D وأي قالب شركة.
 
+## أداة DXF ← Detect3D (واجهة ويب محلية)
+
+`FG_Mapping_Suite.exe --web` (أو `python -m fgsuite.web`): تفتح أي رسمة DXF، وتحدد دور كل layer، وتتعرف على المواسير والمحابس والمعدات والمباني والأوعية ومقترحات مصادر التسريب. بعد مراجعة المهندس وتعديله على الرسمة، تُخرج 2D DXF و3D DXF جاهزين لـ Detect3D، ومعهما جدول CAD Creation وصورة مراجعة. التفاصيل في [`docs/WEB_CONVERTER.md`](docs/WEB_CONVERTER.md).
+
 ## التكامل مع Detect3D
 
 انظر [`docs/DETECT3D_INTEGRATION.md`](docs/DETECT3D_INTEGRATION.md). باختصار:

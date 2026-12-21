@@ -3,6 +3,7 @@
 Usage:
   FG_Mapping_Suite.exe                 start the GUI
   FG_Mapping_Suite.exe project.fgs     start the GUI and open a project
+  FG_Mapping_Suite.exe --web [DXF]     local web tool: DXF -> Detect3D-ready 2D + 3D DXF (opens the browser)
   FG_Mapping_Suite.exe --selftest DIR  headless check: build demo study, Detect3D hand-over and report in DIR
                                        (exit code 0 = OK); used by CI to validate the frozen EXE.
 """
@@ -102,9 +103,18 @@ def _selftest_new_features(out_dir: str):
              RT.TemplateOptions(mapping=[("OLD TITLE", "FIRE & GAS MAPPING STUDY")], two_pass=False))
     p.cad["origin_x"] = 1000.0
     X.export_detectors(p, os.path.join(out_dir, "detectors.dxf"))
+    # DXF -> Detect3D converter (web tool engine) on the same drawing
+    from .core import cad_convert as KV
+    from .web import server as _web  # noqa: F401 - make sure the web tool is inside the frozen EXE
+    sv = KV.open_drawing(dxf)
+    KV.recognise(sv)
+    assert KV.export_all(sv, os.path.join(out_dir, "converter"))["ok"]
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--web":
+        from .web.server import main as web_main
+        return web_main(sys.argv[2:])
     if len(sys.argv) > 2 and sys.argv[1] == "--selftest":
         try:
             sys.exit(selftest(sys.argv[2]))
