@@ -113,7 +113,8 @@ def _selftest_new_features(out_dir: str):
     assert KV.export_all(sv, os.path.join(out_dir, "converter"))["ok"]
     # surface tracing: loose lines with a 30 mm gap -> pick inside -> stacked surfaces -> 3D DXF
     from .core import surface_graph as SGR
-    from .web import page_3d as _p3, page_js as _pj  # noqa: F401
+    from .core import numbers as _nm, occlusion as _oc  # noqa: F401
+    from .web import page_3d as _p3, page_draw as _pd, page_js as _pj, page_ui as _pu, page_ws as _pw  # noqa: F401
     d2 = ezdxf.new("R2018")
     d2.header["$INSUNITS"] = 4
     m2 = d2.modelspace()

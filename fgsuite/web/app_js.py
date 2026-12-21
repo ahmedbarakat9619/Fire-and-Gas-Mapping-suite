@@ -33,6 +33,7 @@ async function api(path,body,quiet){ busy(true); try{ const r=await fetch(path,b
 function toast(t,kind){ const e=document.createElement('div'); e.className='toast '+(kind||''); e.textContent=t; $('toasts').appendChild(e); setTimeout(()=>e.remove(),kind==='err'?9000:3800)}
 function setStudy(j){ if(j.project){P=j.project} if(j.derived) D=j.derived; if(j.refs) REF=j.refs; if('path' in j) PATH=j.path; if('dirty' in j) DIRTY=j.dirty; header()}
 function header(){ $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'; $('ppath').textContent=PATH||L('not saved yet','لم يُحفظ بعد');
+  const st=$('stale'); if(st) st.style.display=D&&D.drawing&&D.drawing.results_stale?'':'none';
   const s=$('saved'); s.className=DIRTY?'dirty':''; s.textContent=DIRTY?L('● Unsaved changes','● تعديلات غير محفوظة'):L('✓ Saved','✓ محفوظ'); document.title=(DIRTY?'• ':'')+((P&&P.info.name)||'F&G Mapping Suite')}
 
 // ---------------------------------------------------------------- undo + sync (the page owns the project)

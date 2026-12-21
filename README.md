@@ -19,7 +19,7 @@
    البرنامج بيفتح في **شباك واحد حديث** (Edge/Chrome في وضع التطبيق، محلي بالكامل وبدون إنترنت) فيه الدراسة كلها **وأداة الرسم**.
 3. من **الرئيسية** اضغط **«تحميل مثال»** لاستعراض دراسة كاملة (مثال EGPC Annex D + ISA D.3).
 
-### الواجهة الموحدة (v5)
+### الواجهة الموحدة (v6)
 
 | مساحة العمل | فيها إيه |
 |---|---|
@@ -88,7 +88,7 @@
 
 ## English summary
 
-**v5 – one modern app.** The EXE opens a single local window (Edge/Chrome app mode, offline, 127.0.0.1 only) with
+**v6 – one modern app.** The EXE opens a single local window (Edge/Chrome app mode, offline, 127.0.0.1 only) with
 workspaces for the whole study – Home, Project & philosophy, Plant (interactive plan: draw zones / equipment /
 obstacles / null-zones, click leak sources, drag to move, multi-select, bulk-edit tables), Drawing (the full tracing
 tool: surfaces, piping with elbows and risers, any shape, groups, move / copy / rotate; "Send to study"), Ranking,

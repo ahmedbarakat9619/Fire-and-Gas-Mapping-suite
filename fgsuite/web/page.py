@@ -1,9 +1,12 @@
 # Single-page UI of the DXF -> Detect3D converter (served by server.py; no external files / CDNs - works offline).
-# The page is assembled from three Python string modules: this one (HTML + CSS), page_js.py (plan view, trace
-# tools, tables) and page_3d.py (WebGL 3D preview).
+# The page is assembled from Python string modules: this one (HTML + CSS), page_js.py (plan view, trace tools, tables),
+# page_3d.py (WebGL 3D view), page_ui.py (studio layout), page_draw.py (drawing engine: tools, snaps, typed numbers,
+# keyboard) and page_ws.py (status bar, palette, menus, layers, checks).
 from .page_3d import JS_3D
+from .page_draw import JS_DRAW
 from .page_js import JS_MAIN
 from .page_ui import JS_UI
+from .page_ws import JS_WS
 
 HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>F&G Drawing Studio</title>
@@ -16,7 +19,7 @@ HTML = r"""<!DOCTYPE html>
 *{box-sizing:border-box}html,body{margin:0;height:100%;font:13px/1.4 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}::-webkit-scrollbar-track{background:transparent}
 svg.i{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
-#app{display:grid;grid-template-columns:64px minmax(0,1fr) 340px;grid-template-rows:50px 40px minmax(0,1fr);height:100vh}
+#app{display:grid;grid-template-columns:112px minmax(0,1fr) var(--sw,340px);grid-template-rows:50px 40px minmax(0,1fr) 26px;height:100vh}
 #top{grid-column:1/4;display:flex;align-items:center;gap:14px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
 #top .brand{font-weight:800;font-size:15px;letter-spacing:-.3px;white-space:nowrap}#top .brand span{color:var(--acc)}
 #nav{display:flex;gap:2px;margin:0 auto;height:100%}
@@ -54,7 +57,7 @@ canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
 #zbar label{display:flex;align-items:center;gap:4px;margin:0 6px;color:var(--ink);font-size:12px}
 #v3bar{bottom:10px;left:50%;transform:translateX(-50%);display:flex;gap:2px;padding:3px}
 #v3bar button{border:0;background:none;padding:4px 10px;border-radius:5px;font-size:12px;color:var(--ink)}#v3bar button:hover{background:var(--raised)}
-#v3t{top:10px;left:10px;padding:4px 10px;font:11.5px Consolas,monospace;color:var(--mute)}
+#status:empty{display:none}#v3t{pointer-events:none;top:10px;left:10px;max-width:calc(100% - 150px);padding:4px 10px;font:11.5px Consolas,monospace;color:var(--mute)}
 #north{position:absolute;top:10px;right:12px;z-index:2;color:var(--mute);font:600 11px Consolas;text-align:center;pointer-events:none}
 #legend{display:none}
 #gz{position:absolute;right:8px;top:8px;left:auto;width:110px;height:110px;inset:8px 8px auto auto;pointer-events:none;z-index:2}
@@ -66,7 +69,6 @@ canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
 .props label{margin:0 0 1px;font-size:11px}.props input,.props select{padding:3px 6px}
 .props .pa{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.props .pa button{padding:3px 8px;font-size:12px}
 .props .tip{font-size:11px;color:var(--mute);margin-top:6px}
-#typed{position:absolute;display:none;z-index:6;background:var(--panel);border:2px solid var(--acc);border-radius:6px;padding:3px}#typed input{width:150px}
 #popup{position:absolute;display:none;z-index:7;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:9px;box-shadow:0 6px 20px rgba(0,0,0,.22);max-width:340px}
 #popup .t{font-weight:600;margin-bottom:4px}#popup button{margin:3px 3px 0 0}
 #bottom{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;min-height:0;height:250px;flex:none}
@@ -100,7 +102,7 @@ tr.sel td{background:var(--hi)}tr.off td{color:var(--mute);opacity:.7}tr.cand td
 .step>.hd .st{margin-left:auto;font-weight:400;font-size:11px;color:var(--mute)}
 .step>.bd{display:none;padding:2px 10px 10px}.step.open>.bd{display:block}.step.open{border-color:var(--acc)}
 label{display:block;color:var(--mute);font-size:12px;margin:6px 0 2px}
-input[type=text],input[type=number],select{width:100%;padding:5px 7px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--panel);color:var(--ink)}
+input[type=text],input[type=number],input:not([type]),select{width:100%;padding:5px 7px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--panel);color:var(--ink)}
 input:focus,select:focus{outline:2px solid var(--acc-s);border-color:var(--acc)}
 input[type=number]{padding:4px 5px}
 button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);cursor:pointer;color:var(--ink)}
@@ -115,13 +117,27 @@ button:disabled{opacity:.45;cursor:default}
 .big button{padding:7px 6px;text-align:left;line-height:1.2}.big button small{display:block;color:var(--mute);font-weight:400;font-size:11px}
 kbd{display:inline-block;border:1px solid var(--line2);border-bottom-width:2px;border-radius:3px;padding:0 4px;font:10.5px Consolas,monospace;background:var(--panel2);color:var(--mute)}
 .badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;color:#fff}.ok{background:var(--ok)}.bad{background:var(--bad)}
-#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;max-width:520px;background:#1c2633;color:#fff;padding:9px 14px;border-radius:8px;display:none;white-space:pre-wrap;z-index:30;border:1px solid rgba(14,165,233,.4);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:42px;max-width:520px;background:#1c2633;color:#fff;padding:9px 14px;border-radius:8px;display:none;white-space:pre-wrap;z-index:30;border:1px solid rgba(14,165,233,.4);box-shadow:0 8px 24px rgba(0,0,0,.25)}
 #toast.err{background:var(--bad);border-color:var(--bad)}
 .layers td:first-child{max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
 a{color:var(--acc)}
 #closed{display:none;position:fixed;inset:0;background:#0d1218;color:#fff;z-index:40;align-items:center;justify-content:center;font-size:18px;text-align:center}
-@media (max-width:1100px){#app{grid-template-columns:58px minmax(0,1fr) 290px}}
+#rail{flex-direction:row!important;flex-wrap:wrap;align-content:flex-start;justify-content:center;gap:2px!important}#rail h5{width:100%;margin:7px 0 1px 9px;font:600 10px "Segoe UI";color:var(--mute);text-transform:uppercase;letter-spacing:.4px}#rail button{width:50px}
+#hud{position:absolute;display:none;z-index:8;gap:5px;align-items:center;background:var(--panel);border:1px solid var(--acc);border-radius:8px;padding:4px 7px;box-shadow:0 4px 14px rgba(0,0,0,.18);pointer-events:none}#hud label{display:flex;gap:3px;align-items:center;margin:0;font-size:11px;white-space:nowrap}#hud input{width:64px;padding:1px 4px;font:12px Consolas,monospace}#hud input.lock{border-color:var(--ok);background:var(--acc-s)}input.bad{border-color:var(--bad)!important;outline:2px solid var(--bad)}
+.mdl{position:fixed;inset:0;display:none;z-index:50;background:rgba(10,15,22,.35);justify-content:center;align-items:flex-start;padding-top:12vh}.dlgb,.palb{background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:0 16px 50px rgba(0,0,0,.35);padding:14px;width:min(380px,92vw)}.dlgb.wide{width:min(860px,94vw)}.dlgb .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.palb{width:min(520px,92vw);padding:8px}#pall{max-height:50vh;overflow:auto;margin-top:6px}#pall button,#cmenu button{display:flex;justify-content:space-between;gap:14px;width:100%;border:0;background:none;text-align:left;padding:6px 9px;border-radius:6px}#pall button.on,#pall button:hover,#cmenu button:hover{background:var(--acc-s)}
+#cmenu{position:fixed;display:none;z-index:45;min-width:210px;max-height:86vh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:9px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.28);font-size:12.5px}#cmenu hr{border:0;border-top:1px solid var(--line);margin:4px 0}#cmenu .mh{padding:4px 9px;font-weight:600;color:var(--mute);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;font-size:12.5px;margin:8px 0;max-height:62vh;overflow:auto}.keys h4,#sp_checks h4{margin:8px 0 5px}.keys div div{margin:3px 0}
+#sbar{grid-column:1/4;grid-row:4;display:flex;align-items:center;gap:9px;padding:0 10px;background:var(--panel);border-top:1px solid var(--line);font:11.5px Consolas,monospace;white-space:nowrap;overflow:hidden}#sbar .dim{color:var(--mute)}#sbar .grow{flex:1}#sbar .st{font-weight:700;color:var(--acc);min-width:56px}#sbar button{padding:1px 6px;font:10.5px "Segoe UI";color:var(--mute)}#sbar button.on{color:var(--acc)}#sbar button.w{color:var(--warn);font-weight:700}#sbar label{display:flex;gap:4px;align-items:center;margin:0;font-size:11px}#sbar select{padding:0 3px;width:auto;max-width:130px;font-size:11px}.bad2{color:var(--bad);font-weight:700}
+.ly{display:flex;align-items:center;gap:5px;padding:3px 8px;border-bottom:1px solid var(--line);font-size:12px}.ly.off .nm{opacity:.45}.ly i{width:10px;height:10px;border-radius:3px;flex:none}.ly .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ly .z{font:10.5px Consolas;color:var(--mute)}.ly .ib{padding:2px 4px;font-size:11px}.ly select{width:88px;padding:1px 3px}.rng{display:flex;align-items:center;gap:8px;margin:0}.rng input{flex:1}
+#sp_layers{padding:0}#sp_leaks{padding:0}.ck{border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:7px;padding:7px 9px;margin:6px 0;font-size:12px}.ck b{display:block}.ck button{margin:5px 5px 0 0;padding:2px 8px}.ck.w{border-left-color:var(--warn)}.ck.b{border-left-color:var(--bad)}.ck.ok{border-left-color:var(--ok)}.ck details{overflow-wrap:anywhere}
+.bx{font:11.5px Consolas,monospace;color:var(--ink);margin-top:3px;user-select:text}
+#errb{position:fixed;top:0;left:0;right:0;z-index:60;display:none;gap:10px;align-items:center;padding:8px 14px;background:var(--bad);color:#fff}#errb span{flex:1}#prog{position:fixed;inset:0;z-index:55;display:none;align-items:center;justify-content:center;background:rgba(10,15,22,.4)}#prog>div{background:var(--panel);border-radius:12px;padding:18px 22px;width:min(420px,90vw)}#prog .bar{height:8px;background:var(--raised);border-radius:4px;margin-top:10px;overflow:hidden}#progb{height:100%;background:var(--acc);transition:width .25s}
+.spx{width:5px;cursor:col-resize;flex:none;background:var(--line);touch-action:none}.spx:hover,#sp_y:hover{background:var(--acc)}#sp_x{position:absolute;left:-3px;top:0;bottom:0;background:none;z-index:4}#sp_y{height:4px;cursor:row-resize;background:var(--line);flex:none;touch-action:none}#side{position:relative;min-width:0}
+#sbopen{position:fixed;right:0;top:50%;z-index:9;writing-mode:vertical-rl}#ov3{pointer-events:none;z-index:1}canvas{touch-action:none}#stabs{padding:6px!important;gap:2px!important}#stabs button{padding:5px 2px;font-size:12px;white-space:nowrap}#stabs b{color:var(--warn)}
+@media (max-width:1500px){#app{grid-template-columns:62px minmax(0,1fr) var(--sw,320px)}#sb_w{display:none}#nav button{padding:0 7px}}
+@media (max-width:1200px){#nav button .n{display:none}#counts{display:none}}
 </style></head><body>
 <div id="app">
 <header id="top"><div class="brand">F&amp;G <span>Drawing Studio</span></div>
@@ -129,6 +145,7 @@ a{color:var(--acc)}
  <button class="ib" onclick="undo()" title="Undo (Ctrl+Z)"><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
  <button class="ib" onclick="redo()" title="Redo (Ctrl+Y)"><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
  <button class="ib" onclick="toggleTheme()" title="Light / dark"><svg class="i" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+ <button class="ib" onclick="palette()" title="All commands (Ctrl+K)"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button><button class="ib" onclick="shortcutsHelp()" title="Keyboard shortcuts (?)"><b>?</b></button>
  <button id="tostudy" style="display:none" onclick="toStudy()" title="Copy pipes, valves, surfaces and confirmed leaks into the study (Plant)">&#8680; Send to study</button>
  <button class="p" onclick="navStep(7)">Export package</button>
  <button class="x ib" onclick="closeTool()" title="Save the session and stop the local tool"><svg class="i" viewBox="0 0 24 24"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg></button>
@@ -157,9 +174,10 @@ a{color:var(--acc)}
    <label>Elbows <select id="newbend"><option value="0">sharp</option><option value="1">R 1D</option><option value="1.5" selected>R 1.5D</option><option value="3">R 3D</option><option value="5">R 5D</option></select></label>
    <label title="valves / flanges found by Trace pipe become leak proposals"><input type="checkbox" id="gapleaks" checked> gaps &rarr; leaks</label>
   </div>
+  <div class="grp" id="g_opt"></div>
+  <div class="grp" id="g_pick"><label title="what a click / a drag can select">Selects <select id="pickf"><option value="all">everything</option><option value="surf">surfaces only</option><option value="pipe">pipes only</option><option value="leak">leaks only</option><option value="zone">zones only</option></select></label></div>
   <div class="grp" id="g_sel">
-   <button onclick="setMode('move')">Move <kbd>M</kbd></button><button onclick="setMode('copy')">Copy <kbd>C</kbd></button><button onclick="setMode('rotate')">Rotate <kbd>O</kbd></button>
-   <button onclick="dupSel()">Duplicate</button><button onclick="groupSel()">Group</button><button onclick="ungroupSel()">Ungroup</button><button onclick="selectAll()">All</button><button onclick="delSel()">Delete</button>
+   <button onclick="setMode('move')">Move <kbd>M</kbd></button><button onclick="setMode('copy')">Copy</button><button onclick="setMode('rotate')">Rotate <kbd>O</kbd></button><button onclick="setMode('mirror')">Mirror</button><button onclick="arraySel()">Array</button><button onclick="offsetSel()">Offset</button><button onclick="delSel()">Delete</button><button onclick="itemMenu(mouse||[0,0],{clientX:this.getBoundingClientRect().left,clientY:this.getBoundingClientRect().bottom+4},[...sel][0])">More…</button>
   </div>
   <span class="grow"></span><span class="kv" id="ctxapply" title="Changing Shape / Class / Z0 / Height / Size / CL above changes the selected item(s) too"></span><span class="kv" id="ctxsel"></span><button id="ctxdone" onclick="setMode('select')">Done <kbd>Esc</kbd></button>
  </div>
@@ -171,14 +189,14 @@ a{color:var(--acc)}
     <button class="ib" onclick="zoomBy(1.4)" title="Zoom in"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6M11 8v6"/></svg></button>
     <button class="ib" onclick="zoomBy(1/1.4)" title="Zoom out"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6"/></svg></button>
     <button class="ib" onclick="fit()" title="Fit (F)"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
-   <div id="typed"><input type="text" id="typedin" placeholder="length   or   length&lt;angle"></div>
-   <div id="popup"></div><div id="legend"></div>
+   <div id="legend"></div>
   </div>
-  <div class="vw" id="v3"><canvas id="gl"></canvas><canvas id="gz" width="110" height="110"></canvas><div id="tip3" class="ovl"></div><div id="v3t" class="ovl">3D obstructions · orbit · click to inspect</div>
+  <div class="spx" id="sp_v" style="display:none"></div>
+  <div class="vw" id="v3"><canvas id="gl"></canvas><canvas id="ov3"></canvas><canvas id="gz" width="110" height="110"></canvas><div id="tip3" class="ovl"></div><div id="v3t" class="ovl">3D obstructions · orbit · click to inspect</div>
    <div id="v3bar" class="ovl"><button onclick="camPreset('iso')">Iso</button><button onclick="camPreset('top')">Top</button><button onclick="camPreset('front')">Front</button><button onclick="camPreset('side')">Side</button><button onclick="camPreset('fit')">Fit</button><label style="display:flex;gap:4px;align-items:center;margin:0 6px;font-size:12px;color:var(--ink)"><input type="checkbox" id="edges3" checked onchange="gl3dDraw()"> Edges</label></div></div>
+ <div id="hud"></div><div id="popup"></div>
  </main>
-
-
+<div id="sp_y"></div>
 <section id="bottom" class="min">
  <div class="tabs"><button id="tb_surf" class="on" onclick="tab('surf')">Surfaces</button><button id="tb_pipe" onclick="tab('pipe')">Pipes &amp; valves</button><button id="tb_leak" onclick="tab('leak')">Leak sources</button><button id="tb_cand" onclick="tab('cand')">Candidates</button>
   <span class="grow"></span><button class="ib" onclick="toggleTable()" title="Show / hide the table" id="tbtog">&#9650;</button></div>
@@ -186,8 +204,8 @@ a{color:var(--acc)}
  <div class="tw"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
 </section>
 </section>
-<aside id="side"><div id="stabs"><button id="sb_items" class="on" onclick="sideTab('items')">Items</button><button id="sb_leaks" onclick="sideTab('leaks')">Leaks</button><button id="sb_steps" onclick="sideTab('steps')">Setup</button></div>
-<div class="sp on" id="sp_items"></div><div class="sp" id="sp_leaks"></div><div class="sp" id="sp_steps">
+<aside id="side"><div class="spx" id="sp_x"></div><div id="stabs"><button id="sb_items" class="on" onclick="sideTab('items')">Items</button><button id="sb_leaks" onclick="sideTab('leaks')">Zones</button><button id="sb_layers" onclick="sideTab('layers')">Layers</button><button id="sb_checks" onclick="sideTab('checks')">Checks <b id="sc_checks"></b></button><button id="sb_steps" onclick="sideTab('steps')">Setup</button></div>
+<div class="sp on" id="sp_items"></div><div class="sp" id="sp_leaks"></div><div class="sp" id="sp_layers"></div><div class="sp" id="sp_checks"></div><div class="sp" id="sp_steps">
  <div class="step open" id="st1"><div class="hd" onclick="openStep(1)"><span class="n">1</span>Open drawing<span class="st" id="st1s"></span></div><div class="bd">
   <div class="ar">افتح ملف DXF من الجهاز (المسار كامل) أو ارفعه، أو كمّل جلسة محفوظة.</div>
   <label>DXF file on this PC (full path)</label>
@@ -211,7 +229,7 @@ a{color:var(--acc)}
 
  <div class="step" id="st3"><div class="hd" onclick="openStep(3)"><span class="n">3</span>Layers<span class="st" id="st3s"></span></div><div class="bd">
   <div class="ar">خلّي الـ layers اللي مش محتاجها <b>hide</b>. الـ <b>annotation</b> (نصوص، محاور، أبعاد) بتظهر في الـ 2D بس ومش بتدخل في التتبع.</div>
-  <table class="layers"><thead><tr><th>Layer</th><th>#</th><th>Role</th></tr></thead><tbody id="layers"></tbody></table>
+  <button class="p" onclick="sideTab('layers')">Open the layer manager</button>
  </div></div>
 
  <div class="step" id="st4"><div class="hd" onclick="openStep(4)"><span class="n">4</span>Surfaces (trace) &#9733;<span class="st" id="st4s"></span></div><div class="bd">
@@ -220,9 +238,12 @@ a{color:var(--acc)}
    <button data-m="pick" onclick="setMode('pick')"><b>Pick inside</b><small>click in an area <kbd>P</kbd></small></button>
    <button data-m="walk" onclick="setMode('walk')"><b>Walk edge</b><small>click the corners <kbd>W</kbd></small></button>
    <button data-m="entity" onclick="setMode('entity')"><b>Closed entity</b><small>polyline / circle <kbd>E</kbd></small></button>
-   <button data-m="box" onclick="setMode('box')"><b>Box</b><small>drag a rectangle <kbd>B</kbd></small></button>
+   <button data-m="box" onclick="setMode('box')"><b>Rectangle</b><small>drag or type <kbd>R</kbd></small></button>
+   <button data-m="poly" onclick="setMode('poly')"><b>Polygon</b><small>corners or freehand <kbd>G</kbd></small></button>
+   <button data-m="circle" onclick="setMode('circle')"><b>Circle / vessel</b><small>cylinder, sphere <kbd>C</kbd></small></button>
+   <button data-m="wall" onclick="setMode('wall')"><b>Wall</b><small>with thickness <kbd>B</kbd></small></button>
    <button data-m="split" onclick="setMode('split')"><b>Split</b><small>cut a surface in two <kbd>S</kbd></small></button>
-   <button data-m="level" onclick="setMode('level')"><b>Level from text</b><small>EL / TOS / H= <kbd>L</kbd></small></button>
+   <button data-m="level" onclick="setMode('level')"><b>Level from text</b><small>EL / TOS / H= <kbd>N</kbd></small></button>
   </div>
   <p class="hint">Shape, class, Z0 and height of new items: in the strip above the plan. The shape is fitted to the traced outline: a cylinder / sphere takes the outline's width as its diameter; a horizontal cylinder lies along the long side. Change it later in the table (shape column).</p>
   <details style="margin-top:6px"><summary class="kv">Trace tolerances</summary>
@@ -241,14 +262,14 @@ a{color:var(--acc)}
   <div class="ar"><b>Trace pipe</b>: انقر مرة واحدة على أي خط في الماسورة وهي هتتتبع لوحدها كل المسار بالأكواع والمحابس لحد آخرها. <b>Route</b>: ارسم أي مسار بنفسك (أفقي ورأسي). المقاس والقطر بيتقروا من الرسمة.</div>
   <div class="big">
    <button data-m="tpipe" onclick="setMode('tpipe')"><b>Trace pipe</b><small>one click, follows elbows <kbd>T</kbd></small></button>
-   <button data-m="route" onclick="setMode('route')"><b>Route</b><small>any path, risers <kbd>R</kbd></small></button>
+   <button data-m="route" onclick="setMode('route')"><b>Route</b><small>any path, risers <kbd>L</kbd></small></button>
    <button data-m="cline" onclick="setMode('cline')"><b>Centre line</b><small>single-line pipe <kbd>K</kbd></small></button>
    <button data-m="pipe2e" onclick="setMode('pipe2e')"><b>Pipe by edges</b><small>click both edge lines</small></button>
    <button data-m="valve" onclick="setMode('valve')"><b>Valve</b><small>click on a pipe</small></button>
    <button data-m="leak" onclick="setMode('leak')"><b>Leak source</b><small>click on a pipe</small></button>
   </div>
   <p class="hint">Size, CL elevation and elbow radius of new pipes: in the strip above the plan.</p>
-  <p class="hint">Vertical legs: in Route type <kbd>z</kbd> + level (e.g. <kbd>z4.5</kbd>). Risers drawn as circles: Shape = "Vertical pipe / riser" + Closed entity. Several pipes / a rack = select them and <b>Group</b> (<kbd>Ctrl+G</kbd>).</p>
+  <p class="hint">Vertical legs: in Route press <kbd>Z</kbd>, type the level, <kbd>Enter</kbd>. Risers drawn as circles: Shape = "Vertical pipe / riser" + Closed entity. Several pipes / a rack = select them and <b>Group</b> (<kbd>Ctrl+G</kbd>).</p>
   <p class="hint">Z from a drawing text: select pipes, then <b>Level from text</b> and click the text (CL EL / B.O.P / T.O.P).</p>
  </div></div>
 
@@ -265,14 +286,21 @@ a{color:var(--acc)}
   <p class="hint">2D local DXF, 3D obstructions DXF (3DFACE), Detect3D items xlsx (CAD Creation boxes, a "use 3D DXF import" list, leak sources), CSV, overlay PNG, session JSON. Candidates and excluded items are not exported.</p>
  </div></div>
 </div></aside>
+<footer id="sbar"></footer>
 </div>
+<button id="sbopen" style="display:none" onclick="sideW(340);resize()">Panel</button><div id="cmenu"></div><div id="dlg" class="mdl"></div><div id="pal" class="mdl"></div>
+<div id="prog"><div><span id="progt"></span><div class="bar"><div id="progb"></div></div></div></div>
+<div id="errb"><span id="errt"></span><button onclick="reportState()">Copy details</button><button onclick="location.reload()">Reload</button><button onclick="this.parentElement.style.display='none'">Close</button></div>
 <div id="toast"></div>
 <div id="closed"><div>The tool is closed and your work is saved.<br><span style="font-size:13px;color:#c7ced6">You can close this browser tab.</span></div></div>
 <script>
 /*JS_MAIN*/
 /*JS_3D*/
 /*JS_UI*/
+/*JS_DRAW*/
+/*JS_WS*/
 </script></body></html>
 """
 
-PAGE = HTML.replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI)
+PAGE = HTML.replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI) \
+    .replace("/*JS_DRAW*/", JS_DRAW).replace("/*JS_WS*/", JS_WS)

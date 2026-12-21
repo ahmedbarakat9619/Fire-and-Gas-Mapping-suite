@@ -218,6 +218,7 @@ class Session:
     items: list = field(default_factory=list)         # list[Item]
     leaks: list = field(default_factory=list)         # list[Leak]
     zones: list = field(default_factory=list)         # [{id,name,kind: zone|null,x0,y0,x1,y1,z0,z1,hazards}]
+    locked: list = field(default_factory=list)        # drawing layers that are shown but never snapped / traced
     levels: list = field(default_factory=list)        # named work levels [{name, z}]
     info: dict = field(default_factory=dict)
 
@@ -229,7 +230,7 @@ class Session:
     @classmethod
     def from_json(cls, d: dict) -> "Session":
         s = cls()
-        for k in ("source", "name", "settings", "roles", "defaults", "zones", "levels", "info"):
+        for k in ("source", "name", "settings", "roles", "defaults", "zones", "levels", "locked", "info"):
             if k in d:
                 setattr(s, k, d[k])
         s.items = [Item.from_dict(x) for x in d.get("items", [])]
@@ -625,18 +626,22 @@ def _height_from_text(texts, pts, default_h, unit_scale):
 
 
 # ============================================================================ geometry for the viewer
-def viewer_geometry(s: Session, limit: int = 60000, ndp: int = 3) -> dict:
+def viewer_geometry(s: Session, limit: int = 60000, ndp: int = 3, hidden: bool = False) -> dict:
     """Whole drawing in local metres (current units / origin / rotation), grouped by layer, for the web canvas."""
     idx = C.get_index(s.source)
     st = s.cad_settings()
     hide = {l.lower() for l, r in s.roles.items() if r == "hide"}
     import numpy as np
     m = np.ones(len(idx.polys), bool)
+    vis = m
     if hide and len(idx.layers):
-        m &= np.array([str(l).lower() not in hide for l in idx.layers], bool)
+        vis = np.array([str(l).lower() not in hide for l in idx.layers], bool)
+    if not hidden:  # hidden=True: the page keeps the hidden layers and shows / hides them by itself
+        m &= vis
     ids = np.nonzero(m)[0]
     if len(ids) > limit:
         size = (idx.bbox[ids, 2] - idx.bbox[ids, 0]) + (idx.bbox[ids, 3] - idx.bbox[ids, 1])
+        size = size + np.where(vis[ids], size.max() + 1, 0)
         ids = ids[np.argsort(-size)[:limit]]
     tf = st.transform()
     c, s_ = math.cos(math.radians(tf.rot_deg)), math.sin(math.radians(tf.rot_deg))
@@ -679,7 +684,7 @@ def trace_layers_skipped(s: Session, purpose: str = "faces") -> set:
         skip_roles |= {"annotation"}
         if s.d().trace_ignore_piping >= 0.5:
             skip_roles |= {"piping"}
-    return {l.lower() for l, r in s.roles.items() if r in skip_roles}
+    return {l.lower() for l, r in s.roles.items() if r in skip_roles} | {l.lower() for l in s.locked}
 
 
 def trace_key(s: Session, snap: float, gap: float, purpose: str = "faces"):
@@ -776,8 +781,8 @@ def parse_level_text(text: str, unit_scale: float):
     return None
 
 
-def local_texts(s: Session, limit: int = 8000):
-    """Texts of the plot window in local metres: [text, x, y, height_m, rot_deg]."""
+def local_texts(s: Session, limit: int = 8000, hidden: bool = False):
+    """Texts of the plot window in local metres: [text, x, y, height_m, rot_deg, layer]."""
     idx = C.get_index(s.source)
     st = s.cad_settings()
     tf = st.transform()
@@ -785,13 +790,13 @@ def local_texts(s: Session, limit: int = 8000):
     w = st.window
     out = []
     for txt, x, y, h, rot, lay in getattr(idx, "texts", []):
-        if str(lay).lower() in hide:
+        if not hidden and str(lay).lower() in hide:
             continue
         if w and not (min(w[0], w[2]) <= x <= max(w[0], w[2]) and min(w[1], w[3]) <= y <= max(w[1], w[3])):
             continue
         lx, ly = tf.to_local(x, y)
         out.append([txt, round(lx, 3), round(ly, 3), round(h * tf.scale, 4),
-                    round(tf.angle_to_local(rot), 2)])
+                    round(tf.angle_to_local(rot), 2), str(lay)])
         if len(out) >= limit:
             break
     return out
@@ -817,6 +822,27 @@ def text_at(s: Session, x: float, y: float, r: float):
         return None
     lv = parse_level_text(best[1], C.UNITS.get(s.settings.get("units", "m"), 1.0))
     return {"text": best[1], "level": lv}
+
+
+def merge_items(s: Session, ids) -> list:
+    """Join the outlines of several surfaces (they must touch or overlap): the first one keeps its data."""
+    its = [i for i in s.items if i.id in ids and i.kind == "prism"]
+    if len(its) < 2:
+        raise ValueError("Select two or more surfaces (outlines) to merge.")
+    rings = SG.union([i.pts for i in its])
+    if len(rings) != 1:
+        raise ValueError("These surfaces do not touch each other: they cannot be merged into one.")
+    a, gone = its[0], {i.id for i in its[1:]}
+    a.pts, a.outline, a.closures = rings[0], [], []
+    a.z0, a.z1 = min(i.z0 for i in its), max(i.z1 for i in its)
+    for i in s.items:
+        if i.parent in gone:
+            i.parent = a.id
+    if a.parent in gone | {a.id}:
+        a.parent, a.mode = "", "solid"
+    s.items = [i for i in s.items if i.id not in gone]
+    resolve_relations(s)
+    return rings
 
 
 def split_item(s: Session, it: Item, pieces) -> list:
@@ -1279,51 +1305,55 @@ def box_rows(s: Session) -> list:
     resolve_relations(s)
     d3 = []
     for it in s.items:
-        if not _exported(it):
-            continue
-        lay = layer_for(it.cls)
-        if it.kind == "run":
-            rows_run, extra = _run_rows(it, lay)
-            rows += rows_run
-            d3 += extra
-            continue
-        if it.kind == "sphere":
-            d3.append([it.name, "use 3D DXF import", round(it.x, 4), round(it.y, 4), round(it.z - it.r, 4), "", "",
-                       round(it.z + it.r, 4), it.r, round(2 * it.r, 3), lay, "sphere: modelled in the 3D obstructions DXF"])
-            continue
-        if it.kind == "vcyl":
-            rows.append([it.name, "Cylinder", it.x, it.y, it.z0, "", "", "", it.r, round(it.z1 - it.z0, 3), lay, ""])
-        elif it.kind == "pipe":
-            dx, dy = abs(it.x2 - it.x1), abs(it.y2 - it.y1)
-            L = math.hypot(dx, dy) or 1.0
-            r = it.od / 2
-            if min(dx, dy) > r:
-                d3.append([it.name, "use 3D DXF import", "", "", round(it.z - r, 4), "", "", round(it.z + r, 4), round(r, 4),
-                           "", lay, DIAGONAL])
-                continue
-            ex, ey = r * math.sqrt(max(0, 1 - (dx / L) ** 2)), r * math.sqrt(max(0, 1 - (dy / L) ** 2))
-            rows.append([it.name, "Box", round(min(it.x1, it.x2) - ex, 4), round(min(it.y1, it.y2) - ey, 4),
-                         round(it.z - r, 4), round(max(it.x1, it.x2) + ex, 4), round(max(it.y1, it.y2) + ey, 4),
-                         round(it.z + r, 4), "", "", lay, "horizontal pipe as box (CAD Creation cylinder is vertical)"])
-        elif it.kind == "valve":
-            rows.append([it.name, "Box", it.x - it.lx / 2, it.y - it.ly / 2, it.z - it.lz / 2, it.x + it.lx / 2,
-                         it.y + it.ly / 2, it.z + it.lz / 2, "", "", lay, ""])
-        else:
-            cut = any(c.parent == it.id and c.mode in ("raise", "hole") and _exported(c) for c in s.items)
-            if it.mode == "hole" or cut or not SG.is_axis_rect(it.pts):
-                why = ("pit / opening" if it.mode == "hole" else "has cut-outs (steps / pits)" if cut else
-                       "not an axis-aligned rectangle")
-                d3.append([it.name, "use 3D DXF import", "", "", it.z0, "", "", it.z1, "", round(it.z1 - it.z0, 3),
-                           lay, f"{why}: modelled in the 3D obstructions DXF ({len(it.pts)} vertices)"])
-                continue
-            bb = _bbox(it.pts)
-            rows.append([it.name, "Box", round(bb[0], 4), round(bb[1], 4), it.z0, round(bb[2], 4), round(bb[3], 4),
-                         it.z1, "", "", lay, ""])
+        if _exported(it):
+            a, b = item_rows(s, it)
+            rows += a
+            d3 += b
     if d3:
         rows.append([])
         rows.append(["USE 3D DXF IMPORT - these surfaces are not boxes; import the 3D obstructions DXF for them"])
         rows += d3
     return rows
+
+
+def item_rows(s: Session, it: Item):
+    """(CAD Creation rows, "use 3D DXF import" rows) of one item."""
+    lay, rows, d3 = layer_for(it.cls), [], []
+    if it.kind == "run":
+        return _run_rows(it, lay)
+    if it.kind == "sphere":
+        d3.append([it.name, "use 3D DXF import", round(it.x, 4), round(it.y, 4), round(it.z - it.r, 4), "", "",
+                   round(it.z + it.r, 4), it.r, round(2 * it.r, 3), lay, "sphere: modelled in the 3D obstructions DXF"])
+        return rows, d3
+    if it.kind == "vcyl":
+        rows.append([it.name, "Cylinder", it.x, it.y, it.z0, "", "", "", it.r, round(it.z1 - it.z0, 3), lay, ""])
+    elif it.kind == "pipe":
+        dx, dy = abs(it.x2 - it.x1), abs(it.y2 - it.y1)
+        L = math.hypot(dx, dy) or 1.0
+        r = it.od / 2
+        if min(dx, dy) > r:
+            d3.append([it.name, "use 3D DXF import", "", "", round(it.z - r, 4), "", "", round(it.z + r, 4), round(r, 4),
+                       "", lay, DIAGONAL])
+            return rows, d3
+        ex, ey = r * math.sqrt(max(0, 1 - (dx / L) ** 2)), r * math.sqrt(max(0, 1 - (dy / L) ** 2))
+        rows.append([it.name, "Box", round(min(it.x1, it.x2) - ex, 4), round(min(it.y1, it.y2) - ey, 4),
+                     round(it.z - r, 4), round(max(it.x1, it.x2) + ex, 4), round(max(it.y1, it.y2) + ey, 4),
+                     round(it.z + r, 4), "", "", lay, "horizontal pipe as box (CAD Creation cylinder is vertical)"])
+    elif it.kind == "valve":
+        rows.append([it.name, "Box", it.x - it.lx / 2, it.y - it.ly / 2, it.z - it.lz / 2, it.x + it.lx / 2,
+                     it.y + it.ly / 2, it.z + it.lz / 2, "", "", lay, ""])
+    else:
+        cut = any(c.parent == it.id and c.mode in ("raise", "hole") and _exported(c) for c in s.items)
+        if it.mode == "hole" or cut or not SG.is_axis_rect(it.pts):
+            why = ("pit / opening" if it.mode == "hole" else "has cut-outs (steps / pits)" if cut else
+                   "not an axis-aligned rectangle")
+            d3.append([it.name, "use 3D DXF import", "", "", it.z0, "", "", it.z1, "", round(it.z1 - it.z0, 3),
+                       lay, f"{why}: modelled in the 3D obstructions DXF ({len(it.pts)} vertices)"])
+            return rows, d3
+        bb = _bbox(it.pts)
+        rows.append([it.name, "Box", round(bb[0], 4), round(bb[1], 4), it.z0, round(bb[2], 4), round(bb[3], 4),
+                     it.z1, "", "", lay, ""])
+    return rows, d3
 
 
 def _run_rows(it: Item, lay: str):

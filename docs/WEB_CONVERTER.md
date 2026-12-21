@@ -50,13 +50,13 @@
 | الأداة | الاختصار | الاستخدام |
 |---|---|---|
 | Pick inside | `P` | حرّك الماوس داخل أي مساحة مغلقة فيظهر حدها، وانقر لإضافتها. الأداة تقفل الفجوات الصغيرة بين الخطوط تلقائياً وتعلّمها باللون الماجنتا |
-| Walk edge | `W` | انقر على الأركان واحداً بعد الآخر. الـ snap يفضّل بالترتيب: طرف خط، ثم تقاطع، ثم منتصف، ثم أقرب نقطة، ثم عمودي. بعد أول ضلع تقترح الأداة متابعة الخط حتى الركن التالي: `Enter` أو `Space` للقبول، و`Tab` للتبديل بين التفرعات. يمكن كتابة طول (`5`) أو طول وزاوية (`5<90`) ثم `Enter`. للإقفال انقر على نقطة البداية أو اضغط `C`، و`Backspace` يلغي آخر نقطة |
+| Walk edge | `W` | انقر على الأركان واحداً بعد الآخر. الـ snap يفضّل بالترتيب: طرف خط، ثم تقاطع، ثم منتصف، ثم أقرب نقطة، ثم عمودي. بعد أول ضلع تقترح الأداة متابعة الخط حتى الركن التالي: `Enter` أو `Space` للقبول، و`Tab` للتبديل بين التفرعات. يمكن كتابة طول (`5`) أو طول وزاوية (`5<90`) ثم `Enter`. للإقفال انقر على نقطة البداية أو اضغط `Enter`، و`Backspace` يلغي آخر نقطة |
 | Closed entity | `E` | انقر على polyline مغلق أو دائرة (الدائرة تتحول إلى أسطوانة رأسية) |
-| Box | `B` | اسحب مستطيلاً |
+| Rect | `R` | اسحب مستطيلاً، أو حدد ركناً واكتب الأبعاد |
 | Split | `S` | ارسم خط قطع عبر سطح فينقسم إلى جزأين، ثم ارفع أو اخفض أي جزء |
-| Level from text | `L` | انقر على نص منسوب (`EL +0.300` أو `TOS 2500` أو `H=` أو `CL EL` أو `B.O.P`...) واختر تطبيقه على السطح المحدد أو على الأسطح الجديدة |
+| Level from text | `N` | انقر على نص منسوب (`EL +0.300` أو `TOS 2500` أو `H=` أو `CL EL` أو `B.O.P`...) واختر تطبيقه على السطح المحدد أو على الأسطح الجديدة |
 
-أدوات مساعدة: `V` للتحديد، و`M` للقياس، و`F` لعرض الرسمة كاملة، و`F8` لتفعيل Ortho، و`Esc` للخروج من الأداة، و`Delete` لحذف المحدد، و`Ctrl+Z` / `Ctrl+Y` للتراجع والإعادة.
+أدوات مساعدة: `V` للتحديد، و`D` للقياس، و`F` لعرض الرسمة كاملة، و`F8` لتفعيل Ortho، و`Esc` للخروج من الأداة، و`Delete` لحذف المحدد، و`Ctrl+Z` / `Ctrl+Y` للتراجع والإعادة.
 
 ### الارتفاعات والعلاقات
 
@@ -76,6 +76,26 @@
 ### الجدول والتعديل الجماعي
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
+
+### الجديد في الإصدار 6
+
+**أدوات الرسم:** مضلع أو رسم حر (`G`)، مستطيل (`R`)، دائرة أو وعاء رأسي (`C`)، حائط (`B`)، حائط منحني، خزان أفقي (`H`)، سلالم، Pipe rack، مسار ماسورة (`L`)، منطقة (`Z`)، منطقة مستثناة، نقطة تسرب (`I`). وللتعديل: تحريك (`M`)، نسخ (`Shift+C`)، لف (`O`)، Mirror، Scale، Split (`S`)، ودمج الأسطح المتلامسة من قائمة الكليك اليمين.
+
+**كتابة الأرقام:** اكتب الطول والماوس في مكانه، و`Tab` ينقلك للخانة التالية. الوحدات مقبولة: `2500mm` و`2,5` و`8'6"` والأرقام العربية.
+
+**الارتفاعات:** اختر Level من الشريط السفلي قبل الرسم، أو ارسم على وش عنصر في الـ 3D. مقابض الـ 3D تحرك العنصر وتغيّر سقفه وقاعدته.
+
+**Layers:** إظهار وإخفاء، عرض layer واحد فقط، وقفل: الـ layer المقفول يظهر لكن لا يلتقطه الـ snap ولا التتبع.
+
+**Checks:** يعرض العناصر اللي فيها مشكلة (حدود متقاطعة، ارتفاع صفر، ...) مع زر إصلاح.
+
+**الربط بالدراسة:** أول مرة اضغط «استيراد من الرسمة». بعد كده أي تغيير في الرسمة ينتقل للدراسة لوحده لما تسيب مساحة الرسمة. اللي عدّلته أو مسحته في الدراسة بيفضل زي ما هو، وزر الاستيراد يرجّع كل شيء من الرسمة. لو الموديل اتغير بعد استيراد نتائج Detect3D، تظهر علامة «Detect3D ⚠» فوق.
+
+**التغطية:** المحرك الداخلي بيحسب الحجب بالشكل الحقيقي للعنصر، مش بالصندوق المحيط بيه، فنسب التغطية ممكن تختلف عن الإصدار 5. لو عنصر لا يحجب الرؤية (سور شبك مثلاً)، شيل علامة "blocks the view".
+
+**اختصارات اتغيرت عن 5.1:** `L` بقى مسار ماسورة (كان المنسوب، وبقى `N`)، و`B` حائط (كان المستطيل، وبقى `R`)، و`C` دائرة. `?` يعرض كل الاختصارات، و`Ctrl+K` كل الأوامر.
+
+**حساسية الماوس:** كلها بالبكسل على الشاشة، فلا تتأثر بالزوم ولا بوحدات الرسمة. مكانها سطر `TOL` في `fgsuite/web/page_draw.py`: snap 12، إمساك المقابض 9، الإقفال على نقطة البداية 10، زاوية polar ‏9، خطوط المحاذاة 7.
 
 ### الحساسية (Trace tolerances)
 
@@ -153,6 +173,19 @@
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
 
+### New in v6
+
+- **Draw:** polygon / freehand `G`, rectangle `R`, circle / vessel `C`, wall `B`, curved wall, horizontal drum `H`, stairs, pipe rack, pipe route `L`, zone `Z`, null zone, leak `I`. **Edit:** move `M`, copy `Shift+C`, rotate `O`, mirror, scale, split `S`, merge touching surfaces (right-click).
+- **Numbers:** type while drawing, `Tab` for the next field. `2500mm`, `2,5`, `8'6"` and Arabic digits are accepted.
+- **Levels:** choose the work level in the status bar, or draw on an object face in 3D. 3D handles move an item and change its top / base.
+- **Layers:** show, hide, solo, lock (a locked layer is shown but never snapped or traced).
+- **Checks:** lists items with a problem and repairs them.
+- **Study link:** after the first "Import from drawing", later drawing changes are copied when you leave the Drawing workspace. Names, fluids and deletions made in the study are kept; the import button brings everything back. "Detect3D ⚠" appears when the model changed after the results were imported.
+- **Coverage:** sight lines are now blocked by the real shape, not its bounding box, so percentages can differ from v5. Clear "blocks the view" for open items such as fences.
+- **Changed keys:** `L` is pipe route (level is `N`), `B` is wall (rectangle is `R`), `C` is circle. `?` lists all keys, `Ctrl+K` all commands, `F3` snap, `F8` ortho, `F9` grid, `F10` polar.
+- **Mouse tolerances** are screen pixels, independent of zoom and drawing units: `TOL` in `fgsuite/web/page_draw.py` (snap 12, grips 9, close 10, polar 9, tracking 7).
+- **Not read:** 3D solids (ACIS), proxy objects, OLE / images and unbound XREFs. The file report names what was skipped.
+
 ### Editing after drawing (v5.1)
 
 Select an item (`V`, click). Then:
@@ -190,13 +223,13 @@ and Z1. Height and Z1 are linked, and a negative Z0 is allowed.
 | Tool | Key | Use |
 |---|---|---|
 | Pick inside | `P` | Hover an enclosed area to highlight it, click to add. Small gaps (up to the gap tolerance) are closed and shown in magenta |
-| Walk edge | `W` | Click corners. Snap priority: end > intersection > mid > nearest > perpendicular. After the first edge the tool proposes following the line chain: `Enter`/`Space` accepts, `Tab` cycles branches. Type `5` or `5<90` + `Enter` for length/angle. Close with a click on the start point or `C`. `Backspace` removes the last point |
+| Walk edge | `W` | Click corners. Snap priority: end > intersection > mid > nearest > perpendicular. After the first edge the tool proposes following the line chain: `Enter`/`Space` accepts, `Tab` cycles branches. Type `5` or `5<90` + `Enter` for length/angle. Close with a click on the start point or `Enter`. `Backspace` removes the last point |
 | Closed entity | `E` | Click a closed polyline or a circle (circle → vertical cylinder) |
-| Box | `B` | Drag a rectangle |
+| Rect | `R` | Drag a rectangle, or click a corner and type the sizes |
 | Split | `S` | Draw a cut line across a surface; raise or lower either part afterwards |
-| Level from text | `L` | Click an elevation text (`EL`, `TOS`, `H=`, `CL EL`, `B.O.P`, …) and apply it to the selection or to new surfaces |
+| Level from text | `N` | Click an elevation text (`EL`, `TOS`, `H=`, `CL EL`, `B.O.P`, …) and apply it to the selection or to new surfaces |
 
-Other keys: `V` select, `M` measure, `F` fit, `F8` ortho, `Esc` stop, `Delete`, `Ctrl+Z` / `Ctrl+Y`.
+Other keys: `V` select, `D` measure, `F` fit, `F8` ortho, `Esc` stop, `Delete`, `Ctrl+Z` / `Ctrl+Y`.
 
 Relations:
 - *solid*: independent.

@@ -259,6 +259,50 @@ def untangle(pts) -> list:
     return out
 
 
+def union(polys) -> list:
+    """Outlines of the union of several closed outlines (one per separate island; inner openings are filled)."""
+    P = [[tuple(map(float, p[:2])) for p in simplify(q)] for q in polys if len(q) >= 3]
+    if not P:
+        return []
+    x0, y0, x1, y1 = bbox([p for q in P for p in q])
+    tol = max(math.hypot(x1 - x0, y1 - y0) * 1e-7, 1e-4)
+    segs = [[*q[i], *q[(i + 1) % len(q)]] for q in P for i in range(len(q))]
+    g = PlanarGraph(segs, snap=tol, gap=0.0, close_gaps=False)
+    edges = set()
+    for f in range(g.n_faces):
+        if g.face_area[f] <= tol * tol:
+            continue
+        N_ = [int(g.he_org[h]) for h in g.face_ring(f)]
+        tris = triangulate([tuple(map(float, g.nodes[n])) for n in N_])
+        if not tris:
+            continue
+        t = max(tris, key=lambda t: abs(area(t)))
+        cx, cy = sum(p[0] for p in t) / 3, sum(p[1] for p in t) / 3
+        if any(winding(cx, cy, q) for q in P):
+            edges |= set(zip(N_, N_[1:] + N_[:1]))
+    nxt = {}
+    for a, b in edges:
+        if (b, a) not in edges:  # inner edges cancel out
+            nxt.setdefault(a, []).append(b)
+    out = []
+    while nxt:
+        a0 = next(iter(nxt))
+        ring, a = [], a0
+        while a in nxt:
+            b = nxt[a].pop()
+            if not nxt[a]:
+                del nxt[a]
+            ring.append(tuple(map(float, g.nodes[a])))
+            a = b
+            if a == a0:
+                break
+        ring = simplify(ring, tol=tol)
+        if len(ring) >= 3 and area(ring) > tol * tol:  # clockwise rings are openings
+            out.append([[round(p[0], 4), round(p[1], 4)] for p in ring])
+    out.sort(key=lambda r: -abs(area(r)))
+    return [r for k, r in enumerate(out) if not any(inside_poly(r, big) for big in out[:k])]
+
+
 def winding(x, y, pts) -> int:
     """How many times the outline goes around the point."""
     w, n = 0, len(pts)

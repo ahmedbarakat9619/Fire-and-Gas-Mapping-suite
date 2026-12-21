@@ -110,7 +110,7 @@ table.t td.ro{color:var(--mute);padding:4px 8px}table.t td.c{text-align:center}
 .toast.err{background:#c92a2a}.toast.ok{background:#2b8a3e}
 @keyframes tin{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
 kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font:11px Consolas,monospace;background:var(--panel2);color:var(--mute)}
-iframe#drawframe{border:0;width:100%;height:100%;display:block;background:#fff}
+canvas{direction:ltr}iframe#drawframe{border:0;width:100%;height:100%;display:block;background:#fff}
 .empty{padding:40px;text-align:center;color:var(--mute)}
 .busy{position:fixed;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,transparent,var(--acc),transparent);background-size:40% 100%;animation:bz 1s linear infinite;z-index:70;display:none}
 @keyframes bz{from{background-position:-40% 0}to{background-position:140% 0}}
@@ -127,7 +127,7 @@ iframe#drawframe{border:0;width:100%;height:100%;display:block;background:#fff}
   <button onclick="quitApp()" title="Close"><svg viewBox="0 0 24 24"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></svg><span data-t="Close|إغلاق"></span></button>
  </nav>
  <header id="top"><div style="min-width:0"><div class="title" id="ptitle">F&G Mapping Suite</div><div class="sub" id="ppath"></div></div>
-  <span id="saved">-</span><span class="grow"></span>
+  <span id="saved">-</span><span id="stale" class="chip" style="display:none;background:#e03131;color:#fff;padding:2px 9px;border-radius:9px" title="The 3D model changed after the Detect3D results were imported / الموديل اتغير بعد استيراد نتائج Detect3D">Detect3D ⚠</span><span class="grow"></span>
   <div class="cmdk" onclick="palette()"><svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" fill="none" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span data-t="Search commands|ابحث عن أي أمر"></span><kbd>Ctrl K</kbd></div>
   <button class="btn ghost" onclick="undo()" title="Ctrl+Z">&#8630;</button><button class="btn ghost" onclick="redo()" title="Ctrl+Y">&#8631;</button>
   <button class="btn" onclick="newStudy()" data-t="New|جديد"></button><button class="btn" onclick="openStudy()" data-t="Open|فتح"></button>

@@ -27,6 +27,7 @@ def _r(v, n=4):
 
 
 class Study:
+    drawing_state = None  # the drawing tool's state, set by the server
     def __init__(self, workdir: str):
         self.workdir = workdir
         self.p = Project()
@@ -197,13 +198,38 @@ class Study:
     def from_drawing(self, sess, opts: dict) -> dict:
         """Copy the traced 3D model into the study: pipe runs (one per straight leg), valves (fittings), surfaces /
         vessels / spheres (obstacles, bounding boxes), confirmed leak sources. Items that came from the drawing
-        before are replaced (source = 'drawing')."""
+        before are replaced (source = 'drawing') but keep their id and what the engineer set in the study.
+        opts["auto"]: only what changed in the drawing since the last copy is written, and what the engineer
+        deleted in the study stays deleted."""
         from ..core import cad_convert as K
         if sess is None:
             raise ValueError("Open a drawing in the Drawing workspace first.")
         p = self.p
         K.resolve_relations(sess)
         tag = "drawing"
+        last = (p.d3d_settings.get("drawing") or {}).get("last") or {}  # values written by the previous copy
+        now, auto = {}, bool(opts.get("auto"))
+        old = {"run": {r.name: r for r in p.pipe_runs if r.source == tag},
+               "fit": {f.name: f for f in p.fittings if f.name.startswith("[drw] ")},
+               "obs": {}, "leak": {l.tag: l for l in p.leak_sources if l.description.startswith("[drawing]")}}
+        for o in p.obstacles:
+            if o.name.startswith("[drw] "):
+                old["obs"].setdefault(o.name, []).append(o)
+
+        def keep(kind, new, key):
+            """Same identity as before; None when the engineer deleted it in the study."""
+            now.setdefault(kind, []).append(key)
+            was = old[kind].get(key)
+            if isinstance(was, list):
+                was = was.pop(0) if was else None
+            elif was is not None:
+                old[kind].pop(key)
+            if was is None:
+                return None if auto and last.get(kind, []).count(key) >= now[kind].count(key) else new
+            new.id = was.id
+            if hasattr(new, "include"):
+                new.include = was.include
+            return new
         p.pipe_runs = [r for r in p.pipe_runs if r.source != tag]
         p.fittings = [f for f in p.fittings if not f.name.startswith("[drw] ")]
         p.obstacles = [o for o in p.obstacles if not o.name.startswith("[drw] ")]
@@ -222,15 +248,18 @@ class Study:
                 for k, (a, b) in enumerate(zip(P[:-1], P[1:])):
                     if math.dist(a, b) < 1e-3:
                         continue
-                    p.pipe_runs.append(PipeRun(name=f"{it.name}-{k + 1}", x1=_r(a[0]), y1=_r(a[1]), z1=_r(a[2]), x2=_r(b[0]),
-                                               y2=_r(b[1]), z2=_r(b[2]), od=it.od, nps=it.nps, source=tag))
-                    n["runs"] += 1
+                    new = PipeRun(name=f"{it.name}-{k + 1}", x1=_r(a[0]), y1=_r(a[1]), z1=_r(a[2]), x2=_r(b[0]),
+                                  y2=_r(b[1]), z2=_r(b[2]), od=it.od, nps=it.nps, source=tag)
+                    if keep("run", new, new.name):
+                        p.pipe_runs.append(new)
+                        n["runs"] += 1
             elif it.kind == "valve":
-                p.fittings.append(Fitting(name="[drw] " + it.name, kind="valve", x=it.x, y=it.y, z=it.z, lx=it.lx,
-                                          ly=it.ly, lz=it.lz))
-                n["fittings"] += 1
+                new = Fitting(name="[drw] " + it.name, kind="valve", x=it.x, y=it.y, z=it.z, lx=it.lx, ly=it.ly, lz=it.lz)
+                if keep("fit", new, new.name):
+                    p.fittings.append(new)
+                    n["fittings"] += 1
             elif it.mode != "hole":
-                new = obstacles_of(it, kids.get(it.id, ()))
+                new = [o for o in obstacles_of(it, kids.get(it.id, ())) if keep("obs", o, o.name)]
                 p.obstacles += new
                 n["obstacles"] += len(new)
         if opts.get("leaks", True):
@@ -244,13 +273,23 @@ class Study:
                         break
                 kind = {"fitting": "flange", "user": "other"}.get(lk.kind, lk.kind if lk.kind in
                                                                  ("flange", "small_bore", "closure", "seal", "instrument") else "other")
-                p.leak_sources.append(LeakSource(tag=lk.tag, kind=kind, description="[drawing] " + (lk.note or ""),
-                                                 x=lk.x, y=lk.y, z=lk.z, zone_id=zid))
+                was = old["leak"].get(lk.tag)
+                new = LeakSource(tag=lk.tag)
+                if not keep("leak", new, lk.tag):
+                    continue
+                if was is not None:
+                    new = was
+                vals = {"kind": kind, "description": "[drawing] " + (lk.note or ""), "x": lk.x, "y": lk.y, "z": lk.z,
+                        "zone_id": zid}
+                self._write(new, vals, last.get("leak_vals", {}).get(lk.tag) if was is not None else None,
+                            () if auto else ("x", "y", "z"))
+                now.setdefault("leak_vals", {})[lk.tag] = vals
+                p.leak_sources.append(new)
                 n["leaks"] += 1
-        n["zones"] = self._zones_from_drawing(sess)
+        n["zones"] = self._zones_from_drawing(sess, last.get("zone_vals", {}), now.setdefault("zone_vals", {}), auto)
         if sess.settings:
             p.cad = {**dict(sess.settings), "linked": True}
-        p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess)}
+        p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess), "last": now}
         self.dirty = True
         return n
 
@@ -271,7 +310,14 @@ class Study:
         if ln:
             self.p.d3d_settings["results_sig"] = ln.get("sig")
 
-    def _zones_from_drawing(self, sess) -> int:
+    @staticmethod
+    def _write(o, vals: dict, was: dict | None, force=()):
+        """Set the fields that changed in the drawing since the last copy; the engineer's own edits stay."""
+        for k, v in vals.items():
+            if was is None or k in force or was.get(k) != v:
+                setattr(o, k, v)
+
+    def _zones_from_drawing(self, sess, last, now, auto) -> int:
         """Zones / null-zones drawn on the plan: created or updated by their drawing id (ranking data is kept)."""
         from ..core.model import NullZone, Zone
         p, n = self.p, 0
@@ -283,21 +329,26 @@ class Study:
             null = z.get("kind") == "null"
             lst = p.null_zones if null else p.zones
             o = next((q for q in lst if q.id == "drw-" + zid), None)
+            was = last.get(zid) if o is not None else None
+            if o is None and auto and zid in last:  # deleted in the study
+                now[zid] = last[zid]
+                continue
             if o is None:
                 o = NullZone(id="drw-" + zid) if null else Zone(id="drw-" + zid)
                 if not null:
                     o.hazards = z.get("hazards", "all")
                 lst.append(o)
-            o.name = z.get("name") or o.name
-            for k in rect:
-                setattr(o, k, _r(float(z[k])))
+            vals = {k: _r(float(z[k])) for k in rect}
+            if z.get("name"):
+                vals["name"] = z["name"]
+            vals.update({"z0": float(z.get("z0", 0)), "z1": float(z.get("z1", 3))} if null else
+                        {"floor_z": float(z.get("z0", 0)), "ceiling_z": float(z.get("z1", 6))})
+            self._write(o, vals, was, () if auto else rect)
+            now[zid] = vals
             if null:
-                o.z0, o.z1 = float(z.get("z0", 0)), float(z.get("z1", 3))
                 cx, cy = (o.x0 + o.x1) / 2, (o.y0 + o.y1) / 2
                 home = next((q for q in p.zones if q.x0 <= cx <= q.x1 and q.y0 <= cy <= q.y1), None)
                 o.parent_id = home.id if home else o.parent_id
-            else:
-                o.floor_z, o.ceiling_z = float(z.get("z0", 0)), float(z.get("z1", 6))
             n += 1
         keep = {"drw-" + str(z.get("id")) for z in sess.zones}
         p.zones = [q for q in p.zones if not q.id.startswith("drw-") or q.id in keep]

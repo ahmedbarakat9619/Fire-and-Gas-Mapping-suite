@@ -82,7 +82,7 @@ class State:
                 "roles_all": K.ROLES, "role_help": K.ROLE_HELP, "units_all": list(K.C.UNITS),
                 "items": [self.item_json(it) for it in s.items], "leaks": [asdict(l) for l in s.leaks],
                 "zones": s.zones, "last_export": self.last_export, "classes": K.SURFACE_CLASSES, "modes": K.MODES,
-                "levels": s.levels, "issues": K.all_issues(s),
+                "levels": s.levels, "scale": s.cad_settings().transform().scale, "locked": s.locked, "issues": K.all_issues(s),
                 "export_stale": bool(self.last_export) and self.export_sig != K.signature(s),
                 "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR, "kinds": K.KINDS, "kind_help": K.KIND_HELP,
                 "version": TOOL_VERSION}
@@ -166,12 +166,18 @@ def make_handler(st: State):
                 if u.path == "/api/state":
                     return self._json(st.summary())
                 if u.path == "/api/geometry":
-                    return self._json(K.viewer_geometry(self._need()))
+                    return self._json(K.viewer_geometry(self._need(), hidden="all" in q))
                 if u.path == "/api/texts":
-                    return self._json({"texts": K.local_texts(self._need())})
+                    return self._json({"texts": K.local_texts(self._need(), hidden="all" in q)})
                 if u.path == "/api/mesh":
                     with st.lock:
                         return self._json(K.mesh_json(self._need()))
+                if u.path == "/api/box":  # the rows of one item exactly as in the exported Excel
+                    with st.lock:
+                        s = self._need()
+                        it = next((i for i in s.items if i.id == q.get("id", [""])[0]), None)
+                        rows, d3 = K.item_rows(s, it) if it else ([], [])
+                    return self._json({"rows": rows + d3})
                 if u.path == "/api/file":
                     p = os.path.abspath(q.get("path", [""])[0])
                     roots = [st.workdir, os.path.abspath(st.out_dir or st.workdir),
@@ -216,7 +222,8 @@ def make_handler(st: State):
                         return self._json({"snap": None, "ready": False})
                     last = d.get("last")
                     return self._json({"snap": g.snap_point(float(d["x"]), float(d["y"]), float(d["r"]),
-                                                            tuple(last) if last else None), "ready": True})
+                                                            tuple(last) if last else None,
+                                                            tuple(d.get("kinds") or K.SG.SNAP_KINDS)), "ready": True})
                 if u.path == "/api/shutdown":
                     with st.lock:
                         st.autosave()
@@ -253,6 +260,8 @@ def make_handler(st: State):
                             K.set_rotation(s, float(d["rot_deg"]))
                         if "roles" in d:
                             s.roles.update({k: v for k, v in d["roles"].items() if v in K.ROLES})
+                        if "locked" in d:
+                            s.locked = [str(x) for x in d["locked"]]
                         if "defaults" in d:
                             s.defaults.update({k: float(v) for k, v in d["defaults"].items()})
                         if d.get("out_dir"):
@@ -333,6 +342,13 @@ def make_handler(st: State):
                         return self._json(out)
                     elif u.path == "/api/items":
                         s.items = [K.Item.from_dict(x) for x in d.get("items", [])]
+                        if "leaks" in d:  # one request = one saved state (undo restores everything together)
+                            s.leaks = [K.Leak(**{k: v for k, v in x.items() if k in K.Leak.__dataclass_fields__})
+                                       for x in d["leaks"]]
+                        if "zones" in d:
+                            s.zones = d["zones"]
+                        if "levels" in d:
+                            s.levels = d["levels"]
                         warn = K.resolve_relations(s)
                         st.autosave()
                         out = st.summary()
@@ -346,6 +362,8 @@ def make_handler(st: State):
                     elif u.path == "/api/levels":
                         s.levels = sorted(({"name": str(x["name"])[:40], "z": float(x["z"])}
                                            for x in d.get("levels", [])), key=lambda x: x["z"])
+                    elif u.path == "/api/items/merge":
+                        K.merge_items(s, set(d.get("ids", [])))
                     elif u.path == "/api/items/repair":
                         ids = set(d.get("ids", []))
                         done = [K.repair_item(s, it) for it in list(s.items) if it.id in ids]

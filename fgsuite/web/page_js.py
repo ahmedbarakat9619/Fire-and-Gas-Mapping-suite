@@ -23,8 +23,8 @@ async function api(path,body,raw){
   return j}
 function setState(j){S=j; CLS_COL=Object.assign({},j.cls_color||{}); for(const it of (S.items||[])) it.fp=it.fp||fpOf(it); refreshSide(); renderTable(); draw(); if(view!=='2d') mesh3dLater()}
 function invalidateGraph(){graph=null;graphBusy=null;hover=null;snapRes=null}
-async function loadGeo(fitView){ if(!S||!S.open) return; G=await api('/api/geometry'); TX=(await api('/api/texts')).texts; computeBB(); if(fitView) fit(); draw(); try{ if(window.parent!==window) window.parent.postMessage({type:'drawing-changed'},location.origin)}catch(e){} }
-function computeBB(){let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;for(const [l,f] of G.polys){for(let i=0;i<f.length;i+=2){const x=f[i],y=f[i+1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}geoBB=[x0,y0,x1,y1]}
+async function loadGeo(fitView){ if(!S||!S.open) return; [G,TX]=await Promise.all([api('/api/geometry?all=1'),api('/api/texts?all=1').then(j=>j.texts)]); computeBB(); if(fitView) fit(); draw(); notifyApp()}
+function computeBB(){ if(G.extents){ geoBB=G.extents.slice(); return} let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;for(const [l,f] of G.polys){for(let i=0;i<f.length;i+=2){const x=f[i],y=f[i+1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}geoBB=[x0,y0,x1,y1]}
 async function ensureGraph(){ if(graph) return graph; if(graphBusy) return graphBusy; if(!S||!S.open) return null;
   guide('Building the trace graph of the window ... (once per window / layers / tolerances)');
   graphBusy=api('/api/trace/build',{}).then(j=>{graph=j;graphBusy=null;const s=j.stats;
@@ -44,13 +44,15 @@ async function browseDxf(){ try{ const r=await fetch('/study/pick',{method:'POST
 async function openPath(){ afterOpen(await api('/api/open',{path:$('path').value}))}
 async function upload(inp){ const f=inp.files[0]; if(!f) return; const buf=await f.arrayBuffer(); toast('Uploading '+f.name+' ...');
   afterOpen(await api('/api/upload?name='+encodeURIComponent(f.name),buf,true))}
-async function setSettings(d){ await flushSave(); const j=await api('/api/settings',d); invalidateGraph(); setState(j); if('units' in d||'rot_deg' in d||'roles' in d) await loadGeo(true)}
+async function setSettings(d){ await flushSave(); if('units' in d||'rot_deg' in d) undoReset(); const j=await api('/api/settings',d); invalidateGraph(); setState(j); if('units' in d||'rot_deg' in d) await loadGeo(true); else if('roles' in d) notifyApp()}
+function notifyApp(){ try{ if(window.parent!==window) window.parent.postMessage({type:'drawing-changed'},location.origin)}catch(e){} }
 async function clearWindow(){ await flushSave(); invalidateGraph(); setState(await api('/api/window',{clear:true})); await loadGeo(true)}
 async function loadSession(){ undoReset(); invalidateGraph(); setState(await api('/api/session/load',{path:$('sesspath').value})); await loadGeo(true); openStep(4)}
 async function saveTol(){ await flushSave(); const sn=+$('tsnap').value/1000, gp=+$('tgap').value/1000; if(!(sn>0)) return toast('Snap must be > 0',true);
   invalidateGraph(); setState(await api('/api/settings',{defaults:{trace_snap:sn,trace_gap:gp,trace_ignore_piping:$('tpipe').checked?1:0}})); await ensureGraph(); toast('Trace graph rebuilt')}
-function clsDefaults(){ const c=$('newcls').value.trim(), d=S?S.defaults:{}; const h={equipment:d.equipment_h,building:d.building_h,structure:d.structure_h,slab:d.slab_h,pit:d.pit_depth,roof:d.roof_h,custom:d.custom_h}[c];
-  if(h!==undefined){$('newh').value=(+h).toFixed(2)} $('newz0').value=c==='pit'?(-(+h||1)).toFixed(2):'0'}
+function clsDefaults(){ if(IDLE_M.includes(mode)&&sel.size) return;   // the strip shows a selected item: only its class changes
+  const c=$('newcls').value.trim(), d=S?S.defaults:{}; const h={equipment:d.equipment_h,building:d.building_h,structure:d.structure_h,slab:d.slab_h,pit:d.pit_depth,roof:d.roof_h,custom:d.custom_h}[c];
+  if(h!==undefined){$('newh').value=(+h).toFixed(2)} $('newz0').value=c==='pit'?(-(+h||1)).toFixed(2):'0'; toolVals(false)}
 function refreshSide(){
   if(!S||!S.open){ $('info').innerHTML='Work folder: <b>'+(S?S.workdir:'')+'</b>'; return}
   $('hdrfile').textContent='\u200e'+S.source;$('hdrfile').title=S.source;
@@ -58,7 +60,7 @@ function refreshSide(){
   $('units').innerHTML=S.units_all.map(u=>`<option ${u==S.settings.units?'selected':''}>${u}</option>`).join('');
   $('rot').value=S.settings.rot_deg||0; $('unitsWhy').textContent=i.units_reason;
   const w=S.settings.window; $('frame').innerHTML=`Origin (drawing units): <b>${(+S.settings.origin_x).toFixed(1)}, ${(+S.settings.origin_y).toFixed(1)}</b><br>Window: <b>${w&&w.length?w.map(v=>(+v).toFixed(0)).join(', '):'whole drawing'}</b>`;
-  const lay=Object.keys(S.roles).sort(); $('layers').innerHTML=lay.map(l=>`<tr><td title="${esc(l)}"><span class="dot" style="background:${ROLE_COL[S.roles[l]]}"></span>${esc(l)}</td><td>${S.info.layers[l]||''}</td><td><select data-layer="${esc(l)}" onchange="setRole(this.dataset.layer,this.value)">${S.roles_all.map(r=>`<option ${r==S.roles[l]?'selected':''}>${r}</option>`).join('')}</select></td></tr>`).join('');
+  renderLayers();
   { const all=[...new Set([...(S.classes||[]),'vessel','pipe',...S.items.map(i=>i.cls)])]; $('clslist').innerHTML=all.map(c=>`<option value="${esc(c)}">`).join(''); if(!$('newcls').value){$('newcls').value='equipment';clsDefaults()} }
   for(const k of ['pipe_cl_z','min_vessel_r']){const e=$('df_'+k); if(e&&document.activeElement!==e) e.value=S.defaults[k]}
   if(document.activeElement!==$('tsnap')) $('tsnap').value=(S.defaults.trace_snap*1000).toFixed(1);
@@ -76,7 +78,9 @@ function refreshSide(){
   $('legend').innerHTML=leg+'<div><span style="border:1.5px dashed #9c36b5"></span>candidate</div><div><span style="background:#e64980"></span>closed gap</div><div><span style="background:#c92a2a;border-radius:50%"></span>leak</div>';
   if(S.last_export) showExport(S.last_export);
 }
-async function setRole(l,r){ const roles={};roles[l]=r; await setSettings({roles}) }
+async function setRole(l,r){ snapshot(); S.roles[l]=r; await saveLayers()}
+// layer edits are drawn at once; the trace graph is rebuilt when a tool needs it
+async function saveLayers(){ invalidateGraph(); draw(); renderLayers(); await setSettings({roles:S.roles,locked:S.locked||[]}); renderLayers(); if(!['select','pan'].includes(mode)) ensureGraph().catch(()=>{})}
 async function suggestRun(){ if(!S||!S.open) return toast('Open a DXF first',true); snapshot(); await flushSave();
   await api('/api/settings',{defaults:{pipe_cl_z:+$('df_pipe_cl_z').value,min_vessel_r:+$('df_min_vessel_r').value}}); toast('Suggesting ...');
   const j=await api('/api/suggest',{}); setState(j); const r=j.recognition;
@@ -110,17 +114,23 @@ function hashCol(t){let h=0;for(const c of String(t))h=(h*31+c.charCodeAt(0))>>>
 function colOf(it){return it.color||CLS_COL[it.cls]||toHex(hashCol(it.cls))}
 function toHex(c){const d=document.createElement('canvas').getContext('2d');d.fillStyle=c;return d.fillStyle}
 function areaOf(p){let a=0;for(let i=0,j=p.length-1;i<p.length;j=i++)a+=(p[j][0]*p[i][1]-p[i][0]*p[j][1]);return a/2}
+// the drawing under the model: one cached path per look (role / CAD colour), stroked with the view transform, so
+// panning a big drawing costs a few strokes. Colours that would vanish on the background are adapted.
+let ULC=null;
+function lumOf(h){const [r,g,b]=hexRgb(h).map(v=>v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4));return 0.2126*r+0.7152*g+0.0722*b}
+function readable(col,bg,min){ const L=(a,b)=>(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05), lb=lumOf(bg); if(L(lumOf(col),lb)>=min) return col; let c=hexRgb(col); if(Math.max(...c)-Math.min(...c)<0.04){ const v=1-c[0]; c=[v,v,v]} const to=lb>0.4?0:1; for(let k=0;k<12;k++){ const h='#'+c.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join(''); if(L(lumOf(h),lb)>=min) return h; c=c.map(v=>v+(to-v)*0.25)} return to?'#ffffff':'#000000'}
+const layerOn=l=>(S.roles[l]||'auto')!=='hide'&&(!SOLO||SOLO===l);
+function paintUnderlay(d){ const key=[JSON.stringify(S.roles),PREF.cad,SOLO,document.documentElement.dataset.theme].join('|');
+  if(!ULC||ULC.g!==G||ULC.key!==key){ const by={}; for(const [li,f] of G.polys){ const l=G.layers[li]; if(!layerOn(l)) continue; const r=S.roles[l]||'auto'; const c=PREF.cad&&G.colors&&G.colors[l]?readable(G.colors[l],THM.cv,2):ROLE_COL[r]; const k=(r==='annotation'?0:r==='auto'?1:2)+c; const q=by[k]=by[k]||{c,z:+k[0],p:new Path2D()}; q.p.moveTo(f[0],f[1]); for(let i=2;i<f.length;i+=2) q.p.lineTo(f[i],f[i+1])} ULC={g:G,key,l:Object.values(by).sort((a,b)=>a.z-b.z)}}
+  ctx.save(); ctx.globalAlpha=PREF.under; ctx.setTransform(V.k,0,0,-V.k,W()/2-V.cx*V.k,H()/2+V.cy*V.k); ctx.lineWidth=d/V.k; for(const q of ULC.l){ ctx.strokeStyle=q.c; ctx.stroke(q.p)} ctx.restore()}
+let SOLO='';
 let DRAWQ=0;
 function draw(){ if(!DRAWQ) DRAWQ=requestAnimationFrame(()=>{DRAWQ=0; drawNow()}) }
 function drawNow(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fillRect(0,0,W(),H()); if(!G||!S||view==='3d') return; const d=DPR();
-  const roleOf=li=>S.roles[G.layers[li]]||'auto'; const byRole={};
-  for(const [li,f] of G.polys){const r=roleOf(li);(byRole[r]=byRole[r]||[]).push(f)}
-  ctx.lineWidth=1*d;
-  for(const r of ['annotation','auto','structure','building','equipment','piping']){ if(!byRole[r])continue; ctx.strokeStyle=ROLE_COL[r]; ctx.beginPath();
-    for(const f of byRole[r]){ctx.moveTo(sx(f[0]),sy(f[1]));for(let i=2;i<f.length;i+=2)ctx.lineTo(sx(f[i]),sy(f[i+1]))} ctx.stroke()}
-  if($('showtx').checked&&TX.length){ ctx.fillStyle='#8a94a0'; ctx.textBaseline='alphabetic';
-    for(const [t,x,y,h,rot] of TX){ const ph=h*V.k; if(ph<4) continue; const X=sx(x),Y=sy(y); if(X<-500||Y<-50||X>W()+50||Y>H()+50) continue;
-      ctx.save(); ctx.translate(X,Y); ctx.rotate(-rot*Math.PI/180); ctx.font=Math.min(ph,60)+'px Segoe UI'; ctx.fillText(t,0,0); ctx.restore()}}
+  paintUnderlay(d);
+  if($('showtx').checked&&TX.length){ ctx.globalAlpha=PREF.under; ctx.fillStyle='#8a94a0'; ctx.textBaseline='alphabetic';
+    for(const [t,x,y,h,rot,lay] of TX){ const ph=h*V.k; if(ph<4||lay&&!layerOn(lay)) continue; const X=sx(x),Y=sy(y); if(X<-500||Y<-50||X>W()+50||Y>H()+50) continue;
+      ctx.save(); ctx.translate(X,Y); ctx.rotate(-rot*Math.PI/180); ctx.font=Math.min(ph,60)+'px Segoe UI'; ctx.fillText(t,0,0); ctx.restore()} ctx.globalAlpha=1}
   if(G.window){ctx.setLineDash([8,5]);ctx.strokeStyle='#2b8a3e';ctx.lineWidth=1.5*d;poly(G.window,true);ctx.stroke();ctx.setLineDash([])}
   const showEx=$('showex').checked;
   const its=S.items.filter(it=>(it.include||showEx||it.candidate)&&!HIDE.has(it.cls)).slice().sort((a,b)=>Math.abs(areaOf(b.fp))-Math.abs(areaOf(a.fp)));
@@ -136,7 +146,7 @@ function drawNow(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fil
     for(const q of it.closures||[]){ctx.strokeStyle='#e64980';ctx.lineWidth=3*d;ctx.beginPath();ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]));ctx.stroke()}
     if(isSurf(it)&&(it.include||it.candidate)){ const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]); const wpx=(Math.max(...xs)-Math.min(...xs))*V.k, hpx=(Math.max(...ys)-Math.min(...ys))*V.k;
       if(wpx>60*d&&hpx>22*d){ const cx=xs.reduce((a,b)=>a+b)/xs.length, cy=ys.reduce((a,b)=>a+b)/ys.length; ctx.fillStyle=THM.ink; ctx.textAlign='center';
-        ctx.fillText(it.name,sx(cx),sy(cy)-2*d); ctx.fillStyle=THM.mute; ctx.fillText((it.mode==='hole'?'bottom ':'top ')+(it.mode==='hole'?it.z0:it.z1).toFixed(2)+' m',sx(cx),sy(cy)+11*d); ctx.textAlign='left'}}}
+        ctx.fillText(it.name,sx(cx),sy(cy)-2*d); ctx.fillStyle=THM.mute; ctx.fillText((it.mode==='hole'?'bottom ':'top ')+(it.mode==='hole'?it.z0:zr(it)[1]).toFixed(2)+' m',sx(cx),sy(cy)+11*d); ctx.textAlign='left'}}}
   if(graph&&['pick','walk'].includes(mode)){ctx.strokeStyle='#e64980';ctx.lineWidth=2.5*d;ctx.beginPath();for(const q of graph.closures){ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]))}ctx.stroke()}
   const lblLeak=S.leaks.length<12||V.k>60*d;
   for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),c=l.confirmed?'#c92a2a':'#f08c00';ctx.beginPath();ctx.arc(x,y,(l.confirmed?5:3.5)*d,0,7);
@@ -163,8 +173,7 @@ function drawNow(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fil
     if(mode==='walk'&&draft.length>=3){ctx.strokeStyle='#2b8a3e';ctx.lineWidth=2*d;ctx.beginPath();ctx.arc(sx(draft[0][0]),sy(draft[0][1]),7*d,0,7);ctx.stroke()}}
   if(chainsPv&&chainsPv.length){const c=chainsPv[chainIdx%chainsPv.length];const st=draft[draft.length-1];ctx.strokeStyle='#2b8a3e';ctx.lineWidth=3*d;ctx.setLineDash([7,4]);poly([st,...c],false);ctx.stroke();ctx.setLineDash([])}
   if(pipeP1){ctx.strokeStyle='#1971c2';ctx.lineWidth=2*d;ctx.beginPath();ctx.arc(sx(pipeP1[0]),sy(pipeP1[1]),6*d,0,7);ctx.stroke()}
-  drawGrips();
-  if(snapRes&&(SNAP_MODES.includes(mode)||drag&&drag.grip)&&$('snap').checked) glyph(snapRes);
+  drawGrips(); if(window.paintDraft) paintDraft(); hud();
 }
 function glyph(s){const x=sx(s.x),y=sy(s.y),r=6*DPR();ctx.strokeStyle='#d9480f';ctx.lineWidth=2*DPR();ctx.beginPath();
   if(s.kind==='end'){ctx.rect(x-r,y-r,2*r,2*r)}
@@ -174,65 +183,14 @@ function glyph(s){const x=sx(s.x),y=sy(s.y),r=6*DPR();ctx.strokeStyle='#d9480f';
   else if(s.kind==='perp'){ctx.moveTo(x-r,y+r);ctx.lineTo(x+r,y+r);ctx.moveTo(x,y+r);ctx.lineTo(x,y-r)}
   ctx.stroke(); ctx.fillStyle='#d9480f'; ctx.font=(10*DPR())+'px Segoe UI'; ctx.fillText(s.kind,x+r+3,y-r)}
 function poly(pts,close){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(sx(p[0]),sy(p[1])):ctx.moveTo(sx(p[0]),sy(p[1])));if(close)ctx.closePath()}
-function evW(e){const r=cv.getBoundingClientRect();return [wx((e.clientX-r.left)*DPR()),wy((e.clientY-r.top)*DPR())]}
-function curPt(){ if(!mouse) return null; if(snapRes&&$('snap').checked&&(SNAP_MODES.includes(mode)||drag&&drag.grip)&&snapRes.at&&Math.hypot(snapRes.at[0]-mouse[0],snapRes.at[1]-mouse[1])*V.k<14*DPR()) return [snapRes.x,snapRes.y];
-  if($('ortho').checked&&draft.length){const a=draft[draft.length-1];return Math.abs(mouse[0]-a[0])>=Math.abs(mouse[1]-a[1])?[mouse[0],a[1]]:[a[0],mouse[1]]} return mouse}
+let curPt,requestSnap,evW,xformClick,bulkParent,delSel,renderLayers=()=>{};   // set in page_draw.py
 
 // ---------------------------------------------------------------- server queries (throttled, one in flight)
 let snapBusy=false,snapWant=null,pickBusy=false,pickWant=null;
-function requestSnap(w){ if(!$('snap').checked||!graph){snapRes=null;return} snapWant=w; if(snapBusy) return; snapBusy=true; const q=snapWant; snapWant=null;
-  fetch('/api/trace/snap',{method:'POST',body:JSON.stringify({x:q[0],y:q[1],r:12*DPR()/V.k,last:draft.length?draft[draft.length-1]:null})}).then(r=>r.json()).then(j=>{snapBusy=false;snapRes=j.snap;if(snapRes)snapRes.at=q;draw();if(snapWant)requestSnap(snapWant)}).catch(()=>{snapBusy=false})}
 function requestPick(w){ if(!graph) return; pickWant=w; if(pickBusy) return; pickBusy=true; const q=pickWant; pickWant=null;
   fetch('/api/trace/pick',{method:'POST',body:JSON.stringify({x:q[0],y:q[1]})}).then(r=>r.json()).then(j=>{pickBusy=false;hover=j.face;draw();
     if(mode==='pick') $('status').textContent=hover?`area ${hover.area.toFixed(2)} m² · ${hover.pts.length} corners`+(hover.closures.length?` · ${hover.closures.length} gap(s) closed`:'')+` · ${j.ms} ms`:'no closed area here';
     if(pickWant)requestPick(pickWant)}).catch(()=>{pickBusy=false})}
-
-// ---------------------------------------------------------------- mouse
-cv.addEventListener('contextmenu',e=>e.preventDefault());
-cv.addEventListener('wheel',e=>{e.preventDefault();const w=evW(e),f=Math.pow(1.0016,-e.deltaY*(e.deltaMode===1?33:1));V.k=Math.max(1e-4,Math.min(V.k*f,1e6));const w2=evW(e);V.cx+=w[0]-w2[0];V.cy+=w[1]-w2[1];draw()},{passive:false});
-cv.addEventListener('mousedown',e=>{ hidePopup(); const w=evW(e); justDragged=false;
-  if(e.button===0&&['select','pan'].includes(mode)){ const g=gripAt(w); if(g){ drag={grip:g,w,x:e.clientX,y:e.clientY,snap0:plain(),moved:false}; cv.style.cursor='move'; requestSnap(w); return} }
-  if(e.button===0&&mode==='select'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey){ const hit=itemAt(w); if(hit&&sel.has(hit.id)){ drag={body:true,w,last:w,x:e.clientX,y:e.clientY,snap0:plain(),moved:false}; cv.style.cursor='move'; return} }
-  if(e.button===1||e.button===2||mode==='pan'){drag={pan:true,x:e.clientX,y:e.clientY,cx:V.cx,cy:V.cy,w,shift:e.shiftKey||e.ctrlKey,alt:e.altKey};cv.style.cursor='grabbing';return}
-  if(['window','box','select'].includes(mode)) drag={rect:true,w:(mode==='select'?w:(curPt()||w)),shift:e.shiftKey||e.ctrlKey,alt:e.altKey,x:e.clientX,y:e.clientY}});
-cv.addEventListener('mousemove',e=>{ const w=evW(e); mouse=w;
-  if(drag&&(drag.grip||drag.body)){ if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)>2) drag.moved=true; if(!drag.moved) return;
-    if(drag.grip){ requestSnap(w); const c=curPt()||w; applyGrip(drag.grip,c,e.shiftKey)} else { let c=w; if(e.shiftKey){ const dx=w[0]-drag.w[0],dy=w[1]-drag.w[1]; c=Math.abs(dx)>=Math.abs(dy)?[w[0],drag.w[1]]:[drag.w[0],w[1]]}
-      const dx=c[0]-drag.last[0],dy=c[1]-drag.last[1]; for(const it of selItems()){ moveIt(it,dx,dy,0); it.fp=fpOf(it)} drag.last=c;
-      $('status').textContent=`move dx ${(c[0]-drag.w[0]).toFixed(3)}  dy ${(c[1]-drag.w[1]).toFixed(3)} m  (Shift = straight)`}
-    draw(); return}
-  if(['select','pan'].includes(mode)&&!drag){ const g=gripAt(w); cv.style.cursor=g?(g.t==='mid'?'copy':'move'):(mode==='pan'?'grab':'crosshair'); if(g) $('status').textContent=g.tip||'' }
-  if(drag&&drag.pan){V.cx=drag.cx-(e.clientX-drag.x)*DPR()/V.k;V.cy=drag.cy+(e.clientY-drag.y)*DPR()/V.k;if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)>3)justDragged=true;draw();return}
-  if(SNAP_MODES.includes(mode)) requestSnap(w); else snapRes=null;
-  if(mode==='pick') requestPick(w);
-  if(mode!=='pick'){const c=curPt();$('status').textContent=`X ${c[0].toFixed(3)}  Y ${c[1].toFixed(3)} m`+(snapRes&&SNAP_MODES.includes(mode)&&$('snap').checked?'  ·  snap: '+snapRes.kind:'')}
-  draw()});
-cv.addEventListener('mouseup',async e=>{ if(!drag) return; const d=drag; drag=null; cv.style.cursor=mode==='pan'?'grab':'crosshair';
-  if(d.grip||d.body){ if(d.moved){ justDragged=true; UNDO.push(d.snap0); if(UNDO.length>100) UNDO.shift(); REDO=[];
-      if(d.body) detach(new Set(sel)); if(d.grip&&d.grip.it.kind==='prism') d.grip.it.outline=[]; changed(); toast(d.body?'Moved':'Edited - Ctrl+Z to undo')}
-    else if(d.body){ sel.clear(); pickAt(d.w,true,e.altKey); renderTable(); draw() } return}
-  if(d.pan){ if(mode==='pan'&&e.button===0&&!justDragged){ if(!d.shift) sel.clear(); pickAt(d.w,true,d.alt); renderTable(); draw()} return}
-  const a=d.w,b=curPt()||a; const small=Math.abs(a[0]-b[0])*V.k<5&&Math.abs(a[1]-b[1])*V.k<5; if(!small) justDragged=true;
-  if(mode==='window'&&!small){await flushSave();invalidateGraph();setState(await api('/api/window',{x0:a[0],y0:a[1],x1:b[0],y1:b[1]}));await loadGeo(false);toast('Window set - now pick the origin');setMode('origin')}
-  else if(mode==='box'&&!small){addSurface([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]],{src:'box'})}
-  else if(mode==='select'){ if(!d.shift) sel.clear(); if(small) pickAt(b,true,d.alt); else rectSel(a,b,d.alt); renderTable(); draw()} });
-cv.addEventListener('click',async e=>{ if(justDragged){justDragged=false;return} if(e.button!==0) return; const w=curPt()||evW(e), raw=evW(e);
-  if(mode==='origin'){ if(S.items.length&&!confirm('Set local (0,0) here? Existing items move with the drawing.'))return; await flushSave(); invalidateGraph(); setState(await api('/api/origin',{x:w[0],y:w[1]}));await loadGeo(true);toast('Origin set - now trace the surfaces');openStep(4);setMode('pick')}
-  else if(mode==='pick') await pickClick(raw);
-  else if(mode==='walk') await walkClick(w);
-  else if(mode==='entity') await entityClick(raw);
-  else if(mode==='split') await splitClick(raw,w);
-  else if(mode==='level') await levelClick(raw,e);
-  else if(mode==='leak') addLeak(raw);
-  else if(mode==='valve') addValve(raw);
-  else if(mode==='pipe2e') await pipe2eClick(raw);
-  else if(mode==='tpipe') await tracePipeClick(raw);
-  else if(mode==='cline') await centrelineClick(raw);
-  else if(mode==='route') routeClick(w);
-  else if(mode==='move'||mode==='copy'||mode==='rotate') xformClick(w);
-  else if(mode==='pipe'||mode==='measure'){ if(!draft.length){draft=[w]} else { const a=draft[0]; draft=[]; if(mode==='pipe') addPipe(a,w); else toast('Distance '+Math.hypot(w[0]-a[0],w[1]-a[1]).toFixed(3)+' m  (dx '+(w[0]-a[0]).toFixed(3)+', dy '+(w[1]-a[1]).toFixed(3)+')')} draw()} });
-cv.addEventListener('dblclick',e=>{ if(mode==='walk'&&draft.length>=3){ finishWalk() } else if(mode==='route'&&route.length>=2){ finishRoute() }
-  else if(['select','pan'].includes(mode)){ const g=gripAt(evW(e)); if(g&&g.t==='v') delVertex(g) } });
 
 // ---------------------------------------------------------------- grips: edit the selected item in place
 // prism: corners (drag; double-click = delete) + mid-edge (drag = new corner); cylinder / sphere: centre + radius;
@@ -246,7 +204,7 @@ function gripsOf(it){ const g=[];
   else if(it.kind==='valve'){ g.push({t:'c',p:[it.x,it.y],tip:'valve: drag to move'}) }
   return g}
 function gripItem(){ if(sel.size!==1||!S) return null; const it=S.items.find(i=>sel.has(i.id)); return it&&!it.candidate?it:null}
-function gripAt(w){ const it=gripItem(); if(!it) return null; const R=8*DPR()/V.k; let best=null,bd=R;
+function gripAt(w){ const it=gripItem(); if(!it) return null; const R=tolW(8); let best=null,bd=R;
   for(const g of gripsOf(it)){ const d=Math.hypot(g.p[0]-w[0],g.p[1]-w[1])*(g.t==='mid'||g.t==='pmid'?1.25:1); if(d<bd){bd=d;best=g} } if(best) best.it=it; return best}
 function applyGrip(g,c,straight){ const it=g.it; c=[r4(c[0]),r4(c[1])];
   if(g.t==='v'){ if(straight){ const P=it.pts,n=P.length,a=P[(g.i-1+n)%n]; c=Math.abs(c[0]-a[0])>=Math.abs(c[1]-a[1])?[c[0],a[1]]:[a[0],c[1]]} it.pts[g.i]=c }
@@ -293,60 +251,23 @@ function setGuide(){ if(view==='3d') return guide('3D: left-drag rotate · right
   let g=GUIDE[mode]||''; if(mode==='split'&&splitT) g='Now click two points of the cut line across <b>'+esc(splitT)+'</b>.'; if(mode==='pipe2e'&&pipeP1) g='Now click the <b>second</b> edge line.';
   if(xform&&xform.base) g=xform.kind==='rotate'?(xform.ref?'Click the target direction (or type the angle).':'Type the angle and <kbd>Enter</kbd>, or click a reference point.'):'Click the target point (or type <kbd>dx,dy[,dz]</kbd>).';
   if(['move','copy','rotate'].includes(mode)&&!sel.size) g='<b>Select items first</b> (click / drag with <kbd>V</kbd>), then press '+mode[0].toUpperCase()+'.'; guide(g)}
-async function setMode(m){ if(['move','copy','rotate'].includes(m)&&!sel.size){toast('Select items first (V), then '+m,true);m='select'} mode=m; draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;hover=null;route=[];xform=null;hideTyped();hidePopup();
+async function setMode(m){ if(['move','copy','rotate'].includes(m)&&!sel.size){toast('Select items first (V), then '+m,true);m='select'} mode=m; draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;hover=null;route=[];xform=null;hidePopup();
   document.querySelectorAll('button[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m)); cv.style.cursor=m==='pan'?'grab':'crosshair';
-  if(view==='3d'&&m!=='pan') setView('split');
-  setGuide(); draw();
-  if(S&&S.open&&(SNAP_MODES.includes(m)||['pick','entity','tpipe','cline','select'].includes(m))&&m!=='window'){ try{await ensureGraph()}catch(e){} }}
-document.addEventListener('keydown',e=>{ const tag=e.target.tagName; if(tag==='INPUT'&&e.target.id!=='typedin'||tag==='SELECT'||tag==='TEXTAREA') return;
-  if(e.target.id==='typedin'){ if(e.key==='Enter'){applyTyped();e.preventDefault()} else if(e.key==='Escape'){hideTyped()} return}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();return undo()}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();return redo()}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();return selectAll()}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='g'){e.preventDefault();return e.shiftKey?ungroupSel():groupSel()}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){e.preventDefault();return dupSel()}
-  if(e.ctrlKey||e.metaKey||e.altKey) return;
-  if(e.key==='Escape'){ if(draft.length||pipeP1||splitT||route.length||(xform&&xform.base)){draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;route=[];if(xform)xform.base=null,xform.ref=null;setGuide();draw()} else if(mode==='select'&&sel.size){clearSel()} else setMode('pan'); return}
-  if(e.key==='F8'){e.preventDefault();$('ortho').checked=!$('ortho').checked;toast('Ortho '+($('ortho').checked?'on':'off'));return}
-  if(e.key==='Tab'&&chainsPv&&chainsPv.length){e.preventDefault();chainIdx=(chainIdx+1)%chainsPv.length;draw();return}
-  if((e.key==='Enter'||e.key===' ')&&mode==='walk'){e.preventDefault(); if(chainsPv&&chainsPv.length) acceptChain(); else if(draft.length>=3) finishWalk(); return}
-  if(e.key==='Enter'&&mode==='route'){e.preventDefault(); return finishRoute()}
-  if(e.key==='Backspace'&&mode==='route'&&route.length){e.preventDefault();route.pop();draw();return}
-  if(e.key==='Backspace'&&mode==='walk'&&draft.length){e.preventDefault();const n=batches.pop()||1;draft.splice(draft.length-n,n);chainsPv=null;draw();return}
-  if(e.key==='Delete'){return delSel()}
-  if(/^[0-9.\-]$/.test(e.key)&&(['walk','pipe','measure'].includes(mode)&&draft.length||mode==='route'&&route.length||xform&&xform.base)){e.preventDefault();showTyped(e.key);return}
-  const k=e.key.toLowerCase();
-  if(mode==='route'&&k==='z'&&route.length){e.preventDefault();showTyped('z');return}
-  if(mode==='walk'&&k==='c'&&draft.length>=3) return finishWalk();
-  const map={p:'pick',w:'walk',e:'entity',b:'box',s:'split',l:'level',v:'select',d:'measure',t:'tpipe',k:'cline',r:'route',m:'move',c:'copy',o:'rotate'};
-  if(map[k]){ openStep(['tpipe','cline','route'].includes(map[k])?5:4); return setMode(map[k])}
-  if(k==='f'){ if(view==='3d') loadMesh(true); else fit()} });
-function showTyped(ch){ const t=$('typed'); const c=mouse||draft[draft.length-1]||route[route.length-1]||(xform&&xform.base); t.style.left=Math.min(sx(c[0])/DPR()+14,$('main').clientWidth-170)+'px'; t.style.top=(sy(c[1])/DPR()+14)+'px'; t.style.display='block'; $('typedin').value=ch; $('typedin').focus()}
-function hideTyped(){ $('typed').style.display='none'; $('typedin').blur()}
-function applyTyped(){ const v=$('typedin').value.trim(); hideTyped();
-  if(xform&&xform.base){ if(xform.kind==='rotate'){ const a=parseFloat(v); if(isNaN(a)) return toast('Type an angle in degrees',true); return doRotate(xform.base,a)}
-    const q=v.split(/[ ,;]+/).map(Number); if(q.length<2||q.some(isNaN)) return toast('Type dx,dy or dx,dy,dz (metres)',true); return doMove(q[0],q[1],q[2]||0)}
-  if(mode==='route'){ const zm=v.match(/^z\s*=?\s*(-?[0-9.]+)$/i); const a=route[route.length-1];
-    if(zm){ route.push([a[0],a[1],+(+zm[1]).toFixed(4)]); $('newcl').value=zm[1]; return draw()}
-    const m2=v.match(/^([0-9.]+)\s*(?:<\s*(-?[0-9.]+))?$/); if(!m2) return toast('Type a length, length<angle, or z<level> for a vertical leg',true);
-    let ang; if(m2[2]!==undefined) ang=+m2[2]*Math.PI/180; else { const c=curPt()||[a[0]+1,a[1]]; ang=Math.atan2(c[1]-a[1],c[0]-a[0]) }
-    route.push([+(a[0]+m2[1]*Math.cos(ang)).toFixed(4),+(a[1]+m2[1]*Math.sin(ang)).toFixed(4),a[2]]); return draw()}
-  const m=v.match(/^([0-9.]+)\s*(?:<\s*(-?[0-9.]+))?$/); if(!m) return toast('Type a length, or length<angle (degrees from East, counter-clockwise)',true);
-  const L=+m[1]; const a=draft[draft.length-1]; let ang; if(m[2]!==undefined) ang=+m[2]*Math.PI/180; else { const c=curPt()||[a[0]+1,a[1]]; ang=Math.atan2(c[1]-a[1],c[0]-a[0]) }
-  const p=[+(a[0]+L*Math.cos(ang)).toFixed(4),+(a[1]+L*Math.sin(ang)).toFixed(4)];
-  if(mode==='walk'){draft.push(p);batches.push(1);draw()} else { const a0=draft[0]; draft=[]; if(mode==='pipe') addPipe(a0,p); else toast('Distance '+L.toFixed(3)+' m'); draw()}}
-
+   setGuide(); draw();
+  if(S&&S.open&&(SNAP_MODES.includes(m)||['pick','entity','tpipe','cline','select','leak','valve'].includes(m))&&m!=='window'){ try{await ensureGraph()}catch(e){} }}
 async function pickClick(w){ if(!graph) await ensureGraph(); const j=await api('/api/trace/pick',{x:w[0],y:w[1]}); const f=j.face;
   if(!f) return toast('No closed area here. Try Walk edge, or raise "Close gaps up to" in Trace tolerances.',true);
   addSurface(f.pts,{src:'pick',closures:f.closures,area:f.area})}
-async function walkClick(w){ if(draft.length>=3&&Math.hypot(w[0]-draft[0][0],w[1]-draft[0][1])*V.k<10*DPR()) return finishWalk();
+async function walkClick(w){ if(draft.length>=3&&Math.hypot(w[0]-draft[0][0],w[1]-draft[0][1])<tolW(10)) return finishWalk();
   if(chainsPv){chainsPv=null}
   const p=[+w[0].toFixed(5),+w[1].toFixed(5)], last=draft[draft.length-1];
-  if(last&&Math.hypot(p[0]-last[0],p[1]-last[1])*V.k<2) return;   // double click on the same corner
+  if(last&&Math.hypot(p[0]-last[0],p[1]-last[1])<tolW(1.5)) return;   // double click on the same corner
+  // a click on a corner that is already in the outline goes back to it (the line was followed too far)
+  const back=draft.findIndex(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<1e-4); if(back>0){ batches=[]; draft=draft.slice(0,back+1); for(let i=0;i<draft.length;i++) batches.push(1); toast('Back to this corner'); return draw()}
   draft.push(p); batches.push(1);
-  const snapped=snapRes&&(snapRes.kind==='end'||snapRes.kind==='int')&&Math.abs(snapRes.x-w[0])<1e-9&&Math.abs(snapRes.y-w[1])<1e-9;
+  const snapped=AIM&&(AIM.kind==='end'||AIM.kind==='int')&&Math.abs(AIM.p[0]-w[0])<1e-9&&Math.abs(AIM.p[1]-w[1])<1e-9;
   if(draft.length>=2&&snapped&&graph&&$('walkfollow').checked){ const a=draft[draft.length-2], n0=draft.length;
-    const j=await api('/api/trace/chains',{a,b:w,r:12*DPR()/V.k,avoid:draft.slice(0,-1)});
+    const j=await api('/api/trace/chains',{a,b:w,r:tolW(12),avoid:draft.slice(0,-1)});
     if(draft.length!==n0||mode!=='walk') return;   // the user went on clicking meanwhile
     const ch=(j.chains||[]).filter(c=>c.length); if(ch.length===1) {chainsPv=ch;chainIdx=0;acceptChain(true)} else if(ch.length>1){chainsPv=ch;chainIdx=0;toast(ch.length+' branches: Tab = next, Enter = take it, or keep clicking')} }
   draw()}
@@ -371,13 +292,15 @@ function cleanOutline(pts,eps){ eps=eps||1e-4; let P=pts.map(p=>[+(+p[0]).toFixe
   return P}
 function selfCross(P){ const n=P.length; const o=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
   for(let i=0;i<n;i++){ const a=P[i],b=P[(i+1)%n]; for(let j=i+2;j<n;j++){ if(i===0&&j===n-1) continue; const c=P[j],d=P[(j+1)%n];
-    const d1=o(a,b,c),d2=o(a,b,d),d3=o(c,d,a),d4=o(c,d,b); if(((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0))) return [i,j]}} return null}
+    const d1=o(a,b,c),d2=o(a,b,d),d3=o(c,d,a),d4=o(c,d,b); if(((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0))) return [i,j]}}
+  for(let i=0;i<n;i++) for(let j=0;j<n;j++){ if(j===i||(j+1)%n===i) continue; if(segD(P[i][0],P[i][1],P[j],P[(j+1)%n])[0]<1e-5) return [i,j]}   // a corner on another side
+  return null}
 function finishWalk(){ const raw=draft.slice(); const pts=cleanOutline(raw); chainsPv=null;
   if(pts.length<3){ return toast('The outline needs at least 3 corners that are not on one straight line',true)}
   const x=selfCross(pts); if(x){ draw(); const a=pts[x[0]],b=pts[x[1]];
     return toast(`The outline crosses itself near (${a[0].toFixed(2)}, ${a[1].toFixed(2)}) and (${b[0].toFixed(2)}, ${b[1].toFixed(2)}). Press Backspace to remove the last corners and walk again (or turn off "Follow lines").`,true)}
   draft=[];batches=[]; addSurface(pts,{src:'walk'}); draw()}
-async function entityClick(w){ const j=await api('/api/trace/entity',{x:w[0],y:w[1],r:8*DPR()/V.k}); const en=j.entity;
+async function entityClick(w){ const j=await api('/api/trace/entity',{x:w[0],y:w[1],r:tolW(8)}); const en=j.entity;
   if(!en) return toast('No closed polyline / circle under the cursor',true);
   const shp=$('newshape').value;
   if(en.circle&&shp!=='prism'&&shp!=='vcyl'){ const [x,y,r]=en.circle; const o=[];for(let t=0;t<24;t++)o.push([x+r*Math.cos(t*Math.PI/12),y+r*Math.sin(t*Math.PI/12)]); return addShaped(o,shp,{src:'entity',layer:en.layer})}
@@ -385,12 +308,12 @@ async function entityClick(w){ const j=await api('/api/trace/entity',{x:w[0],y:w
     it.id=nextId(PRE[it.cls]||'CY');it.name=it.id;autoParent(it);S.items.push(it);sel=new Set([it.id]);changed();toast(`${it.id} added: vertical cylinder r=${r.toFixed(3)} m`);return}
   addSurface(en.pts,{src:'entity',layer:en.layer})}
 async function splitClick(raw,w){ if(!splitT){ const it=itemAt(raw,i=>i.kind==='prism'&&!i.candidate); if(!it) return toast('Click inside a traced surface',true); splitT=it.id; sel=new Set([it.id]); setGuide(); renderTable(); draw(); return}
-  draft.push(w); if(draft.length<2) return draw(); const [a,b]=draft; draft=[]; snapshot(); try{ await flushSave(); setState(await api('/api/trace/split',{id:splitT,a,b})); toast('Split done - set the height of each part in the table') }catch(e){UNDO.pop()} splitT=null; setGuide(); draw()}
+  draft.push(w); if(draft.length<2) return draw(); const [a,b]=draft; draft=[]; snapshot(); try{ await flushSave(); setState(await api('/api/trace/split',{id:splitT,a,b})); toast('Split done - set the height of each part in the table'); splitT=null}catch(e){UNDO.pop()} setGuide(); draw()}
 async function pipe2eClick(raw){ if(!pipeP1){pipeP1=raw;setGuide();draw();return} const p1=pipeP1; pipeP1=null; setGuide();
-  const j=await api('/api/trace/pipe_edges',{p1,p2:raw,r:10*DPR()/V.k}); const r=j.pipe; draw(); if(r.error) return toast(r.error,true);
+  const j=await api('/api/trace/pipe_edges',{p1,p2:raw,r:tolW(10)}); const r=j.pipe; draw(); if(r.error) return toast(r.error,true);
   snapshot(); const it=blank('pipe','pipe'); Object.assign(it,{x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2,od:r.od_nps,nps:r.nps,z:+$('newcl').value,src:'edges'});
   it.id=nextId('P');it.name=it.id+' '+r.nps;it.note=`edges ${(r.od*1000).toFixed(0)} mm apart -> ${r.nps}`;S.items.push(it);sel=new Set([it.id]);changed();tab('pipe');toast(`${it.id}: ${r.nps} (measured ${(r.od*1000).toFixed(0)} mm), length ${r.length} m`)}
-async function levelClick(raw,e){ const j=await api('/api/text_at',{x:raw[0],y:raw[1],r:6*DPR()/V.k}); const h=j.hit; if(!h) return toast('Click on a text',true);
+async function levelClick(raw,e){ const j=await api('/api/text_at',{x:raw[0],y:raw[1],r:tolW(6)}); const h=j.hit; if(!h) return toast('Click on a text',true);
   const lv=h.level; const items=selItems(); const surf=items.filter(isSurf), pipes=items.filter(isPipe);
   if(!lv) return toast(`"${h.text}" has no number I can use`,true);
   let html=`<div class="t">"${esc(h.text)}"</div><div class="kv">read as <b>${lv.kind}</b> = <b>${lv.value.toFixed(3)} m</b></div>`;
@@ -411,8 +334,7 @@ function applyLevel(how,v){ snapshot(); for(const it of selItems()){
 
 // ---------------------------------------------------------------- selection
 function pipLocal(x,y,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const [xi,yi]=p[i],[xj,yj]=p[j];if((yi>y)!=(yj>y)&&x<(xj-xi)*(y-yi)/((yj-yi)||1e-12)+xi)c=!c}return c}
-function itemAt(w,filter){ const showEx=$('showex').checked; let hit=null,area=1e18;
-  for(const it of S.items){ if(filter&&!filter(it)) continue; if(!it.include&&!showEx&&!it.candidate||HIDE.has(it.cls)) continue; if(pipLocal(w[0],w[1],it.fp)){const a=Math.abs(areaOf(it.fp));if(a<area){area=a;hit=it}}} return hit}
+let itemAt;   // set in page_draw.py
 function withGroups(ids){ const gs=new Set(S.items.filter(i=>ids.includes(i.id)&&i.group).map(i=>i.group)); return gs.size?S.items.filter(i=>ids.includes(i.id)||(i.group&&gs.has(i.group))).map(i=>i.id):ids}
 function pickAt(w,toggle,single){ const hit=itemAt(w); if(!hit) return; const ids=single?[hit.id]:withGroups([hit.id]);
   if(toggle&&sel.has(hit.id)) ids.forEach(i=>sel.delete(i)); else ids.forEach(i=>sel.add(i)); showRow(hit); setGuide()}
@@ -495,7 +417,7 @@ function addRun(path2d,od,nps,src,note){ const z=+$('newcl').value; snapshot(); 
   Object.assign(it,{path:path2d.map(p=>[p[0],p[1],p.length>2?p[2]:z]),od,nps,z,src,note:note||''}); it.id=nextId('P'); it.name=it.id+' '+nps;
   S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); return it}
 async function tracePipeClick(raw){ if(!graph) await ensureGraph(); guide('Following the pipe ...');
-  const j=await api('/api/trace/pipe',{x:raw[0],y:raw[1],r:8*DPR()/V.k}); const r=j.pipe; setGuide(); if(r.error) return toast(r.error,true);
+  const j=await api('/api/trace/pipe',{x:raw[0],y:raw[1],r:tolW(8)}); const r=j.pipe; setGuide(); if(r.error) return toast(r.error,true);
   const it=addRun(r.path,+(+r.od_nps).toFixed(4),r.nps,'trace',`traced: edges ${(r.od*1000).toFixed(0)} mm apart, ${r.gaps.length} fitting gap(s)`);
   let msg=`${it.id}: ${r.nps} · ${r.length.toFixed(2)} m · ${r.path.length-1} legs/bends`;
   if(r.gaps.length&&$('gapleaks').checked){ const tags=new Set(S.leaks.map(l=>l.tag)); let n=1;
@@ -503,10 +425,10 @@ async function tracePipeClick(raw){ if(!graph) await ensureGraph(); guide('Follo
       S.leaks.push({tag:t,x:g.x,y:g.y,z:+$('newcl').value,kind:'fitting',confirmed:false,note:`fitting gap ${g.length} m on ${it.id} (valve / flange?)`})}
     changedLeaks(); msg+=` · ${r.gaps.length} leak proposals (valves/flanges) in the Leak sources tab`}
   const br=r.branches.filter(b=>!b.end_tee).length; if(br) msg+=` · ${br} branch(es) - click them to trace`; toast(msg)}
-async function centrelineClick(raw){ if(!graph) await ensureGraph(); const j=await api('/api/trace/centreline',{x:raw[0],y:raw[1],r:8*DPR()/V.k}); const r=j.line;
+async function centrelineClick(raw){ if(!graph) await ensureGraph(); const j=await api('/api/trace/centreline',{x:raw[0],y:raw[1],r:tolW(8)}); const r=j.line;
   if(r.error) return toast(r.error,true); const n=$('newnps').value; const it=addRun(r.path,NPS[n],n,'centreline'); toast(`${it.id}: ${n} · ${r.length.toFixed(2)} m along the centre line`)}
 function routeClick(w){ const z=route.length?route[route.length-1][2]:+$('newcl').value; const p=[+w[0].toFixed(4),+w[1].toFixed(4),z];
-  if(route.length&&Math.hypot(p[0]-route[route.length-1][0],p[1]-route[route.length-1][1])*V.k<3) return; route.push(p); draw()}
+  if(route.length&&Math.hypot(p[0]-route[route.length-1][0],p[1]-route[route.length-1][1])<tolW(2)) return; route.push(p); draw()}
 function finishRoute(){ if(route.length<2) return toast('At least 2 points',true); const n=$('newnps').value, pts=route.slice(); route=[];
   const it=addRun(pts,NPS[n],n,'route'); it.bend=+$('newbend').value>0?+(+$('newbend').value*NPS[n]).toFixed(4):0; changed(); toast(`${it.id}: ${n} route, ${runLen(it).toFixed(2)} m`)}
 function rotP(p,c,a){const co=Math.cos(a),si=Math.sin(a);return [c[0]+(p[0]-c[0])*co-(p[1]-c[1])*si,c[1]+(p[0]-c[0])*si+(p[1]-c[1])*co]}
@@ -524,10 +446,6 @@ function doMove(dx,dy,dz){ snapshot(); let its=selItems(); if(mode==='copy'){ it
   for(const it of its) moveIt(it,dx,dy,dz||0); detach(ids); if(mode==='copy'){ /* keep copying from the same base */ } else xform.base=null;
   sel=new Set([...ids]); changed(); toast((mode==='copy'?'Copied ':'Moved ')+its.length+` item(s) by ${dx.toFixed(3)}, ${dy.toFixed(3)}${dz?', '+dz.toFixed(3):''} m`); setGuide()}
 function doRotate(c,deg){ snapshot(); const a=deg*Math.PI/180; const ids=new Set(sel); for(const it of selItems()) rotIt(it,c,a); detach(ids); xform.base=null;xform.ref=null; changed(); toast(`Rotated ${ids.size} item(s) by ${deg.toFixed(2)}°`); setGuide()}
-function xformClick(w){ if(!sel.size) return toast('Select items first',true); if(!xform) xform={kind:mode};
-  if(!xform.base){ xform.base=w; setGuide(); if(mode==='rotate') showTyped(''); return draw()}
-  if(mode==='rotate'){ if(!xform.ref){xform.ref=w;hideTyped();setGuide();return draw()} const b=xform.base; return doRotate(b,(Math.atan2(w[1]-b[1],w[0]-b[0])-Math.atan2(xform.ref[1]-b[1],xform.ref[0]-b[0]))*180/Math.PI)}
-  doMove(w[0]-xform.base[0],w[1]-xform.base[1],0)}
 function dupSel(){ if(!sel.size) return; snapshot(); const c=cloneSel(); for(const it of c) moveIt(it,1,1,0); sel=new Set(c.map(i=>i.id)); changed(); toast(c.length+' item(s) duplicated (offset 1 m) - press M to place them')}
 async function convertSel(){ return convertTo(selItems().map(i=>i.id),$('bv_shape').value)}
 async function convertTo(ids,shp){ ids=ids.filter(id=>{const i=S.items.find(x=>x.id===id);return i&&['prism','vcyl','sphere'].includes(i.kind)||i&&i.kind==='run'&&i.cls!=='pipe'});
@@ -548,22 +466,23 @@ function resolveLocal(){ const by={}; for(const i of S.items) by[i.id]=i; const 
 function descendants(id){const out=new Set([id]);let grow=true;while(grow){grow=false;for(const i of S.items){if(i.parent&&out.has(i.parent)&&!out.has(i.id)){out.add(i.id);grow=true}}}return out}
 
 // ---------------------------------------------------------------- save / undo
-function plain(){return JSON.stringify({items:S.items.map(({fp,...r})=>r),leaks:S.leaks})}
+function plain(){return JSON.stringify({items:S.items.map(({fp,...r})=>r),leaks:S.leaks,zones:S.zones||[],levels:S.levels||[],roles:S.roles,locked:S.locked||[]})}
 function snapshot(){ if(!S) return; UNDO.push(plain()); if(UNDO.length>100) UNDO.shift(); REDO=[]}
 function undoReset(){UNDO=[];REDO=[]}
-function restore(js){ const d=JSON.parse(js); S.items=d.items; S.leaks=d.leaks; for(const it of S.items) it.fp=fpOf(it); sel=new Set([...sel].filter(id=>S.items.some(i=>i.id===id))); renderTable(); draw(); refreshSide(); queueSave(true); if(view!=='2d') mesh3dLater()}
+function restore(js){ const d=JSON.parse(js); S.items=d.items; S.leaks=d.leaks; S.zones=d.zones; S.levels=d.levels; const lay=JSON.stringify([d.roles,d.locked])!==JSON.stringify([S.roles,S.locked||[]]); S.roles=d.roles; S.locked=d.locked; for(const it of S.items) it.fp=fpOf(it); sel=new Set([...sel].filter(id=>S.items.some(i=>i.id===id))); renderTable(); draw(); refreshSide(); queueSave(true); if(lay) saveLayers(); if(view!=='2d') mesh3dLater()}
 function undo(){ if(!UNDO.length) return toast('Nothing to undo'); REDO.push(plain()); restore(UNDO.pop()); toast('Undone')}
 function redo(){ if(!REDO.length) return toast('Nothing to redo'); UNDO.push(plain()); restore(REDO.pop()); toast('Redone')}
 let savePending=null, EDITV=0, SAVING=null;
-function queueSave(leaksToo){ clearTimeout(saveT); EDITV++; savePending=savePending==='both'||leaksToo?'both':'items'; saveT=setTimeout(flushSave,400)}
+function queueSave(leaksToo){ clearTimeout(saveT); EDITV++; savePending=savePending==='both'||leaksToo?'both':'items'; saveMark('dirty'); saveT=setTimeout(()=>flushSave().catch(()=>{}),400)}
 // the server copy replaces the local one only when nothing was edited while it was on its way (no lost edits)
-async function flushSave(){ clearTimeout(saveT); if(SAVING) await SAVING; if(!savePending||!S) return; const what=savePending; savePending=null; const v=EDITV;
-  SAVING=(async()=>{ const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r)}); if(what==='both'){await api('/api/leaks',{leaks:S.leaks})}
+async function flushSave(){ clearTimeout(saveT); if(SAVING) await SAVING; if(!savePending||!S) return; savePending=null; const v=EDITV; saveMark('saving');
+  SAVING=(async()=>{ const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r),leaks:S.leaks,zones:S.zones||[],levels:S.levels||[]}); S.issues=j.issues; S.export_stale=j.export_stale;
     $('warns').innerHTML=(j.warnings||[]).map(esc).join('<br>');
     if(EDITV===v&&!savePending){ const keepSel=sel; S.items=j.items; for(const it of S.items) it.fp=it.fp||fpOf(it); sel=keepSel; refreshSide(); renderTable(); draw()} })();
-  try{ await SAVING } finally { SAVING=null } }
+  try{ await SAVING; saveMark(savePending?'dirty':'saved') }catch(e){ savePending=savePending||'items'; saveMark('error'); throw e } finally { SAVING=null } }
+function saveMark(s){ SAVEST=s; if(window.statusBar) statusBar()} let SAVEST='saved';
 function changed(){ resolveLocal(); for(const it of S.items) it.fp=fpOf(it); renderTable(); refreshSide(); draw(); queueSave(false); if(view!=='2d') mesh3dLater()}
-function changedLeaks(){ renderTable(); refreshSide(); draw(); queueSave(true)}
+function changedLeaks(){ leakSel.clear(); renderTable(); refreshSide(); draw(); queueSave(true)}
 function selItems(){return S.items.filter(i=>sel.has(i.id))}
 function bulk(k,v){snapshot();selItems().forEach(i=>i[k]=v);changed()}
 function bulkNum(how){ const v=+$('bv_'+how).value; if($('bv_'+how).value==='') return toast('Type a value first',true); snapshot();
@@ -576,11 +495,7 @@ function bulkNum(how){ const v=+$('bv_'+how).value; if($('bv_'+how).value==='') 
 function bulkCls(){const c=$('bv_cls').value.trim();if(!c)return toast('Type or choose a class',true);snapshot();selItems().forEach(i=>{if(i.kind!=='valve')i.cls=c});changed()}
 function bulkNps(){const n=$('bv_nps').value;snapshot();selItems().forEach(i=>{if(i.kind==='pipe'||i.kind==='run'){i.nps=n;i.od=NPS[n];i.name=i.name.replace(/ [^ ]*"$/,'')+' '+n}});changed()}
 function bulkBend(){const v=+$('bv_bend').value;snapshot();selItems().forEach(i=>{if(i.kind==='run')i.bend=v>0?+(v*i.od).toFixed(4):0});changed();toast(v>0?'Elbows: R = '+v+' D':'Elbows as drawn')}
-function bulkParent(){ const ss=selItems().filter(isSurf); if(!ss.length) return toast('Select surfaces first',true); mode='parentpick'; document.querySelectorAll('button[data-m]').forEach(b=>b.classList.remove('on')); guide('Click the surface the selected one(s) sit on (or <kbd>Esc</kbd>).');
-  cv.addEventListener('click',async function h(e){ cv.removeEventListener('click',h,true); const p=itemAt(evW(e),i=>i.kind==='prism'&&!i.candidate); setMode('select'); if(!p) return toast('No surface there',true);
-    snapshot(); for(const i of selItems().filter(isSurf)){ if(descendants(i.id).has(p.id)||i===p) continue; i.parent=p.id; i.mode=(i.cls==='pit'&&i.kind==='prism')?'hole':'stack'} changed(); toast('Now on top of '+p.id)},true)}
 function bulkSolo(){snapshot();selItems().forEach(i=>{i.parent='';i.mode='solid'});changed()}
-function delSel(){ if(!sel.size) return; if(!confirm(`Delete ${sel.size} item(s)?`)) return; snapshot(); const del=new Set(sel); for(const i of S.items) if(del.has(i.parent)){i.parent='';i.mode='solid'} S.items=S.items.filter(i=>!del.has(i.id)); sel.clear(); changed()}
 function clearSel(){sel.clear();renderTable();draw()}
 function accept(ids){snapshot();for(const i of S.items) if(ids.has(i.id)) i.candidate=false;changed()}
 function reject(ids){snapshot();S.items=S.items.filter(i=>!ids.has(i.id));for(const i of S.items) if(ids.has(i.parent)){i.parent='';i.mode='solid'} sel.clear();changed()}
@@ -639,7 +554,7 @@ function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='
  }}
 // one field of one item (table, properties panel and top strip all go through here); returns false if nothing to do
 function setField(it,f,v,el){
- if(f==='include') it.include=!!v; else if(f==='name') it.name=String(v); else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
+ if(f==='include') it.include=!!v; else if(f==='occlude') it.occlude=!!v; else if(f==='name') it.name=String(v); else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
  else if(f==='bendD'){ if(it.kind==='run') it.bend=+v>0?+(+v*it.od).toFixed(4):0 }
  else if(f==='z'||f==='cl'){ if(it.kind==='run'){ const z0=it.path.length?it.path[0][2]:it.z; moveIt(it,0,0,+v-z0)} else if(it.kind==='pipe'||it.kind==='valve') it.z=+v; else return false }
  else if(['z0','h','z1'].includes(f)&&!(it.kind==='prism'||it.kind==='vcyl')){ if(isPipe(it)&&it.kind!=='run') return false; if(f==='z0') setZ0(it,+v); else if(f==='h') setH(it,+v); else setZ0(it,+v-(zr(it)[1]-zr(it)[0])) }

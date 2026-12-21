@@ -1,0 +1,57 @@
+"""Real-browser audit of the drawing tool (skipped where node / Playwright / Chromium is not installed)."""
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "ui"))
+
+
+def _ready():
+    if not shutil.which("node"):
+        return False
+    r = subprocess.run(["node", "-e", "const p=require('playwright');process.exit(require('fs').existsSync("
+                                      "p.chromium.executablePath())?0:1)"], capture_output=True)
+    return r.returncode == 0
+
+
+needs_browser = pytest.mark.skipif(not _ready(), reason="node + playwright + chromium are needed")
+
+
+def test_page_script_is_valid_javascript(tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("node is needed")
+    import re
+    from fgsuite.web.app_page import APP_PAGE
+    from fgsuite.web.page import PAGE
+    for n, page in (("draw", PAGE), ("app", APP_PAGE)):
+        assert "/*JS_" not in page
+        for k, js in enumerate(re.findall(r"<script>(.*?)</script>", page, re.S)):
+            f = tmp_path / f"{n}{k}.js"
+            f.write_text(js, encoding="utf8")
+            r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+
+
+@needs_browser
+@pytest.mark.parametrize("part,scale,size", [("trace", 1, (1440, 860)), ("draw", 1.5, (1440, 860)),
+                                             ("edit", 2, (1440, 860)), ("three", 1, (1440, 860)),
+                                             ("nogl", 1, (1366, 768)), ("ui", 1, (1366, 768)),
+                                             ("ui", 2, (1920, 1080)), ("app", 1, (1440, 860))])
+def test_browser_audit(tmp_path, part, scale, size):
+    import make_dxf
+    from fgsuite.web import server
+    dxf = str(tmp_path / "synthetic.dxf")
+    make_dxf.make(dxf)
+    srv, st, url = server.serve(8900, str(tmp_path / "work"), open_browser=False, block=False)
+    try:
+        r = subprocess.run(["node", os.path.join(HERE, "ui", "audit.js"), url, dxf, part, str(scale), *map(str, size),
+                            os.environ.get("FGS_SHOTS", "")], capture_output=True, text=True, timeout=300)
+        print(r.stdout)
+        assert r.returncode == 0, "\n".join(x for x in r.stdout.splitlines() if not x.startswith("OK")) + r.stderr
+    finally:
+        srv.shutdown()
+        srv.server_close()

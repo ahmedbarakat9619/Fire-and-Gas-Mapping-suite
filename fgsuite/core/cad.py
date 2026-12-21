@@ -660,8 +660,6 @@ class DrawingIndex:
             add("hatch", "info", f"{self.hatches} hatch outline(s) are available on layers named '...{HATCH_SUFFIX}' "
                 "(hidden; show them to trace a filled area).",
                 [str(l) for l in self.layers if str(l).endswith(HATCH_SUFFIX)])
-        if self.duplicates or self.zero_length:
-            add("cleaned", "info", f"Cleaned: {self.duplicates} duplicate and {self.zero_length} zero-length item(s).")
         return out
 
     def mask(self, skip_layers=(), window=None):

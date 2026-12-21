@@ -11,7 +11,7 @@ const WSX={}; const WINL={}; function winOn(k,type,fn){ if(WINL[k]) window.remov
 function buildRail(){ $('railbtns').innerHTML=WSDEF.map((w,i)=>`<button data-ws="${w.id}" class="${WS===w.id?'on':''}" title="${L(w.en,w.ar)} (Alt+${(i+1)%10})"><svg viewBox="0 0 24 24"><path d="${IC[w.id]}"/></svg><span>${L(w.en,w.ar)}</span></button>`).join('');
   $('railbtns').querySelectorAll('button').forEach(b=>b.onclick=()=>go(b.dataset.ws))}
 document.addEventListener('keydown',e=>{ if(e.altKey&&/^[0-9]$/.test(e.key)){ const i=(+e.key+9)%10; if(WSDEF[i]){e.preventDefault();go(WSDEF[i].id)} } });
-function go(id){ WS=id; try{localStorage.setItem('fg_ws',id)}catch(e){} buildRail(); render()}
+function go(id){ const from=WS; WS=id; if(from==='draw'&&id!=='draw') syncDrawing(); try{localStorage.setItem('fg_ws',id)}catch(e){} buildRail(); render()}
 function wsEl(id){ let el=$('ws_'+id); if(!el){ el=document.createElement('section'); el.id='ws_'+id; el.className='ws'; $('main').appendChild(el)} return el}
 function render(){ if(!P) return; for(const w of WSDEF){ const el=wsEl(w.id); el.classList.toggle('on',w.id===WS)} const x=WSX[WS], el=wsEl(WS);
   if(!x) return; if(x.built!==LANG){ x.build(el); x.built=LANG} x.update&&x.update(); header()}
@@ -69,9 +69,16 @@ WSX.project={build(el){ const I=P.info, F=P.philosophy;
 function drawZones(V,opt){ const c=V.ctx; for(const z of P.zones){ const g=opt&&opt.hz?((D.ranking[z.id]||{})[opt.hz]||{}).grade:null; const col=g?GRADE_COL[g]:'#1c64f2';
   V.rect(z.x0,z.y0,z.x1,z.y1); c.fillStyle=col+(opt&&opt.fill===false?'00':'14'); c.fill(); c.strokeStyle=col; c.lineWidth=(opt&&opt.sel&&opt.sel.has(z.id)?3:1.6)*DPR(); c.setLineDash([8*DPR(),4*DPR()]); c.stroke(); c.setLineDash([]);
   c.fillStyle=col; c.font=`600 ${12*DPR()}px Segoe UI`; c.fillText(z.name+(g?'  ['+g+']':''),V.sx(z.x0)+5*DPR(),V.sy(z.y1)+15*DPR())}}
+// plan outline of an obstacle with its real shape (rings / axis are fractions of its box, so they follow a resize)
+function obsPath(V,o){ const c=V.ctx, X=f=>V.sx(o.x+f*o.length), Y=f=>V.sy(o.y+f*o.width);
+  if(o.shape==='prism'&&(o.rings||[]).length){ c.beginPath(); for(const r of o.rings){ r.forEach((q,i)=>i?c.lineTo(X(q[0]),Y(q[1])):c.moveTo(X(q[0]),Y(q[1]))); c.closePath()} return}
+  if(o.shape==='sphere'){ c.beginPath(); c.arc(X(.5),Y(.5),Math.min(o.length,o.width,o.z1-o.z0)/2*V.k,0,7); return}
+  if(o.shape==='tube'&&(o.axis||[]).length===2){ const [a,b]=o.axis, x1=X(a[0]),y1=Y(a[1]),x2=X(b[0]),y2=Y(b[1]), L=Math.hypot(x2-x1,y2-y1), r=o.r*V.k; c.beginPath();
+    if(L<1){ c.arc(x1,y1,r,0,7); return} const nx=-(y2-y1)/L*r, ny=(x2-x1)/L*r; c.moveTo(x1+nx,y1+ny); c.lineTo(x2+nx,y2+ny); c.lineTo(x2-nx,y2-ny); c.lineTo(x1-nx,y1-ny); c.closePath(); return}
+  V.rect(o.x,o.y,o.x+o.length,o.y+o.width)}
 function drawPlant(V,sel,opt){ const c=V.ctx; sel=sel||new Set(); opt=opt||{};
   for(const n of P.null_zones){ V.rect(n.x0,n.y0,n.x1,n.y1); c.fillStyle='rgba(134,142,150,.18)'; c.fill(); c.strokeStyle=sel.has(n.id)?'#1c64f2':'#868e96'; c.lineWidth=(sel.has(n.id)?2.5:1)*DPR(); c.stroke()}
-  for(const o of P.obstacles){ V.rect(o.x,o.y,o.x+o.length,o.y+o.width); c.fillStyle=THEME==='dark'?'rgba(150,160,175,.22)':'rgba(73,80,87,.14)'; c.fill(); c.strokeStyle=sel.has(o.id)?'#1c64f2':(THEME==='dark'?'#5c6773':'#adb5bd'); c.lineWidth=(sel.has(o.id)?2.5:1)*DPR(); c.stroke()}
+  for(const o of P.obstacles){ obsPath(V,o); c.setLineDash(o.blocks===false?[4*DPR(),3*DPR()]:[]); c.fillStyle=o.blocks===false?'transparent':THEME==='dark'?'rgba(150,160,175,.22)':'rgba(73,80,87,.14)'; c.fill('evenodd'); c.strokeStyle=sel.has(o.id)?'#1c64f2':(THEME==='dark'?'#5c6773':'#adb5bd'); c.lineWidth=(sel.has(o.id)?2.5:1)*DPR(); c.stroke()} c.setLineDash([]);
   for(const r of P.pipe_runs){ if(!r.include) continue; c.strokeStyle=sel.has(r.id)?'#1c64f2':'#0b7285'; c.lineWidth=Math.max(2*DPR(),r.od*V.k); c.lineCap='round'; c.beginPath(); c.moveTo(V.sx(r.x1),V.sy(r.y1)); c.lineTo(V.sx(r.x2),V.sy(r.y2)); c.stroke()}
   for(const f of P.fittings){ if(!f.include) continue; c.fillStyle='#5f3dc4'; c.fillRect(V.sx(f.x)-3*DPR(),V.sy(f.y)-3*DPR(),6*DPR(),6*DPR())}
   for(const e of P.equipment){ V.rect(e.x,e.y,e.x+e.length,e.y+e.width); c.fillStyle=sel.has(e.id)?'rgba(28,100,242,.25)':'rgba(232,89,12,.16)'; c.fill(); c.strokeStyle=sel.has(e.id)?'#1c64f2':'#e8590c'; c.lineWidth=(sel.has(e.id)?2.5:1.4)*DPR(); c.stroke();
@@ -159,8 +166,15 @@ WSX.plant={tab:'zones',tool:'sel',sel:new Set(),build(el){ const W=this;
  update(){ if(!this.T) return; const ids=new Set(); for(const t of PLANT_TABS) for(const o of P[t[0]]) ids.add(o.id); this.sel=new Set([...this.sel].filter(i=>ids.has(i)));
    tabs($('pl_tabs'),PLANT_TABS.map(x=>[x[0],x[1]+' ('+P[x[0]].length+')',x[2]+' ('+P[x[0]].length+')']),this.tab,x=>this.showTab(x)); this.syncTable(); this.V.paint()},
  derived(){ this.V&&this.V.paint()}};
-async function fromDrawing(){ try{ const j=await api('/study/from_drawing',{leaks:true}); mark(); setStudy(j); const n=j.synced;
-   toast(L(`From the drawing: ${n.runs} pipe legs, ${n.fittings} valves, ${n.obstacles} obstacles, ${n.leaks} leak sources`,`من الرسمة: ${n.runs} خط مواسير، ${n.fittings} محبس، ${n.obstacles} عائق، ${n.leaks} مصدر تسرب`),'ok'); CADBG=null; await cadBackground(); if(WS!=='plant') go('plant'); else render(); WSX.plant.showTab(n.runs?'pipe_runs':n.obstacles?'obstacles':'leak_sources',true); WSX.plant.V&&WSX.plant.V.fit(projBB())}catch(e){} }
+async function flushDrawing(){ const f=$('drawframe'), w=f&&f.contentWindow; if(w&&w.flushSave) await w.flushSave(); await push()}
+// the study was filled from this drawing: bring over what changed there when the drawing workspace is left
+let SYNCING=null;
+function syncDrawing(){ return SYNCING=SYNCING||(async()=>{ try{ await flushDrawing(); const l=await api('/study/drawing_link',undefined,true); if(!l.linked||!l.changed) return;
+    const j=await api('/study/from_drawing',{leaks:true,auto:true}); mark(); setStudy(j); if(WSX.layout) WSX.layout.cov=null; CADBG=null; await cadBackground(); invalidate(); render(); if(WS==='layout') calcCov();
+    toast(L('The study was updated from the drawing. Coverage and exports must be made again.','الدراسة اتحدّثت من الرسمة. لازم تعيد حساب التغطية والتصدير.'),'ok')
+  }catch(e){ toast(L('The study could not be updated from the drawing: ','تعذر تحديث الدراسة من الرسمة: ')+((e&&(e.error||e.message))||e),'err') } finally{ SYNCING=null } })()}
+async function fromDrawing(){ try{ await flushDrawing(); const j=await api('/study/from_drawing',{leaks:true}); mark(); setStudy(j); const n=j.synced;
+   toast(L(`From the drawing: ${n.runs} pipe legs, ${n.fittings} valves, ${n.obstacles} obstacles, ${n.leaks} leak sources`,`من الرسمة: ${n.runs} خط مواسير، ${n.fittings} محبس، ${n.obstacles} عائق، ${n.leaks} مصدر تسرب`),'ok'); if(WSX.layout) WSX.layout.cov=null; CADBG=null; await cadBackground(); if(WS!=='plant') go('plant'); else render(); WSX.plant.showTab(n.runs?'pipe_runs':n.obstacles?'obstacles':'leak_sources',true); WSX.plant.V&&WSX.plant.V.fit(projBB())}catch(e){} }
 async function autoCadDlg(){ const d={fluid:'Natural gas',pressure:50,pressure_unit:'barg',temp_c:40,h2s_ppm:0,occupancy:(REF.occupancy||[])[1]||'',ignition:(REF.ignition||[])[0]||'',congestion:(REF.congestion||[])[0]||'',single_line_nps:'2"',create_zones:true,replace_zones:false,confirm_leaks:true};
   const html=`<p class="hint">${L('Builds zones, equipment and leak sources from the open drawing (Drawing workspace) and the process data below. Review everything afterwards.','بيبني المناطق والمعدات ومصادر التسرب من الرسمة المفتوحة (مساحة "الرسمة") وبيانات العملية دي. راجع كل حاجة بعدها.')}</p><div class="grid g2" id="ac_f">${form(d,[['fluid','Fluid','المائع','sel',REF.fluids||[]],['pressure','Pressure','الضغط','num'],['pressure_unit','Unit','الوحدة','sel',['barg','psig','kPag','MPag']],['temp_c','Temperature °C','الحرارة °م','num'],['h2s_ppm','H2S ppm','H2S ppm','num'],
    ['occupancy','Occupancy','التواجد','sel',refOpt('occupancy','occupancy_ar')],['ignition','Ignition','الاشتعال','sel',refOpt('ignition','ignition_ar')],['congestion','Congestion','الازدحام','sel',refOpt('congestion','congestion_ar')],['single_line_nps','Single-line pipe size','مقاس الخط المفرد'],['create_zones','Create zones','إنشاء مناطق','bool'],['replace_zones','Replace existing zones','استبدال المناطق الحالية','bool'],['confirm_leaks','Mark leaks confirmed','اعتبار التسريبات مؤكدة','bool']])}</div>`;

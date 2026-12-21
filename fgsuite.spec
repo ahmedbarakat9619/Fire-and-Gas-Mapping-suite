@@ -25,7 +25,7 @@ a = Analysis(
     pathex=["."],
     binaries=[],
     datas=datas,
-    hiddenimports=["fgsuite.web.server", "fgsuite.web.study", "fgsuite.web.native", "fgsuite.web.app_page", "fgsuite.web.app_js", "fgsuite.web.app_ws", "fgsuite.core.shapes", "fgsuite.web.page", "fgsuite.web.page_js", "fgsuite.web.page_3d", "fgsuite.web.page_ui",
+    hiddenimports=["fgsuite.web.server", "fgsuite.web.study", "fgsuite.web.native", "fgsuite.web.app_page", "fgsuite.web.app_js", "fgsuite.web.app_ws", "fgsuite.core.shapes", "fgsuite.web.page", "fgsuite.web.page_js", "fgsuite.web.page_3d", "fgsuite.web.page_ui", "fgsuite.web.page_draw", "fgsuite.web.page_ws", "fgsuite.core.occlusion", "fgsuite.core.numbers",
                    "fgsuite.core.cad_convert", "fgsuite.core.surface_graph", "matplotlib.backends.backend_qtagg", "openpyxl.cell._writer", "ezdxf.addons", "ezdxf.recover",
                    "ezdxf.path"],
     excludes=excludes,
