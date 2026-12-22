@@ -459,8 +459,9 @@ def _release_lock(st):
     try:
         fp = _lock_path(st.workdir)
         with open(fp, encoding="utf8") as fh:
-            if json.load(fh).get("pid") == os.getpid():
-                os.remove(fp)
+            mine = json.load(fh).get("pid") == os.getpid()
+        if mine:  # after the file is closed: Windows does not delete an open file
+            os.remove(fp)
     except Exception:  # noqa: BLE001
         pass
 
