@@ -180,3 +180,43 @@ def _cross(q, P) -> bool:
         return (b[..., 0] - a[..., 0]) * (c[..., 1] - a[..., 1]) - (b[..., 1] - a[..., 1]) * (c[..., 0] - a[..., 0])
     m = (np.maximum(A, B) >= np.minimum(C_, D)).all(-1) & (np.maximum(C_, D) >= np.minimum(A, B)).all(-1)
     return bool((m & (o(A, B, C_) * o(A, B, D) <= 0) & (o(C_, D, A) * o(C_, D, B) <= 0)).any())
+
+
+def connected_items(items, ids, tol=0.02) -> list:
+    """Ids of the pipes, valves and in-line parts that make one connected run with the given items: an end (or the centre
+    of an in-line part) lies on the axis of the next one within its radius. Members of one group belong together too."""
+    def axis(it):
+        if it.kind == "run" or (it.kind == "asset" and it.path):
+            return [tuple(map(float, (*p, it.z)[:3] if len(p) < 3 else p[:3])) for p in it.path]
+        if it.kind == "pipe":
+            return [(it.x1, it.y1, it.z), (it.x2, it.y2, it.z)]
+        return [(it.x, it.y, it.z)] if it.kind in ("valve", "asset") else []
+
+    def dist(p, A):
+        if len(A) == 1:
+            return math.dist(p, A[0])
+        best = math.inf
+        for a, b in zip(A, A[1:]):
+            d = [b[i] - a[i] for i in range(3)]
+            n = sum(v * v for v in d)
+            t = 0.0 if n < 1e-18 else max(0.0, min(1.0, sum((p[i] - a[i]) * d[i] for i in range(3)) / n))
+            best = min(best, math.dist(p, [a[i] + t * d[i] for i in range(3)]))
+        return best
+
+    ax = {it.id: A for it in items if (A := axis(it))}
+    by = {it.id: it for it in items}
+    seen, todo = {i for i in ids if i in by}, [i for i in ids if i in by]
+    while todo:
+        a = by[todo.pop()]
+        A = ax.get(a.id, [])
+        for b in items:
+            if b.id in seen:
+                continue
+            ok = bool(a.group) and a.group == b.group
+            if not ok and A and b.id in ax and (len(A) > 1 or len(ax[b.id]) > 1):
+                B, r = ax[b.id], max(float(getattr(a, "od", 0) or 0), float(getattr(b, "od", 0) or 0)) / 2 + tol
+                ok = any(dist(p, B) <= r for p in (A[0], A[-1])) or any(dist(p, A) <= r for p in (B[0], B[-1]))
+            if ok:
+                seen.add(b.id)
+                todo.append(b.id)
+    return [it.id for it in items if it.id in seen]

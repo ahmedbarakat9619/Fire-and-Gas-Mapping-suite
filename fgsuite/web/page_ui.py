@@ -5,13 +5,17 @@ JS_UI = r"""
 THM={}; HIDE=new Set();
 function cssv(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
 function hexRgb(h){h=h.replace('#','');if(h.length===3)h=h.split('').map(c=>c+c).join('');const n=parseInt(h,16);return [(n>>16&255)/255,(n>>8&255)/255,(n&255)/255]}
-function applyTheme(){ let t='light'; try{t=localStorage.getItem('fg_theme')||'light'}catch(e){} document.documentElement.dataset.theme=t; const dark=t==='dark';
-  THM={cv:cssv('--cv')||'#fff',ink:cssv('--ink'),mute:cssv('--mute'),sel:dark?'#38bdf8':'#0b1220'}; THM.cv3=hexRgb(dark?'#0f151c':'#f4f6f9');
+// Dark CAD (default), Light Paper, Blueprint. The study program knows light and dark only: Blueprint counts as dark there
+const themeOf=()=>{ let t='dark',b=''; try{t=localStorage.getItem('fg_theme')||'dark'; b=localStorage.getItem('fg_dark')||''}catch(e){} return t==='light'?'light':b==='blue'?'blue':'dark'};
+function setTheme(t){ try{localStorage.setItem('fg_dark',t==='blue'?'blue':''); localStorage.setItem('fg_theme',t==='light'?'light':'dark')}catch(e){} applyTheme(); toast({dark:'Dark CAD',light:'Light Paper',blue:'Blueprint'}[t])}
+function applyTheme(){ const t=themeOf(), dark=t!=='light'; document.documentElement.dataset.theme=t;
+  THM={cv:cssv('--cv')||'#fff',ink:cssv('--ink'),mute:cssv('--mute'),sel:dark?'#38bdf8':'#0b1220',win:dark?'#4dabf7':'#1864ab',cross:dark?'#51cf66':'#2f9e44',meas:dark?'#b197fc':'#7048e8',pend:dark?'#da77f2':'#9c36b5',off:dark?'#7d8b9b':'#adb5bd',grid:t==='blue'?'#6fb7ff':dark?'#8aa4c0':'#5b7088',grid3:t==='blue'?[.2,.38,.58]:dark?[0.20,0.25,0.31]:[0.80,0.83,0.87]}; THM.cv3=hexRgb(t==='blue'?'#0b2b4c':dark?'#0f151c':'#f4f6f9'); if(t==='blue') THM.sel='#ffd43b';
   Object.assign(ROLE_COL,dark?{auto:'#6b7a8c',building:'#c3ccd6',structure:'#5d6b7c',annotation:'#334155',piping:'#4dabf7',equipment:'#ffa94d'}
                                 :{auto:'#7d8a96',building:'#343a40',structure:'#adb5bd',annotation:'#d0d5da',piping:'#4dabf7',equipment:'#ffa94d'});
-  if(typeof draw==='function'&&S){ draw(); renderLayers()} if(typeof view!=='undefined'&&view!=='2d'&&typeof BUF!=='undefined'&&BUF) loadMesh(false)}
-function toggleTheme(){ const t=document.documentElement.dataset.theme==='dark'?'light':'dark'; try{localStorage.setItem('fg_theme',t)}catch(e){} applyTheme()}
-window.addEventListener('storage',e=>{ if(e.key==='fg_theme') applyTheme()});
+  if(t==='blue') Object.assign(ROLE_COL,{auto:'#8fb4dc',building:'#ffffff',structure:'#7aa3cf',annotation:'#4f7cab',piping:'#74c0fc',equipment:'#ffc078'});
+  if(typeof draw==='function'&&S){ draw(); renderLayers()} if(typeof view!=='undefined'&&view!=='2d'&&typeof BUF!=='undefined'&&BUF) buildMesh(false)}
+function toggleTheme(){ const l=['dark','light','blue']; setTheme(l[(l.indexOf(themeOf())+1)%3])}
+window.addEventListener('storage',e=>{ if(e.key==='fg_theme'||e.key==='fg_dark') applyTheme()});
 applyTheme();
 
 // ---------------------------------------------------------------- icons / rail / steps
@@ -24,35 +28,30 @@ const ICO={select:'M5 3l14 8-6 1.5L10 19z',pan:'M8 11V5a1.5 1.5 0 0 1 3 0v5M11 1
 const ic=k=>`<svg class="i" viewBox="0 0 24 24"><path d="${ICO[k]||''}"/></svg>`;
 Object.assign(ICO,{poly:'M4 9l8-6 8 7-4 10H7z',circle:'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 12h8',wall:'M3 5h18v5H3zM3 14h18v5H3zM9 5v5M15 14v5',arcwall:'M4 19A15 15 0 0 1 19 4M9 20A10.500 10.500 0 0 1 20 9',drum:'M6 7h12M6 17h12M6 7a3 5 0 0 0 0 10M18 7a3 5 0 0 1 0 10',stairs:'M3 20h5v-5h5v-5h5V5h3',rack:'M5 21V6M19 21V6M3 6h18M8 3v3M12 3v3M16 3v3',zone:'M4 4h4M12 4h4M20 4v4M20 12v4M20 20h-4M12 20H8M4 20v-4M4 12V8',null:'M4 4h16v16H4zM4 4l16 16',mirror:'M12 3v18M9 7L3 17h6zM15 7l6 10h-6z',scale:'M4 20V10h10v10zM10 6h10v10M20 4l-6 6'});
 Object.assign(ICO,{lib:'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM16.500 13v7M13 16.500h7',pline:'M3 19l5-9 6 4 6-9M3 19h.01M8 10h.01M14 14h.01M20 5h.01',arc:'M3 18A14 14 0 0 1 20 6M3 18h.01M20 6h.01',cons:'M3 20L20 3M3 20l3-1M20 3l-3 1M9 11l4 4',mark:'M12 4v16M4 12h16M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8',trim:'M6 8a2.500 2.500 0 1 0 0-5a2.500 2.500 0 1 0 0 5M6 21a2.500 2.500 0 1 0 0-5a2.500 2.500 0 1 0 0 5M8 7l12 10M8 17L20 7',extend:'M3 12h12M11 8l4 4-4 4M20 4v16',offset:'M4 20V10a6 6 0 0 1 6-6h10M9 20v-8a3 3 0 0 1 3-3h8',fillet:'M4 20V12A8 8 0 0 1 12 4h8',chamfer:'M4 20V12L12 4h8',break:'M3 12h6M15 12h6M10 7l-2 10M16 7l-2 10',join:'M3 12h7M14 12h7M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0',cut:'M3 4h18v16H3zM9 9h6v6H9z',opening:'M3 20h5V6h8v14h5M8 13h8'});
-const RAIL=['Library',['lib','Library',''],'Trace',['select','Select','V'],['pick','Pick','P'],['walk','Walk','W'],['entity','Entity','E'],'Draw',['pline','Line','L'],['arc','Arc','A'],['poly','Polygon','G'],['box','Rect','R'],['circle','Circle','C'],['wall','Wall','B'],['arcwall','Arc wall',''],['drum','Drum','H'],['stairs','Stairs',''],['rack','Rack',''],['cons','Guide line',''],['mark','Marker',''],'Piping',['tpipe','Trace','T'],['route','Pipe','Q'],['cline','C-line','K'],['pipe2e','2 edges',''],['valve','Valve',''],['leak','Leak','I'],
- 'Edit',['move','Move','M'],['copy','Copy','Shift+C'],['rotate','Rotate','O'],['mirror','Mirror','Shift+M'],['scale','Scale',''],['trim','Trim','X'],['extend','Extend','Shift+X'],['offset','Offset','Y'],['fillet','Fillet','U'],['chamfer','Chamfer','Shift+U'],['break','Break',''],['join','Join','J'],['cut','Cut out',''],['opening','Opening',''],['split','Split','S'],['level','Level','N'],['measure','Measure','D'],'Study',['zone','Zone','Z'],['null','Null zone',''],['window','Window',''],['origin','Origin','']];
-$('rail').innerHTML=RAIL.map(r=>typeof r==='string'?`<h5>${r}</h5>`:`<button data-m="${r[0]}" onclick="railTool('${r[0]}')" title="${MODE_T0(r[0])||r[1]}${r[2]?' ('+r[2]+')':''}">${ic(r[0])}<span>${r[1]}</span></button>`).join('');
 function MODE_T0(m){ return ({lib:'Asset library: walls, tanks, equipment, piping, valves, zones and your presets',pick:'Pick inside a closed area',walk:'Walk along the edge lines',entity:'Take a closed polyline / circle',poly:'Polygon, or freehand by dragging',box:'Rectangle: corners, centre or rotated',circle:'Circle / vessel / sphere / riser',wall:'Wall with thickness',arcwall:'Curved wall',drum:'Horizontal drum',stairs:'Stairs / ramp',rack:'Pipe rack',tpipe:'Trace a pipe with one click',route:'Draw a pipe',cline:'Pipe along one centre line',pipe2e:'Pipe between two edge lines',valve:'Valve on a pipe',leak:'Leak source',level:'Set a level from a text',split:'Cut a surface in two',zone:'Detection zone',null:'Null zone (no coverage needed)',pline:'Line / smart polyline: solid, surface or guide line, with arcs',arc:'Arc',cons:'Construction line (reference only)',mark:'Point marker',trim:'Trim at the crossing lines',extend:'Extend to the next line',offset:'Parallel copy',fillet:'Round a corner',chamfer:'Cut a corner',break:'Break a line',join:'Join lines / merge surfaces',cut:'Cut an opening out of a surface',opening:'Door, window or louver in a wall',window:'Study window',origin:'Origin (0,0)'})[m]}
 function railTool(m){ if(SURF_M.includes(m)) openStep(4); else if(PIPE_M.includes(m)) openStep(5); else if(['window','origin'].includes(m)) openStep(2); setMode(m)}
 const STEPS=[[1,'Open'],[2,'Frame'],[3,'Layers'],[4,'Surfaces'],[5,'Piping'],[6,'3D check'],[7,'Export']];
 $('nav').innerHTML=STEPS.map(([n,t])=>`<button id="nv${n}" onclick="navStep(${n})"><span class="n">${n}</span>${t}</button>`).join('');
 function navStep(n){ openStep(n); sideTab(n===3?'layers':'steps'); if(n===6&&view==='2d') setView('split'); if(n===4&&['pan','select'].includes(mode)) setMode('pick'); if(n===5&&['pan','select'].includes(mode)) setMode('tpipe')}
 const _openStep=openStep; openStep=function(n){ _openStep(n); for(const [k] of STEPS){ const b=$('nv'+k); if(b){ b.classList.toggle('on',k===n); b.classList.toggle('done',$('st'+k).classList.contains('done'))} } };
-function sideTab(t){ for(const k of ['items','lib','leaks','layers','checks','steps']){ $('sb_'+k).classList.toggle('on',k===t); $('sp_'+k).classList.toggle('on',k===t)} renderList()}
 function toggleTable(){ const b=$('bottom'); b.classList.toggle('min'); $('tg_tb').classList.toggle('on',!b.classList.contains('min')); $('tbtog').innerHTML=b.classList.contains('min')?'&#9650;':'&#9660;'; setTimeout(()=>{resize(); if(window.gl3dResize) gl3dResize()},0)}
 function tgl(id){ const c=$(id); c.checked=!c.checked; $(id==='showtx'?'tg_tx':'tg_ex').classList.toggle('on',c.checked); draw(); renderList()}
 function zoomBy(f){ V.k*=f; draw()}
-function camPreset(p){ if(p==='fit') return loadMesh(true); const v={iso:[-0.9,0.62],top:[-Math.PI/2,1.565],front:[-Math.PI/2,0.08],side:[0,0.08]}[p];
-  let a=v[0]; while(a-CT.az>Math.PI) a-=2*Math.PI; while(a-CT.az<-Math.PI) a+=2*Math.PI; CT.az=a; CT.el=v[1]; VEL.az=VEL.el=0; gl3dDraw()}
-
+var camPreset;   // page_view.py
 // ---------------------------------------------------------------- contextual strip
 const SURF_M=['pick','walk','entity','box','poly','circle','wall','arcwall','drum','stairs','rack','split','level','pline','arc','cons','mark'], PIPE_M=['tpipe','route','cline','pipe2e','valve','leak','pipe'];
 const MODE_T={pan:'Pan',select:'Select',move:'Move',copy:'Copy',rotate:'Rotate',pick:'Draw surface · pick inside',walk:'Draw surface · walk edge',entity:'Draw surface · closed entity',box:'Draw surface · box',split:'Split surface',level:'Level from text',
  tpipe:'Trace pipe',route:'Route pipe',cline:'Centre-line pipe',pipe2e:'Pipe by edges',valve:'Insert valve',leak:'Leak source',measure:'Measure',window:'Pick study window',origin:'Pick origin (0,0)',parentpick:'Pick the parent surface'};
 // the strip is also the property bar of the selection: it shows the selected item's values and a change applies
 // to every selected item (shape, class, Z0, height / size, CL, elbows)
-let STRIP_KEY='';
-function ctxStrip(){ $('ctxt').textContent=MODE_T[mode]||mode; const its=S&&S.items?selItems():[], idle=['select','pan','move','copy','rotate','mirror','scale'].includes(mode);
-  const hasS=its.some(isSurf), hasP=its.some(isPipe);
+let STRIP_KEY='', CTXH=0;
+function ctxFit(){ const h=Math.ceil($('ctx').getBoundingClientRect().height); if(h&&h!==CTXH){ CTXH=h; $('ctxw').style.height=h+'px'; resize()} }   // the plan follows at once, not one frame later
+function ctxStrip(){ $('ctxt').textContent=MODE_T[mode]||mode; $('ctx').classList.toggle('idle',IDLE_M.includes(mode)); const its=S&&S.items?selItems():[], idle=['select','pan','move','copy','rotate','mirror','scale'].includes(mode);
+  const show=mode!=='select', hasS=show&&its.some(isSurf), hasP=show&&its.some(isPipe);   // Select keeps one steady row: its values are in Properties
   $('g_surf').classList.toggle('on',SURF_M.includes(mode)||idle&&hasS); $('g_pipe').classList.toggle('on',PIPE_M.includes(mode)||idle&&hasP);
   $('lwalkfollow').style.display='none';
-  $('g_sel').classList.toggle('on',idle&&sel.size>0); $('g_pick').classList.toggle('on',mode==='select'&&!sel.size); cvtPanel(); $('ctxsel').textContent=sel.size?sel.size+' selected':''; $('ctxdone').style.display=['pan','select'].includes(mode)?'none':'';
-  $('ctxapply').textContent=its.length?'✎ edits the selection':'';
+  $('g_sel').classList.toggle('on',idle&&sel.size>0); $('g_pick').classList.toggle('on',mode==='select'); cvtPanel(); $('ctxsel').textContent=sel.size?sel.size+' selected':''; $('ctxdone').style.display=['pan','select'].includes(mode)?'none':'';
+  $('ctxapply').textContent=hasS||hasP?'✎ edits the selection':'';
   // idle: the strip shows the selection. Tool armed: it holds the tool's own values, whatever was selected before
   const key=(idle?'':'tool')+[...sel].sort().join(','); if(key!==STRIP_KEY){ STRIP_KEY=key; if(idle) syncStrip(its)} }
 const TOOLV={}, STRIP_F=['newshape','newcls','newz0','newh','newnps','newcl','newbend'];
@@ -76,23 +75,10 @@ function renderChips(){ if(!S||!S.open){$('chips').innerHTML='';return} const n=
   $('chips').innerHTML=cls.map(c=>`<span class="chip ${HIDE.has(c)?'off':''}" data-c="${esc(c)}" title="show / hide ${esc(c)}"><i style="background:${CLS_COL[c]||toHex(hashCol(c))}"></i>${esc(c)} <b>${n[c]||0}</b></span>`).join('')+
    (S.leaks.length?`<span class="chip" onclick="sideTab('leaks')"><i style="background:#d6336c;border-radius:50%"></i>leaks <b>${S.leaks.filter(l=>l.confirmed).length}/${S.leaks.length}</b></span>`:'')}
 $('chips').addEventListener('click',e=>{ const c=e.target.closest('[data-c]'); if(!c) return; const k=c.dataset.c; HIDE.has(k)?HIDE.delete(k):HIDE.add(k); renderChips(); draw(); renderList()});
-let LQ='', LC='', LF='';
-function renderList(){ if(!S||!S.open){ $('sp_items').innerHTML='<div class="hint" style="padding:14px">Open a DXF (Setup → 1).</div>'; $('sp_leaks').innerHTML=''; return}
-  $('sb_items').textContent=`Items (${S.items.filter(i=>!i.candidate).length})`;
-  if($('sp_items').classList.contains('on')){
-    const showEx=$('showex').checked; const q=LQ.toLowerCase();
-    const its=S.items.filter(i=>(LF==='cand'?i.candidate:!i.candidate)&&(i.include||showEx||LF==='ex')&&(!LC||i.cls===LC)&&(LF==='bad'?(S.issues||{})[i.id]:LF==='ex'?!i.include:LF==='lock'?i.lock:LF==='open'?occOf(i)!=='solid':true)&&(!q||(i.name+' '+i.cls+' '+(i.layer||'')+' '+(i.note||'')+' '+(i.nps||'')).toLowerCase().includes(q)));
-    const cls=[...new Set(S.items.map(i=>i.cls))].sort();
-    const hd=$('lhd'); if(!hd){ $('sp_items').innerHTML=`<div id="props"></div><div class="lhd" id="lhd"><input type="text" id="lq" placeholder="Search name, class, layer, size…"><div class="row"><select id="lc"></select><select id="lf" title="filter"><option value="">Any state</option><option value="bad">With a problem</option><option value="cand">Unconfirmed proposals</option><option value="ex">Excluded</option><option value="open">See-through</option><option value="lock">Locked</option></select><button onclick="selectAll()" title="Ctrl+A">All</button><button onclick="clearSel()">None</button></div></div><div id="lbody"></div>`;
-      $('lq').oninput=()=>{LQ=$('lq').value;renderList()}; $('lc').onchange=()=>{LC=$('lc').value;renderList()}; $('lf').onchange=()=>{LF=$('lf').value;renderList()} }
-    $('lc').innerHTML=`<option value="">All classes (${S.items.filter(i=>!i.candidate).length})</option>`+cls.map(c=>`<option ${c===LC?'selected':''} value="${esc(c)}">${esc(c)}</option>`).join('');
-    const z=it=>{const [a,b]=zr(it);return `${a.toFixed(2)}–${b.toFixed(2)} m`};
-    const sub=it=>isPipe(it)?(it.nps||'')+(it.kind==='run'?` · ${runLen(it).toFixed(1)} m`:''):it.asset&&LT(it.asset)?LT(it.asset).label.split(' (')[0]+(it.group?' · '+it.group:''):it.candidate&&it.rec_type?recT(it)+' '+Math.round(it.conf*100)+' %':(SHAPE_LBL[shapeOf(it)]||it.kind).split(' (')[0]+(it.group?' · '+it.group:'');
-    $('lbody').innerHTML=its.slice(0,800).map(it=>`<div class="li ${sel.has(it.id)?'sel':''} ${it.include?'':'off'}" data-id="${esc(it.id)}"><span class="d" style="background:${colOf(it)}"></span><div style="min-width:0"><div class="nm">${(S.issues||{})[it.id]?'<span style="color:var(--bad)" title="'+esc(S.issues[it.id][0].text)+'">⚠</span> ':''}${esc(it.name)}</div><div class="sub">${esc(it.cls)} · ${esc(sub(it))}</div></div>
-      <span class="z">${z(it)}</span>${it.lock?'<button class="ib" data-a="unlock" title="locked - click to unlock">🔒</button>':''}${it.candidate?'<button class="ib" data-a="acc" title="accept this proposal">✓</button>':''}<button class="ib" data-a="inc" title="${it.include?'exclude':'include'}">${it.include?'<svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg class="i" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.6 6.6A17 17 0 0 0 2 12s4 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/></svg>'}</button>
-      <button class="ib" data-a="del" title="delete"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button></div>`).join('')+(its.length>800?`<div class="hint" style="padding:8px">${its.length-800} more – use the search.</div>`:'')+(its.length?'':'<div class="hint" style="padding:14px">No items yet: draw with the tools on the left.</div>');
-    renderProps()}
-  else if($('sp_leaks').classList.contains('on')){
+let LQ='', LF='';
+function renderList(){ if(!S||!S.open){ $('props').innerHTML=''; $('props').className=''; $('sp_leaks').innerHTML='<div class="hint" style="padding:14px">Open a DXF first.</div>'; return}
+  if($('sp_items').classList.contains('on')) renderProps();
+  if($('sp_leaks').classList.contains('on')){
     $('sp_leaks').innerHTML=leakPanel()}
   ctxStrip()}
 function confirmAllLeaks(){}   // page_lib.py
@@ -104,19 +90,19 @@ $('side').addEventListener('click',e=>{ const li=e.target.closest('.li'); if(!li
 $('side').addEventListener('dblclick',e=>{ const li=e.target.closest('.li[data-id]'); if(li) zoomTo(li.dataset.id)});
 let SEL3='';
 const _renderTable=renderTable; renderTable=function(){ _renderTable(); renderList(); const k=[...sel].join(','); if(k!==SEL3){ SEL3=k; if(view!=='2d'&&BUF){ sel3d(); gl3dDraw()} } };
-let OPENED=false; const _refreshSide=refreshSide; refreshSide=function(){ _refreshSide(); renderChips(); if(S&&S.open&&!OPENED){ OPENED=true; setTimeout(()=>sideTab('items'),0)} if(S&&S.open){ $('hdrfile').textContent=S.name+'.dxf'; $('vunits').textContent=S.settings.units+' → m'} for(const [k] of STEPS){const b=$('nv'+k); if(b) b.classList.toggle('done',$('st'+k).classList.contains('done'))} };
-{ const ro=new ResizeObserver(()=>{ resize(); if(window.gl3dResize) gl3dResize()}); ro.observe($('main')); ro.observe($('v2')); new ResizeObserver(()=>$('main').style.setProperty('--row2',Math.max(0,$('ctx').offsetHeight-40)+'px')).observe($('ctx'))}
-setTimeout(()=>{ if(!S||!S.open) openStep(1); ctxStrip(); renderList(); if(!S||!S.open) sideTab('steps')},0);
+let OPENED=false; const _refreshSide=refreshSide; refreshSide=function(){ _refreshSide(); renderChips(); if(S&&S.open&&!OPENED){ OPENED=true; setTimeout(()=>sideTab(PREF.rtab&&PREF.rtab!=='steps'?PREF.rtab:'items'),0)} if(S&&S.open){ $('hdrfile').textContent=S.name+'.dxf'; $('vunits').textContent=S.settings.units+' → m'} for(const [k] of STEPS){const b=$('nv'+k); if(b) b.classList.toggle('done',$('st'+k).classList.contains('done'))} };
+{ const ro=new ResizeObserver(()=>{ resize(); if(window.gl3dResize) gl3dResize()}); ro.observe($('main')); ro.observe($('v2')); new ResizeObserver(ctxFit).observe($('ctx'));}
+setTimeout(()=>{ if(!S||!S.open) openStep(1); ctxStrip(); renderList(); if(!S||!S.open){ const r=PREF.rtab; sideTab('steps'); PREF.rtab=r; savePref()} },0);
 
 // ---------------------------------------------------------------- properties of the selection (inspector)
 function renderProps(){ const host=$('props'); if(!host) return; const its=selItems().filter(i=>!i.candidate); if(!its.length){ host.innerHTML=''; host.className=''; return}
   if(host.contains(document.activeElement)&&host.dataset.key===[...sel].join(',')) return;  // do not rebuild under the cursor
   host.dataset.key=[...sel].join(','); host.className='props'; const one=its.length===1?its[0]:null, sf=its.filter(isSurf), pp=its.filter(isPipe);
-  const f=(lbl,fld,val,step,extra)=>`<div><label>${lbl}</label><input data-p="${fld}" type="text" ${step?'data-len':''} value="${val===undefined||val===null?'':val}" ${extra||''}></div>`;
+  const f=(lbl,fld,val,step,extra)=>`<div><label>${lbl}</label><input data-p="${fld}" type="text" ${step?'data-len':''} value="${val===undefined||val===null?'':val}" ${!one&&val===''?'class="mixed" placeholder="Mixed"':''} ${extra||''}></div>`;
   const common=(fn,k)=>{ const v=its.map(fn); return v.every(x=>x===v[0])?v[0]:''};
   let h=`<div class="ph"><span class="d" style="width:10px;height:10px;border-radius:3px;background:${one?colOf(one):'#888'}"></span><b>${one?esc(one.name||one.id):its.length+' items'}</b><span class="kv">${one?esc(one.id)+' · '+esc(one.asset&&LT(one.asset)?LT(one.asset).label:SHAPE_LBL[shapeOf(one)]||one.kind):sf.length+' surfaces · '+pp.length+' pipes'}</span></div>`;
   if(one) h+=`<div class="pg two">${f('Name','name',esc(one.name))}<div><label>Class</label><input data-p="cls" list="clslist" value="${esc(one.cls)}"></div></div>`;
-  else h+=`<div class="pg two"><div><label>Class (all)</label><input data-p="cls" list="clslist" value="${esc(common(i=>i.cls))}"></div><div></div></div>`;
+  else h+=`<div class="pg two"><div><label>Class (all)</label><input data-p="cls" list="clslist" ${common(i=>i.cls)===''?'class="mixed" placeholder="Mixed"':''} value="${esc(common(i=>i.cls))}"></div><div></div></div>`;
   if(its.some(i=>i.kind==='asset')){ const as=its.filter(i=>!isRef(i)); h+=`<div class="pg" style="margin-top:6px">${f(its.every(i=>i.kind==='asset')&&its.every(i=>Math.abs(i.z-zr(i)[0])>1e-6)?'Bottom (m)':'Z0 bottom (m)','z0',common(i=>zr(i)[0].toFixed(2)),0.05)}<div><label>Height</label><input disabled value="${common(i=>(zr(i)[1]-zr(i)[0]).toFixed(2))}"></div><div><label>Top</label><input disabled value="${common(i=>zr(i)[1].toFixed(2))}"></div></div>`;
       if(one&&!follower(one)) h+=`<div class="pg" style="margin-top:6px">${f('X','x',(+one.x).toFixed(3),0.01)}${f('Y','y',(+one.y).toFixed(3),0.01)}${f('Turned °','rot',+(+one.rot).toFixed(2))}</div>`;
       if(one){ const desc=descendants(one.id); h+=`<div class="pg two" style="margin-top:6px"><div><label>Sits on</label><select data-p="parent"><option value="">ground / independent</option>${S.items.filter(p=>['prism','vcyl','asset'].includes(p.kind)&&!p.candidate&&!desc.has(p.id)).map(p=>`<option value="${esc(p.id)}" ${p.id===one.parent?'selected':''}>${esc(p.name||p.id)}</option>`).join('')}</select></div><div></div></div>`} }
@@ -146,5 +132,5 @@ $('sp_items').addEventListener('change',e=>{ const t=e.target.closest('[data-p]'
   snapshot(); let n=0; for(const it of its) if(setField(it,f,t.type==='checkbox'?t.checked:t.value)) n++; if(!n){ HIST.drop(); return toast('That does not apply to the selected item(s)',true)}
   $('props').dataset.key=''; STRIP_KEY=''; changed()});
 function zoomSel(){ const its=selItems(); if(!its.length) return; let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18; for(const it of its) for(const p of it.fp){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1])}
-  V.cx=(x0+x1)/2; V.cy=(y0+y1)/2; V.k=Math.min(W()/(x1-x0+4),H()/(y1-y0+4)); if(view==='3d') setView('split'); draw(); if(window.focus3d) focus3d(its)}
+  V.cx=(x0+x1)/2; V.cy=(y0+y1)/2; V.k=Math.min(W()/(x1-x0+4),H()/(y1-y0+4)); draw(); if(window.focus3d) focus3d(its)}
 """

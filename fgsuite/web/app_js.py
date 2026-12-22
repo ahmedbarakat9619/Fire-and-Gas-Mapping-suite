@@ -5,7 +5,7 @@ CORE_JS = r"""
 'use strict';
 const $=id=>document.getElementById(id);
 const DPR=()=>window.devicePixelRatio||1;
-let LANG=localStorage.getItem('fg_lang')||'ar', THEME=localStorage.getItem('fg_theme')||'light';
+let LANG=localStorage.getItem('fg_lang')||'ar', THEME=localStorage.getItem('fg_theme')||'dark'; window.addEventListener('storage',e=>{ if(e.key==='fg_theme'){ THEME=e.newValue||'dark'; document.documentElement.dataset.theme=THEME; render()} });
 const L=(en,ar)=>LANG==='ar'&&ar?ar:en;
 const esc=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,n=2)=>v==null||v===''||isNaN(v)?'-':(+v).toFixed(n);

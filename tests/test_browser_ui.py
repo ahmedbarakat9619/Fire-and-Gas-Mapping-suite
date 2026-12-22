@@ -42,15 +42,17 @@ def test_page_script_is_valid_javascript(tmp_path):
                                              ("nogl", 1, (1366, 768)), ("ui", 1, (1366, 768)),
                                              ("ui", 2, (1920, 1080)), ("app", 1, (1440, 860)),
                                              ("cad", 1, (1440, 860)), ("cad", 2, (1920, 1080)),
-                                             ("pick", 1.25, (1440, 860)), ("lib", 1, (1440, 860)), ("lib", 2, (1920, 1080)), ("big", 1.75, (1440, 860))])
+                                             ("pick", 1.25, (1440, 860)), ("lib", 1, (1440, 860)), ("lib", 2, (1920, 1080)), ("big", 1.75, (1440, 860)),
+                                             ("work", 1, (1440, 900)), ("matrix", 1, (1366, 768)), ("matrix", 1.5, (1280, 720)),
+                                             ("matrix", 2, (1440, 900)), ("perf", 1, (1440, 900))])
 def test_browser_audit(tmp_path, part, scale, size):
     import make_dxf
     from fgsuite.web import server
     dxf = str(tmp_path / "synthetic.dxf")
-    make_dxf.make(dxf, 20500 if part == "big" else 0)
+    make_dxf.make(dxf, 20500 if part in ("big", "perf") else 0)
     srv, st, url = server.serve(int(os.environ.get("FGS_TEST_PORT", 8900)), str(tmp_path / "work"), open_browser=False, block=False)
     try:
-        r = subprocess.run(["node", os.path.join(HERE, "ui", "audit.js"), url, dxf, part, str(scale), *map(str, size),
+        r = subprocess.run(["node", os.path.join(HERE, "ui", "studio.js" if part in ("work", "matrix", "perf") else "audit.js"), url, dxf, part, str(scale), *map(str, size),
                             os.environ.get("FGS_SHOTS", "")], capture_output=True, text=True, timeout=300)
         print(r.stdout)
         assert r.returncode == 0, "\n".join(x for x in r.stdout.splitlines() if not x.startswith("OK")) + r.stderr

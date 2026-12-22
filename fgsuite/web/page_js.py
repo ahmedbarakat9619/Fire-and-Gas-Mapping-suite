@@ -14,7 +14,9 @@ let draft=[],batches=[],hover=null,snapRes=null,chainsPv=null,chainIdx=0,pipeP1=
 // undo / redo: one command = the complete model before it (see page_core.CommandStack)
 const HIST=new FGCore.CommandStack(()=>plain(),s=>restore(s),200), UNDO=HIST.done, REDO=HIST.undone; var THM={cv:'#fff',ink:'#18212b',mute:'#66768a',sel:'#000',cv3:[.96,.97,.98]}, HIDE=new Set();
 let route=[],xform=null,lastRow=null;
-const cv=$('cv'),ctx=cv.getContext('2d');
+// the plan has three canvases: the DXF (cvu, cached bitmap), the model (cvi) and what follows the mouse (cv, on top).
+// `ctx` is the layer that is being painted
+const cv=$('cv'),cvi=$('cvi'),cvu=$('cvu'),TCTX=cv.getContext('2d'),ICTX=cvi.getContext('2d'),UCTX=cvu.getContext('2d'); let ctx=TCTX;
 
 function toast(t,err){const e=$('toast');e.textContent=t;e.className=err?'err':'';e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',err?9000:3500)}
 async function api(path,body,raw){
@@ -70,7 +72,7 @@ function refreshSide(){
   $('outdir').value=S.out_dir||'';
   const surf=S.items.filter(x=>isSurf(x)&&!x.candidate), pipes=S.items.filter(x=>isPipe(x)&&!x.candidate), cand=S.items.filter(x=>x.candidate);
   $('counts').textContent=`${surf.filter(x=>x.include).length} surfaces · ${pipes.filter(x=>x.include).length} pipes/valves · ${S.leaks.filter(l=>l.confirmed).length} leaks · ${cand.length} candidates`;
-  $('tb_cand').textContent=`Candidates${cand.length?' ('+cand.length+')':''}`;
+  $('tb_cand').textContent=`Proposals${cand.length?' ('+cand.length+')':''}`;
   const done=(n,ok,txt)=>{$('st'+n).classList.toggle('done',!!ok);$('st'+n+'s').textContent=txt||''};
   done(1,S.open,S.name); done(2,frameDone(),frameDone()?'window set':''); done(3,true,'');
   done(4,surf.length,surf.length?surf.length+' surfaces':''); done(5,pipes.length||S.leaks.length,pipes.length?pipes.length+' pipes':''); done(6,false,'');
@@ -85,17 +87,19 @@ async function saveLayers(){ invalidateGraph(); draw(); renderLayers(); await se
 async function suggestRun(){ if(!S||!S.open) return toast('Open a DXF first',true); snapshot(); await flushSave();
   await api('/api/settings',{defaults:{pipe_cl_z:+$('df_pipe_cl_z').value,min_vessel_r:+$('df_min_vessel_r').value}}); toast('Suggesting ...');
   const j=await api('/api/suggest',{}); setState(j); const r=j.recognition;
-  $('recsum').innerHTML=Object.entries(r).map(([k,v])=>`${k}: <b>${v}</b>`).join(' · '); tab('cand'); toast(r.candidates+' candidates - accept the good ones in the Candidates tab')}
+  $('recsum').innerHTML=Object.entries(r).map(([k,v])=>`${k}: <b>${v}</b>`).join(' · '); sideTab('prop'); toast(r.candidates+' candidates - accept the good ones in the Proposals panel')}
 async function doExport(){ toast('Exporting ...'); await flushSave(); const j=await api('/api/export',{out_dir:$('outdir').value}); setState(j); toast(j.export.ok?'Export OK - all DXF checks passed':'Export finished with DXF check problems',!j.export.ok)}
 function showExport(r){ const f=r.files, c=r.checks; const link=(k,t)=>f[k]?`<div><a href="/api/file?path=${encodeURIComponent(f[k])}" target="_blank">${t}</a></div>`:'';
   const chk=k=>c[k]?(c[k].ok?'<span class="badge ok">DXF check OK</span>':`<span class="badge bad">check: ${esc(JSON.stringify(c[k]))}</span>`):'';
   $('exp').innerHTML=link('2d_dxf','2D local DXF')+chk('2d')+link('3d_dxf','3D obstructions DXF')+chk('3d')+link('3d_open_dxf','Semi-open and reference items (3D DXF, for viewing only)')+` <span class="kv">${c['3d']?c['3d'].items+' items, '+c['3d'].faces+' faces':''}</span>`+link('xlsx','Detect3D items (xlsx)')+link('csv','Items CSV')+link('png','Overlay check (PNG)')+link('session','Session JSON')+`<div class="kv">Folder: ${esc(S.out_dir)}</div>`}
-async function closeTool(){ if(!confirm('Save the session and close the local tool?')) return; try{await flushSave()}catch(e){}
+async function closeTool(){ if(!await askBar('Save the session and close the program?','Close the program')) return; try{await flushSave()}catch(e){}
   try{await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'}
 function esc(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
 // ---------------------------------------------------------------- view / canvas
-function resize(){const r=$('v2').getBoundingClientRect(); if(!r.width) return; cv.width=r.width*DPR(); cv.height=r.height*DPR(); draw(); if(window.gl3dResize) gl3dResize()}
+let CVR=null; function resize(){const r=$('v2').getBoundingClientRect(); if(!r.width) return;
+  // a second row in the options strip or the opened table must not move the drawing under the mouse
+  if(CVR&&S&&S.open&&CVR.width===r.width&&CVR.left===r.left&&Math.abs(CVR.height-r.height)>.5) V.cy-=((r.top+r.height/2)-(CVR.top+CVR.height/2))*DPR()/V.k; CVR=r; for(const c of [cvu,cvi,cv]){ c.width=r.width*DPR(); c.height=r.height*DPR()} UKEY=''; draw(); if(window.gl3dResize) gl3dResize()}
 window.addEventListener('resize',resize);
 const W=()=>cv.width, H=()=>cv.height;
 const sx=x=>(x-V.cx)*V.k+W()/2, sy=y=>H()/2-(y-V.cy)*V.k;
@@ -118,54 +122,49 @@ function hashCol(t){let h=0;for(const c of String(t))h=(h*31+c.charCodeAt(0))>>>
 function colOf(it){return it.color||CLS_COL[it.cls]||toHex(hashCol(it.cls))}
 function toHex(c){const d=document.createElement('canvas').getContext('2d');d.fillStyle=c;return d.fillStyle}
 function areaOf(p){let a=0;for(let i=0,j=p.length-1;i<p.length;j=i++)a+=(p[j][0]*p[i][1]-p[i][0]*p[j][1]);return a/2}
-// the drawing under the model: one cached path per look (role / CAD colour), stroked with the view transform, so
-// panning a big drawing costs a few strokes. Colours that would vanish on the background are adapted.
-let ULC=null;
+// colours that would vanish on the background are adapted (the drawing itself is painted by page_view.py)
 function lumOf(h){const [r,g,b]=hexRgb(h).map(v=>v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4));return 0.2126*r+0.7152*g+0.0722*b}
 function readable(col,bg,min){ const L=(a,b)=>(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05), lb=lumOf(bg); if(L(lumOf(col),lb)>=min) return col; let c=hexRgb(col); if(Math.max(...c)-Math.min(...c)<0.04){ const v=1-c[0]; c=[v,v,v]} const to=lb>0.4?0:1; for(let k=0;k<12;k++){ const h='#'+c.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join(''); if(L(lumOf(h),lb)>=min) return h; c=c.map(v=>v+(to-v)*0.25)} return to?'#ffffff':'#000000'}
 const layerOn=l=>(S.roles[l]||'auto')!=='hide'&&(!SOLO||SOLO===l);
-function paintUnderlay(d){ const key=[JSON.stringify(S.roles),PREF.cad,SOLO,document.documentElement.dataset.theme].join('|');
-  if(!ULC||ULC.g!==G||ULC.key!==key){ const by={}; for(const [li,f] of G.polys){ const l=G.layers[li]; if(!layerOn(l)) continue; const r=S.roles[l]||'auto'; const c=PREF.cad&&G.colors&&G.colors[l]?readable(G.colors[l],THM.cv,2):ROLE_COL[r]; const k=(r==='annotation'?0:r==='auto'?1:2)+c; const q=by[k]=by[k]||{c,z:+k[0],p:new Path2D()}; q.p.moveTo(f[0],f[1]); for(let i=2;i<f.length;i+=2) q.p.lineTo(f[i],f[i+1])} ULC={g:G,key,l:Object.values(by).sort((a,b)=>a.z-b.z)}}
-  ctx.save(); ctx.globalAlpha=PREF.under; ctx.setTransform(V.k,0,0,-V.k,W()/2-V.cx*V.k,H()/2+V.cy*V.k); ctx.lineWidth=d/V.k; for(const q of ULC.l){ ctx.strokeStyle=q.c; ctx.stroke(q.p)} ctx.restore()}
 let SOLO='';
-let DRAWQ=0;
-function draw(){ if(!DRAWQ) DRAWQ=requestAnimationFrame(()=>{DRAWQ=0; drawNow()}) }
-function drawNow(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fillRect(0,0,W(),H()); if(!G||!S||view==='3d') return; const d=DPR();
-  paintUnderlay(d);
-  if($('showtx').checked&&TX.length){ ctx.globalAlpha=PREF.under; ctx.fillStyle='#8a94a0'; ctx.textBaseline='alphabetic';
-    for(const [t,x,y,h,rot,lay] of TX){ const ph=h*V.k; if(ph<4||lay&&!layerOn(lay)) continue; const X=sx(x),Y=sy(y); if(X<-500||Y<-50||X>W()+50||Y>H()+50) continue;
-      ctx.save(); ctx.translate(X,Y); ctx.rotate(-rot*Math.PI/180); ctx.font=Math.min(ph,60)+'px Segoe UI'; ctx.fillText(t,0,0); ctx.restore()} ctx.globalAlpha=1}
+let DRAWQ=0, ITEMS_DIRTY=true, UKEY='';
+const paintQ=()=>{ if(!DRAWQ) DRAWQ=requestAnimationFrame(()=>{DRAWQ=0; paintPlan()}) };
+function draw(){ ITEMS_DIRTY=true; paintQ()}      // the model or the view changed
+function drawTop(){ paintQ()}                      // only the mouse moved: the model layer is kept
+function drawNow(){ ITEMS_DIRTY=true; paintPlan()}
+function paintPlan(){ if(!G||!S||view==='3d'){ for(const c of [UCTX,ICTX,TCTX]) c.clearRect(0,0,W(),H()); UKEY=''; return} const d=DPR(), t0=performance.now();
+  try{ ctx=UCTX; paintUnder(d); if(ITEMS_DIRTY||V.cx!==paintPlan.x||V.cy!==paintPlan.y||V.k!==paintPlan.k){ ctx=ICTX; ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,W(),H()); paintItems(d); ITEMS_DIRTY=false; paintPlan.x=V.cx; paintPlan.y=V.cy; paintPlan.k=V.k}
+    ctx=TCTX; ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,W(),H()); paintTop(d)} finally{ ctx=TCTX} frameTick(performance.now()-t0)}
+function paintItems(d){
   if(G.window){ctx.setLineDash([8,5]);ctx.strokeStyle='#2b8a3e';ctx.lineWidth=1.5*d;poly(G.window,true);ctx.stroke();ctx.setLineDash([])}
   const showEx=$('showex').checked;
-  const its=S.items.filter(it=>(it.include||showEx||it.candidate)&&!HIDE.has(it.cls)).slice().sort((a,b)=>fpArea(b)-fpArea(a));
+  const its=S.items.filter(it=>(it.include||showEx||it.candidate)&&!hid(it)).slice().sort((a,b)=>fpArea(b)-fpArea(a));
   ctx.font=(11*d)+'px Segoe UI';
-  for(const it of its){ const c=colOf(it); if(isRef(it)){ paintRef(it,sel.has(it.id)?THM.sel:c,sel.has(it.id)?2.4:1.3); continue} itemPath(it);
-    if(it.candidate){ctx.fillStyle='#9c36b51a';ctx.fill('evenodd');ctx.setLineDash([5,4]);ctx.strokeStyle='#9c36b5';ctx.lineWidth=1.3*d;ctx.stroke();ctx.setLineDash([])}
-    else if(!it.include){ctx.setLineDash([4,4]);ctx.strokeStyle='#adb5bd';ctx.lineWidth=1*d;ctx.stroke();ctx.setLineDash([])}
-    else{const po=occOf(it)!=='solid'; ctx.fillStyle=c+(it.mode==='hole'?'33':po?'1c':'55'); if(po) ctx.setLineDash([4*d,3*d]);ctx.fill('evenodd');if(it.mode==='hole')ctx.setLineDash([6,3]);ctx.strokeStyle=c;ctx.lineWidth=1.3*d;ctx.stroke();ctx.setLineDash([])}
+  for(const it of its){ const c=inkOf(it); if(isRef(it)){ paintRef(it,sel.has(it.id)?THM.sel:c,sel.has(it.id)?2.4:1.3); continue} itemPath(it);
+    paintBody(it,c,d);
     if(sel.has(it.id)){ctx.strokeStyle=THM.sel;ctx.lineWidth=2.6*d;ctx.stroke()}
     if(it.fpx) libSym(it,sel.has(it.id)?THM.sel:it.include?c:'#adb5bd');
     if(it.kind==='run'&&it.path.length>1){ctx.strokeStyle=sel.has(it.id)?THM.sel:'#ffffffcc';ctx.lineWidth=1*d;ctx.setLineDash([6,3,1,3]);poly(it.path,false);ctx.stroke();ctx.setLineDash([]);
       for(let i=1;i<it.path.length;i++){const a=it.path[i-1],b=it.path[i];if(Math.hypot(b[0]-a[0],b[1]-a[1])<1e-6&&Math.abs(b[2]-a[2])>1e-6){ctx.beginPath();ctx.arc(sx(b[0]),sy(b[1]),Math.max(4*d,it.od/2*V.k),0,7);ctx.strokeStyle='#0b7285';ctx.lineWidth=2*d;ctx.stroke()}}}
-    if(it.group&&sel.has(it.id)){}
     for(const q of it.closures||[]){ctx.strokeStyle='#e64980';ctx.lineWidth=3*d;ctx.beginPath();ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]));ctx.stroke()}
     if(isSurf(it)&&(it.include||it.candidate)){ const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]); const wpx=(Math.max(...xs)-Math.min(...xs))*V.k, hpx=(Math.max(...ys)-Math.min(...ys))*V.k;
       if(wpx>60*d&&hpx>22*d){ const cx=xs.reduce((a,b)=>a+b)/xs.length, cy=ys.reduce((a,b)=>a+b)/ys.length; ctx.fillStyle=THM.ink; ctx.textAlign='center';
         ctx.fillText(it.name,sx(cx),sy(cy)-2*d); ctx.fillStyle=THM.mute; ctx.fillText((it.mode==='hole'?'bottom ':'top ')+(it.mode==='hole'?it.z0:zr(it)[1]).toFixed(2)+' m',sx(cx),sy(cy)+11*d); ctx.textAlign='left'}}}
   if(graph&&['pick','walk'].includes(mode)){ctx.strokeStyle='#e64980';ctx.lineWidth=2.5*d;ctx.beginPath();for(const q of graph.closures){ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]))}ctx.stroke()}
   const lblLeak=S.leaks.length<12||V.k>60*d;
-  for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),rj=leakState(l)==='rejected',c=l.confirmed?'#c92a2a':rj?'#868e96':'#f08c00'; if(rj&&!$('showex').checked&&LKF!=='rejected') continue; ctx.beginPath();ctx.arc(x,y,(l.confirmed?5:3.5)*d,0,7);
+  for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),rj=leakState(l)==='rejected',c=l.confirmed?'#c92a2a':rj?'#868e96':'#f08c00'; if(!zIn(l.z)||rj&&!$('showex').checked&&LKF!=='rejected') continue; ctx.beginPath();ctx.arc(x,y,(l.confirmed?5:3.5)*d,0,7);
     ctx.strokeStyle=c;ctx.lineWidth=1.8*d;ctx.stroke();if(l.confirmed){ctx.fillStyle=c;ctx.fill()} if(l.confirmed||lblLeak){ctx.fillStyle=c;ctx.fillText(l.tag,x+7*d,y-6*d)}}
-  ctx.strokeStyle='#c92a2a';ctx.lineWidth=1.5*d;const ox=sx(0),oy=sy(0),dd=12*d;ctx.beginPath();ctx.moveTo(ox-dd,oy);ctx.lineTo(ox+dd,oy);ctx.moveTo(ox,oy-dd);ctx.lineTo(ox,oy+dd);ctx.stroke();ctx.fillStyle='#c92a2a';ctx.fillText('0,0',ox+4,oy+14*d);
+  paintOrigin(d)}
+function paintTop(d){ ctx.font=(11*d)+'px Segoe UI';
   // tool feedback
   if(mode==='pick'&&hover){itemPath({fp:hover.pts,holes:hover.holes});ctx.fillStyle='rgba(232,89,12,.22)';ctx.fill('evenodd');ctx.strokeStyle='#e8590c';ctx.lineWidth=2*d;ctx.stroke();
     for(const q of hover.closures){ctx.strokeStyle='#e64980';ctx.lineWidth=4*d;ctx.beginPath();ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]));ctx.stroke()}}
-  if(splitT){const it=S.items.find(i=>i.id===splitT);if(it){poly(it.fp,true);ctx.strokeStyle='#1864ab';ctx.lineWidth=3*d;ctx.stroke()}}
+  if(splitT){const it=S.items.find(i=>i.id===splitT);if(it){poly(it.fp,true);ctx.strokeStyle=THM.win;ctx.lineWidth=3*d;ctx.stroke()}}
   const cur=curPt();
   ctx.strokeStyle='#e8590c';ctx.lineWidth=1.6*d;
-  if(drag&&drag.lasso){ const x0=drag.w[0],xs=drag.lasso.map(p=>p[0]),cross=(Math.min(...xs)+Math.max(...xs))/2<x0; poly(drag.lasso,true); ctx.fillStyle=cross?'rgba(47,158,68,.10)':'rgba(24,100,171,.10)'; ctx.fill(); ctx.strokeStyle=cross?'#2f9e44':'#1864ab'; if(cross) ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([])}
-  if(drag&&drag.rect&&cur){const a=drag.w,b=cur,cross=mode==='select'&&b[0]<a[0];poly([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]],true);
-    if(mode==='select'){ctx.fillStyle=cross?'rgba(47,158,68,.10)':'rgba(24,100,171,.10)';ctx.fill();ctx.strokeStyle=cross?'#2f9e44':'#1864ab'} if(cross||mode!=='select')ctx.setLineDash([6,4]);ctx.stroke();ctx.setLineDash([])}
+  if(drag&&drag.lasso){ const x0=drag.w[0],xs=drag.lasso.map(p=>p[0]),cross=isCross((Math.min(...xs)+Math.max(...xs))/2<x0); poly(drag.lasso,true); ctx.fillStyle=cross?'rgba(47,158,68,.10)':'rgba(24,100,171,.10)'; ctx.fill(); ctx.strokeStyle=cross?THM.cross:THM.win; if(cross) ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([])}
+  if(drag&&drag.rect&&cur){const a=drag.w,b=cur,cross=mode==='select'&&isCross(b[0]<a[0]);poly([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]],true);
+    if(mode==='select'){ctx.fillStyle=cross?'rgba(47,158,68,.10)':'rgba(24,100,171,.10)';ctx.fill();ctx.strokeStyle=cross?THM.cross:THM.win} if(cross||mode!=='select')ctx.setLineDash([6,4]);ctx.stroke();ctx.setLineDash([])}
   if(route.length){ctx.strokeStyle='#1971c2';ctx.lineWidth=2.5*d;poly(route,false);ctx.stroke(); if(cur&&!drag){ctx.setLineDash([6,4]);const a=route[route.length-1];ctx.beginPath();ctx.moveTo(sx(a[0]),sy(a[1]));ctx.lineTo(sx(cur[0]),sy(cur[1]));ctx.stroke();ctx.setLineDash([]);
       const L=Math.hypot(cur[0]-a[0],cur[1]-a[1]),ang=Math.atan2(cur[1]-a[1],cur[0]-a[0])*180/Math.PI;ctx.fillStyle='#1971c2';ctx.fillText(L.toFixed(3)+' m  '+ang.toFixed(1)+'°  Z '+a[2].toFixed(2),sx(cur[0])+10*d,sy(cur[1])+18*d)}
     for(let i=0;i<route.length;i++){const p=route[i];ctx.fillStyle='#1971c2';ctx.fillRect(sx(p[0])-3*d,sy(p[1])-3*d,6*d,6*d); if(i&&Math.abs(p[2]-route[i-1][2])>1e-6){ctx.fillText('↕ '+route[i-1][2].toFixed(2)+'→'+p[2].toFixed(2),sx(p[0])+8*d,sy(p[1])-8*d)}}}
@@ -426,7 +425,9 @@ async function centrelineClick(raw){ if(!graph) await ensureGraph(); const j=awa
 function routeClick(w){ const z=route.length?route[route.length-1][2]:+$('newcl').value; const p=[+w[0].toFixed(4),+w[1].toFixed(4),z];
   if(route.length&&Math.hypot(p[0]-route[route.length-1][0],p[1]-route[route.length-1][1])<tolW(2)) return; route.push(p); draw()}
 function finishRoute(){ if(route.length<2) return toast('At least 2 points',true); const n=$('newnps').value, pts=route.slice(); route=[];
-  const it=addRun(pts,NPS[n],n,'route'); it.bend=+$('newbend').value>0?+(+$('newbend').value*NPS[n]).toFixed(4):0; changed(); toast(`${it.id}: ${n} route, ${runLen(it).toFixed(2)} m`)}
+  const od0=parseLen($('newod').value), ins=toNum($('newins').value), z2=parseLen($('newcl2').value), od=(od0>0?od0:NPS[n])+(ins>0?2*ins/1000:0), flat=pts.every(p=>p[2]===pts[0][2]);
+  if(!isNaN(z2)&&flat){ let L=0; const D=pts.map((p,i)=>L+=i?Math.hypot(p[0]-pts[i-1][0],p[1]-pts[i-1][1]):0), z1=pts[0][2]; pts.forEach((p,i)=>{p[2]=r4(z1+(z2-z1)*D[i]/L)})}   // an even slope along the route
+  const it=addRun(pts,od,od0>0?'OD '+Math.round(od0*1000)+' mm':n,'route'); if(ins>0) it.note=(it.note?it.note+' · ':'')+'insulation '+ins+' mm'; it.bend=+$('newbend').value>0?+(+$('newbend').value*od).toFixed(4):0; changed(); toast(`${it.id}: ${n} route, ${runLen(it).toFixed(2)} m`)}
 function rotP(p,c,a){const co=Math.cos(a),si=Math.sin(a);return [c[0]+(p[0]-c[0])*co-(p[1]-c[1])*si,c[1]+(p[0]-c[0])*si+(p[1]-c[1])*co]}
 const r4=v=>+(+v).toFixed(4);
 function moveIt(it,dx,dy,dz){ it.x1=r4(it.x1+dx);it.x2=r4(it.x2+dx);it.y1=r4(it.y1+dy);it.y2=r4(it.y2+dy);it.x=r4(it.x+dx);it.y=r4(it.y+dy);it.z=r4(it.z+dz);it.z0=r4(it.z0+dz);it.z1=r4(it.z1+dz);
@@ -502,7 +503,7 @@ function leakAll(v){snapshot();S.leaks.forEach(l=>l.confirmed=v);changedLeaks()}
 function leakDelUnconfirmed(){snapshot();S.leaks=S.leaks.filter(l=>l.confirmed);changedLeaks()}
 
 // ---------------------------------------------------------------- tables
-function tab(t){curTab=t;for(const k of ['surf','pipe','leak','cand'])$('tb_'+k).classList.toggle('on',k===t);renderTable()}
+function tab(t){curTab=t;for(const k of ['surf','box','pipe','leak','cand','log'])$('tb_'+k).classList.toggle('on',k===t);renderTable()}
 const num=(v,step,f)=>`<input type="number" step="${step||0.01}" value="${(+v).toFixed(3)}" data-f="${f}">`;
 function selTools(){ return `<span class="sep"></span><button onclick="selectAll()" title="Ctrl+A">All</button><button onclick="selSameClass()">Same class</button><button onclick="invertSel()">Invert</button><span class="sep"></span><button onclick="groupSel()" title="Ctrl+G - make one configuration">Group</button><button onclick="ungroupSel()" title="Ctrl+Shift+G">Ungroup</button><span class="sep"></span><button onclick="setMode('move')" title="M">Move</button><button onclick="setMode('copy')" title="C">Copy</button><button onclick="setMode('rotate')" title="O">Rotate</button> ΔZ <input type="number" step="0.05" id="bv_dz"><button onclick="bulkDz()">Shift</button>`}
 function bulkBar(){ const n=sel.size, clsOpts=(S.classes||[]).map(c=>`<option>${c}</option>`).join('');
@@ -513,8 +514,8 @@ function bulkBar(){ const n=sel.size, clsOpts=(S.classes||[]).map(c=>`<option>${
   if(curTab==='pipe') return `Selected <b>${n}</b>: <button onclick="bulk('include',true)">Include</button><button onclick="bulk('include',false)">Exclude</button><span class="sep"></span>
    CL Z <input type="number" step="0.01" id="bv_cl"><button onclick="bulkNum('cl')">Set</button> size <select id="bv_nps">${Object.keys(NPS).map(k=>`<option>${k}</option>`).join('')}</select><button onclick="bulkNps()">Set</button> bend R <input type="number" step="0.5" id="bv_bend" title="elbow radius in pipe diameters (0 = as drawn)"><button onclick="bulkBend()">Set</button><span class="sep"></span><button onclick="delSel()">Delete</button><button onclick="clearSel()">Clear selection</button>${selTools()}`;
   if(curTab==='leak') return `<button onclick="leakAll(true)">Confirm all</button><button onclick="leakAll(false)">Un-confirm all</button><button onclick="leakDelUnconfirmed()">Delete un-confirmed</button><span class="hint">Only confirmed leak sources are exported.</span>`;
-  return `Candidates from <b>Suggest</b> are not exported until accepted. <button onclick="accept(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Accept selected as they are</button><button class="p" onclick="acceptAs([...sel])">Accept selected as recognised</button><button onclick="reject(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Reject selected</button><span class="sep"></span><button onclick="accept(new Set(S.items.filter(x=>x.candidate&&x.include).map(x=>x.id)))">Accept all included</button><button onclick="if(confirm('Reject all candidates?'))reject(new Set(S.items.filter(x=>x.candidate).map(x=>x.id)))">Reject all</button>`}
-function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='';$('bulk').innerHTML='';return}
+  return `Candidates from <b>Suggest</b> are not exported until accepted. <button onclick="accept(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Accept selected as they are</button><button class="p" onclick="acceptAs([...sel])">Accept selected as recognised</button><button onclick="reject(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Reject selected</button><span class="sep"></span><button onclick="accept(new Set(S.items.filter(x=>x.candidate&&x.include).map(x=>x.id)))">Accept all included</button><button onclick="reject(new Set(S.items.filter(x=>x.candidate).map(x=>x.id)))">Reject all</button>`}
+function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='';$('bulk').innerHTML='';return} if($('bottom').classList.contains('min')) return; if(curTab==='box'||curTab==='log') return drawerOwn();
  const keep={}; document.querySelectorAll('#bulk input,#bulk select').forEach(e=>keep[e.id]=e.value); $('bulk').innerHTML=bulkBar(); for(const k in keep){const e=$(k); if(e&&keep[k]!=='') e.value=keep[k]}
  const cb=(i)=>`<td><input type="checkbox" data-f="sel" ${sel.has(i.id)?'checked':''}></td>`;
  const allcb=`<th><input type="checkbox" title="select all rows" onclick="selRows(this.checked)"></th>`;
@@ -578,6 +579,6 @@ $('tb').addEventListener('click',e=>{ const tr=e.target.closest('tr'); if(!tr||!
   if(e.shiftKey&&lastRow){ const ids=[...document.querySelectorAll('#tb tr[data-id]')].map(r=>r.dataset.id); const a=ids.indexOf(lastRow),b=ids.indexOf(id); if(a>=0&&b>=0){ for(let k=Math.min(a,b);k<=Math.max(a,b);k++) sel.add(ids[k]); renderTable(); draw(); return} }
   if(!e.ctrlKey&&!e.metaKey) sel.clear(); sel.has(id)?sel.delete(id):sel.add(id); lastRow=id; renderTable(); draw(); setGuide(); if(view!=='2d') gl3dDraw()});
 function selRows(on){ for(const r of document.querySelectorAll('#tb tr[data-id]')) on?sel.add(r.dataset.id):sel.delete(r.dataset.id); renderTable(); draw(); setGuide()}
-function zoomTo(id){const it=S.items.find(i=>i.id===id);const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]);V.cx=(Math.min(...xs)+Math.max(...xs))/2;V.cy=(Math.min(...ys)+Math.max(...ys))/2;V.k=Math.min(W()/(Math.max(...xs)-Math.min(...xs)+4),H()/(Math.max(...ys)-Math.min(...ys)+4));sel=new Set([id]);if(view!=='2d')setView('2d');renderTable();draw()}
-function zoomXY(x,y){V.cx=x;V.cy=y;V.k=Math.max(V.k,H()/8);if(view==='3d')setView('split');draw()}
+function zoomTo(id){const it=S.items.find(i=>i.id===id);const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]);V.cx=(Math.min(...xs)+Math.max(...xs))/2;V.cy=(Math.min(...ys)+Math.max(...ys))/2;V.k=Math.min(W()/(Math.max(...xs)-Math.min(...xs)+4),H()/(Math.max(...ys)-Math.min(...ys)+4));sel=new Set([id]);renderTable();draw(); focus3d([it])}
+function zoomXY(x,y){V.cx=x;V.cy=y;V.k=Math.max(V.k,H()/8);draw()}
 """

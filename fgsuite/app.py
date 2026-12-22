@@ -114,7 +114,7 @@ def _selftest_new_features(out_dir: str):
     # surface tracing: loose lines with a 30 mm gap -> pick inside -> stacked surfaces -> 3D DXF
     from .core import surface_graph as SGR
     from .core import numbers as _nm, occlusion as _oc  # noqa: F401
-    from .web import page_3d as _p3, page_draw as _pd, page_js as _pj, page_ui as _pu, page_ws as _pw  # noqa: F401
+    from .web import page_3d as _p3, page_draw as _pd, page_js as _pj, page_shell as _ps, page_ui as _pu, page_view as _pv, page_ws as _pw  # noqa: F401
     from .core import edit_ops as _eo, geom_ops as _go, spatial as _sp, trace_ops as _to, type_registry as _tr  # noqa: F401
     from .web import geo_api as _ga, page_cad as _pc, page_core as _pk  # noqa: F401
     # asset library: every type builds, the presets file is inside the EXE, an export of library items passes its checks
@@ -186,7 +186,7 @@ def main():
             sys.exit(selftest(sys.argv[2]))
         except Exception:
             import traceback
-            with open(os.path.join(sys.argv[2], "selftest.err"), "w") as fh:
+            with open(os.path.join(sys.argv[2], "selftest.err"), "w", encoding="utf8") as fh:
                 fh.write(traceback.format_exc())
             sys.exit(1)
 

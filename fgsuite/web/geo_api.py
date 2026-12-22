@@ -12,7 +12,7 @@ from ..core.assets import OCC, POLICIES
 from ..core import doctor as DR
 from ..core import edit_ops as EO
 from ..core import trace_ops as TO
-from ..core.cad_select import Selector, selector_key
+from ..core.cad_select import Selector, connected_items, selector_key
 from ..core.tolerances import LIMITS, SCREEN, WORLD
 from ..core.asset_library import CATS
 from ..core.type_registry import REGISTRY
@@ -42,7 +42,10 @@ def _registry(st, d):
 
 
 def _select(st, d):
-    q, sel = d.get("how"), selector(st)
+    q = d.get("how")
+    if q == "run":      # model items: the whole pipe run the given ones belong to
+        return {"ids": connected_items(st.s.items, d.get("ids", []))}
+    sel = selector(st)
     if q == "pick":
         return {"stack": sel.pick(float(d["x"]), float(d["y"]), float(d["r"]))}
     if q == "box":

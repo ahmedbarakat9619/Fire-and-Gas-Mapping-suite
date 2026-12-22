@@ -199,7 +199,14 @@ def make_handler(st: State):
                 if u.path == "/api/box":  # the rows of one item exactly as in the exported Excel
                     with st.lock:
                         s = self._need()
-                        it = next((i for i in s.items if i.id == q.get("id", [""])[0]), None)
+                        if "id" not in q:  # the whole table, every row with its item
+                            out = []
+                            for it in s.items:
+                                if it.include and not it.candidate:
+                                    a, b = K.item_rows(s, it)
+                                    out += [[it.id, *r] for r in a + b]
+                            return self._json({"rows": out})
+                        it = next((i for i in s.items if i.id == q["id"][0]), None)
                         rows, d3 = K.item_rows(s, it) if it else ([], [])
                     return self._json({"rows": rows + d3})
                 if u.path == "/api/file":
@@ -422,7 +429,7 @@ def make_handler(st: State):
     return H
 
 
-TOOL_VERSION = "6.2"
+TOOL_VERSION = "6.3"
 
 
 class _Server(ThreadingHTTPServer):
@@ -520,6 +527,12 @@ def _watchdog(st, srv, grace=180.0):
 
 def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = True, drawing: str | None = None,
           block: bool = True, app_mode: bool = False, project: str | None = None):
+    for f in (sys.stdout, sys.stderr):  # an Arabic folder name must not stop the start on a Windows code-page console
+        if hasattr(f, "reconfigure"):
+            try:
+                f.reconfigure(errors="replace")
+            except (OSError, ValueError):
+                pass
     workdir = os.path.abspath(workdir or os.path.join(os.path.expanduser("~"), "FG_Converter"))
     os.makedirs(workdir, exist_ok=True)
     if app_mode and not drawing and not project:
