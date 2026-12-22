@@ -356,6 +356,18 @@ class Kit:
         if how == "v":
             self.s.outline = []
 
+    def shift(self, dx):
+        """What was drawn so far moved along the x axis."""
+        def f(p):
+            return (p[0] + dx, *p[1:])
+        for q in self.s.parts:
+            q.faces = [tuple(f(p) for p in g) for g in q.faces]
+            t = q.prim
+            n = {"box": 3, "tube": 3, "sphere": 2}.get(t[0], 0)
+            q.prim = (t[0], *(f(v) for v in t[1:n]), *t[n:]) if n else ("mesh",) if t[0] == "prism" else t
+        self.s.leaks = [f(q) for q in self.s.leaks]
+        self.s.symbol = [[f(p) for p in q] for q in self.s.symbol]
+
     # ------------------------------------------------------------ 2D
     def line(self, *pts):
         self.s.symbol.append([tuple(p[:2]) for p in pts])

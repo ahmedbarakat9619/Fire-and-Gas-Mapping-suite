@@ -57,5 +57,60 @@ def make(path):
     doc.saveas(path)
 
 
+def make_flanged(path, deg=0.0):
+    """A line with small flanged fittings, turned by ``deg`` round (0, 0). Along x, y = 0, everything on layer 0:
+
+      3" pipe 0 - 2; flange joint with weld necks 2.00 - 2.18; pipe to 4; ball valve between flange pairs 4.00 - 4.54;
+      a short piece 4.54 - 4.70; reducer 4.70 - 4.84 to 6"; pipe to 7 over a support (6.0 - 6.2); check valve (cone between
+      flange pairs) 7.00 - 7.80; pipe to 9; welded ball valve with a lever 9.00 - 9.40; pipe to 11.
+      2" flanged gate valve that lies behind the 3" pipe at 1.0 - 1.3. A centre line runs through everything."""
+    doc = ezdxf.new("R2018", units=4)
+    m = doc.modelspace()
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+
+    def ln(*pts, close=False):
+        q = [((x * c - y * s + OX) * 1000, (x * s + y * c + OY) * 1000) for x, y in pts]
+        for a, b in zip(q, q[1:] + (q[:1] if close else [])):
+            m.add_line(a, b, dxfattribs={"layer": "0"})
+
+    def both(*pts):
+        ln(*pts), ln(*[(x, -y) for x, y in pts])
+
+    def pipe(x0, x1, d):
+        both((x0, d / 2), (x1, d / 2))
+        for x in (x0, x1):
+            ln((x, -d / 2), (x, d / 2))
+
+    def plate(x0, x1, W):
+        ln((x0, -W / 2), (x1, -W / 2), (x1, W / 2), (x0, W / 2), close=True)
+    d3, d6, W3, W6 = .0889, D6, .2096, .318
+    pipe(0, 2, d3)
+    both((2, d3 / 2), (2.05, .058)), plate(2.05, 2.088, W3), plate(2.092, 2.13, W3), both((2.13, .058), (2.18, d3 / 2))
+    pipe(2.18, 4, d3)
+    both((4, d3 / 2), (4.05, .058)), plate(4.05, 4.088, W3), plate(4.092, 4.13, W3)
+    n = .052
+    both((4.13, W3 / 2), (4.2, n)), both((4.34, n), (4.41, W3 / 2))
+    for q in (1, -1):                                            # the ball, cut by its necks
+        a0 = math.asin(n / .087)
+        ln(*[(4.27 + .087 * math.cos(a0 + (math.pi - 2 * a0) * k / 14), q * .087 * math.sin(a0 + (math.pi - 2 * a0) * k / 14)) for k in range(15)])
+    plate(4.41, 4.448, W3), plate(4.452, 4.49, W3), both((4.49, .058), (4.54, d3 / 2))
+    pipe(4.54, 4.70, d3)
+    both((4.70, d3 / 2), (4.84, d6 / 2))
+    pipe(4.84, 7, d6)
+    both((6, d6 / 2), (6, .5), (6.2, .5), (6.2, d6 / 2))         # a support under it
+    both((7, d6 / 2), (7.06, .1)), plate(7.06, 7.1, W6), plate(7.104, 7.144, W6)
+    both((7.144, W6 / 2), (7.656, 0)), ln((7.144, -W6 / 2), (7.144, W6 / 2))
+    plate(7.656, 7.696, W6), plate(7.70, 7.74, W6), both((7.74, .1), (7.8, d6 / 2))
+    pipe(7.8, 9, d6)
+    both((9, d6 / 2), (9.12, .045)), both((9.28, .045), (9.4, d6 / 2))
+    ln(*[(9.2 + .1 * math.cos(k * math.pi / 16), .1 * math.sin(k * math.pi / 16)) for k in range(32)], close=True)
+    ln((9.18, .02), (9.18, .4), (9.22, .4), (9.22, .02), close=True)
+    pipe(9.4, 11, d6)
+    for x0, x1 in ((1.0, 1.025), (1.275, 1.3)):                  # behind the pipe: only what sticks out is drawn
+        both((x0, d3 / 2), (x0, .0825), (x1, .0825), (x1, d3 / 2))
+    ln((-1, 0), (12, 0))
+    doc.saveas(path)
+
+
 if __name__ == "__main__":
     make(sys.argv[1])

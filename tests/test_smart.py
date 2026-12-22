@@ -62,7 +62,7 @@ def one(r):
 
 def test_every_symbol_is_what_it_is(app):
     a = app.at
-    i = one(app.pick(.5 + 1, .05))                               # inside the pipe, not on a line
+    i = one(app.pick(.5 + 1, .05, fits=False))                   # inside the pipe, not on a line
     assert (i["kind"], i["cls"], i["nps"]) == ("run", "pipe", '16"')
     p = i["path"]
     assert math.dist(p[0][:2], a(0, -6)) < .02 and math.dist(p[-1][:2], a(9, 0)) < .02        # through elbow, valves and flanges
@@ -84,6 +84,76 @@ def test_every_symbol_is_what_it_is(app):
     assert app.pick(8.03, 3)["items"][0]["nps"] == '6"'                                         # in the round end
 
 
+def test_one_click_on_a_pipe_brings_its_fittings(app):
+    r = app.pick(1.5, .05)
+    kinds = [i["asset"] or i["kind"] for i in r["items"]]
+    assert sorted(kinds) == ["flange", "reducer", "run", "v_ball", "v_check"], r["message"]
+    assert "with 1 flange, 2 valves, 1 reducer" in r["message"] and all(abs(i["z"] - 1.5) < 1e-6 for i in r["items"][1:])
+    n = len(app.st.s.items)
+    for x, y in ((3.3, 0), (2.04, .28), (6.49, 0), (9.25, 0)):
+        assert app.pick(x, y).get("same") and len(app.st.s.items) == n                          # nothing twice
+    assert "24" in one(app.pick(12, .1))["nps"]                                                 # its reducer is there already
+
+
+@pytest.fixture(params=[0, 30, 90])
+def flanged(app, tmp_path, request):
+    f = tmp_path / "flanged.dxf"
+    MP.make_flanged(str(f), request.param)
+    app("/api/open", path=str(f))
+    tf, a = app.st.s.cad_settings().transform(), math.radians(request.param)
+
+    def at(x, y):
+        return tuple(round(v, 4) for v in tf.to_local((x * math.cos(a) - y * math.sin(a) + MP.OX) * 1000, (x * math.sin(a) + y * math.cos(a) + MP.OY) * 1000))
+    app.at = at
+    return app
+
+
+def test_flanges_valves_and_short_pieces_at_any_angle(flanged):
+    app = flanged
+
+    def what(x, y):
+        r = app.pick(x, y, preview=True, fits=False)
+        i = r["items"][0]
+        P = [app.at(q, 0) for q in (0, 1)]
+        t = (P[1][0] - P[0][0], P[1][1] - P[0][1])
+        s = (i["x"] - P[0][0]) * t[0] + (i["y"] - P[0][1]) * t[1] if i["kind"] == "asset" else None
+        return i.get("asset") or i["kind"], i, s
+    for x, y in ((2.02, .02), (2.07, .08), (2.11, -.09), (2.16, .03)):                          # neck, plate, plate, neck
+        k, i, s = what(x, y)
+        assert k == "flange" and i["params"]["dn"] == 80 and abs(s - 2.09) < .003 and abs(i["params"]["ODf"] - .2096) < .002, (x, y, k)
+    for x, y in ((4.02, .02), (4.07, .09), (4.16, .03), (4.27, .06), (4.27, -.03), (4.43, -.08), (4.52, .02)):
+        k, i, s = what(x, y)
+        assert k == "v_ball" and i["params"]["dn"] == 80 and abs(s - 4.27) < .003 and abs(i["params"]["Lv"] - .54) < .004, (x, y, k)
+    k, i, s = what(4.62, .02)
+    assert k == "run" and i["nps"] == '3"'                                                      # 16 cm between a flange and a reducer
+    k, i, s = what(4.78, .02)
+    assert k == "reducer" and {i["params"]["dn"], i["params"]["dn2"]} == {80, 150}
+    for x, y in ((7.08, .12), (7.3, .05), (7.5, .12), (7.72, -.1)):
+        k, i, s = what(x, y)
+        assert k == "v_check" and i["params"]["dn"] == 150 and abs(i["params"]["Lv"] - .8) < .004, (x, y, k)
+    for x, y in ((9.05, .03), (9.2, .06), (9.33, -.04)):
+        k, i, s = what(x, y)
+        assert k == "v_ball" and i["params"]["ends"] == "welded" and abs(i["params"]["Lv"] - .4) < .004, (x, y, k)
+    assert what(6.1, .3)[0] != "flange" and what(6.1, .05)[0] == "run"                          # a support is no flange
+    assert what(1.01, .02)[1].get("nps") == '3"'                                                # not the valve behind the pipe
+    r = app.pick(3, .02)
+    assert sorted(i["asset"] or "run" for i in r["items"]) == ["flange", "reducer", "run", "v_ball"], r["message"]
+    r = app.pick(8.5, .02)
+    assert sorted(i["asset"] or "run" for i in r["items"]) == ["run", "v_ball", "v_check"], r["message"]
+    assert not app.st.s.leaks or all("gap" not in k.note for k in app.st.s.leaks)
+
+
+def test_a_valve_with_its_pipe_flanges_keeps_them_when_it_is_resized():
+    it = AS.create("v_ball", {"dn": 80, "Lv": .54, "c1": .09, "c2": .09, "ODf": .21, "tk": .038}, x=0, y=0, z=1, rot=0)[0]
+    (u0, u1), (v0, v1) = SM._local(it)
+    assert abs(u1 - u0 - .54) < .002 and abs(u0 + .27) < .002 and abs(v1 - v0 - .21) < .003
+    m = SM.resize_part(it, (-.27, 0), (.43, 0))
+    assert abs(m.params["Lv"] - .7) < .002 and (m.params["c1"], m.params["c2"]) == (.09, .09)
+    f = AS.create("flange", {"dn": 80, "tk": .04, "ODf": .21, "c1": .05, "c2": 0}, x=0, y=0, z=1, rot=0)[0]
+    (u0, u1), _ = SM._local(f)
+    assert abs(u0 + .09) < .002 and abs(u1 - .04) < .002
+
+
 def test_class_and_height_come_from_what_is_drawn(app):
     s = one(app.pick(12, 6))
     assert s["cls"] in ("slab", "structure") and s["kind"] == "prism" and abs(s["z0"]) < 1e-9
@@ -103,7 +173,7 @@ def test_class_and_height_come_from_what_is_drawn(app):
 
 
 def test_levels_follow_what_the_pipe_touches(app):
-    p = one(app.pick(1.5, .05, cl=2.2))
+    p = one(app.pick(1.5, .05, cl=2.2, fits=False))
     lv = lambda path, **k: app("/api/smart/level", path=[list(app.at(*q)) for q in path], od=.1143, cl=1.5, **k)  # noqa: E731
     assert (lv([(1, 0), (1, 4)])["z"], lv([(1, 0), (1, 4)])["from"]) == (2.2, p["id"])
     assert lv([(1, 0), (1, 4)], cl_fixed=True)["z"] == 1.5 and lv([(30, 30), (31, 30)])["z"] == 1.5

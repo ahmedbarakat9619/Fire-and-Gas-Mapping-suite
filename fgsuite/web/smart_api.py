@@ -4,6 +4,8 @@ The answers have the form of ``geo_api`` commands; ``preview`` changes nothing.
 """
 from __future__ import annotations
 
+import math
+
 from ..core import asset_library as AL
 from ..core import assets as AS
 from ..core import cad_convert as K
@@ -106,6 +108,68 @@ def _stand(s, it):
         it.parent, it.mode = p.id, "hole" if it.cls == "pit" and it.kind == "prism" else "stack"
 
 
+def _read(st, face, x, y, r):
+    """``smart.read``; while the cursor stays in one outline of the drawing, the pipe or fitting found there is not read again."""
+    g = st.trace_graph(purpose="snap")
+    k = (face or {}).get("face"), round((face or {}).get("area", 0), 6)
+    P = (face or {}).get("pts") or []
+    if len(P) > 200 or 2 * k[1] > 1.3 * sum(math.dist(a[:2], b[:2]) for a, b in zip(P, P[1:] + P[:1])):
+        k = (None, 0)                                            # the ground between the pipes: anything may lie there
+    M = getattr(g, "_reads", None)
+    if M is None:
+        M = g._reads = {}
+    q = M.get(k) if k[0] is not None else None
+    if q and (SM._is_pipe(q, x, y) if q["kind"] == "pipe" else SM.in_part(q, x, y)):
+        return q
+    q = SM.read(st.s, g, face, x, y, r)
+    if k[0] is not None and q["kind"] in ("pipe", "part"):
+        if len(M) > 400:
+            M.clear()
+        M[k] = q
+    return q
+
+
+def _there(s, q):
+    """Id of the fitting that is already modelled at this place, '' = none."""
+    v = q["type"].startswith("v_")
+    tol = max(.05, .3 * float(q["params"].get("Lv") or q["params"].get("Lr") or 0))
+    return next((it.id for it in s.items if it.kind == "asset" and not it.candidate and (it.asset == q["type"] or v and it.asset.startswith("v_"))
+                 and math.dist((it.x, it.y), (q["x"], q["y"])) < tol), "")
+
+
+def _part(st, q, z=None, fixed=False, layer=""):
+    """A fitting read from the drawing as an item: (item, message)."""
+    made, _lk, _z, msg = LA._place(st, {"type": q["type"], "x": q["x"], "y": q["y"], "rot": q["rot"], "params": q["params"], "z": z, "fixed_z": fixed})
+    made[0].src, made[0].layer = "pick", layer or made[0].layer
+    return made[0], msg
+
+
+def _with_fittings(st, d, it, q):
+    """The valves, flanges and reducers drawn on a new pipe: ([items], gaps that are still open, words)."""
+    s, g = st.s, st.trace_graph(purpose="snap")
+    key = (tuple(tuple(p) for p in q["path"]), q["od"])
+    F = getattr(g, "_fits", None)
+    if F is None:
+        F = g._fits = {}
+    if key not in F:
+        F[key] = SM.along_pipe(g, q["path"], q["od"], q["gaps"])
+    old, out, n = s.items, [], {}
+    try:
+        s.items = old + [it]
+        for f in F[key]:
+            if _there(s, f):
+                continue
+            m, _ = _part(st, f, LV.z_at(it.path, f["x"], f["y"]), True, q["layer"])
+            out.append(m)
+            s.items = s.items + [m]
+            k = "valve" if m.cls == "valve" else m.asset
+            n[k] = n.get(k, 0) + 1
+    finally:
+        s.items = old
+    left = [h for h in q["gaps"] if all(math.dist((h["x"], h["y"]), (f["x"], f["y"])) > .5 * max(h["length"], f["L"]) + .02 for f in F[key])]
+    return out, left, " · with " + ", ".join(f"{v} {k}{'s' if v > 1 else ''}" for k, v in n.items()) if n else ""
+
+
 def _found(st, d):
     """([items], [leak points], message, id of an item that is already there)"""
     s = st.s
@@ -115,13 +179,14 @@ def _found(st, d):
     else:
         x, y, r = float(d["x"]), float(d["y"]), float(d.get("r") or .05)
         face = TO.auto_trace(st.trace_graph(), x, y, d.get("policy", "inner"), bool(d.get("holes")), r, d.get("max_gap"))["face"]
-        q = SM.read(s, st.trace_graph(purpose="snap"), face, x, y, r)
+        q = _read(st, face, x, y, r)
     if q["kind"] == "pipe":
         it, msg = pipe_item(s, q, d)
         same = SM.same_pipe(s.items, it.path, it.od)
         if same:
             return [], [], "", same
-        return [it], [(g["x"], g["y"], LV.z_at(it.path, g["x"], g["y"]), "fitting", f"fitting gap {g['length']} m on {it.id} (valve / flange?)") for g in q["gaps"]], msg, ""
+        more, gaps, words = _with_fittings(st, d, it, q) if d.get("fits", True) else ([], q["gaps"], "")
+        return [it, *more], [(g["x"], g["y"], LV.z_at(it.path, g["x"], g["y"]), "fitting", f"fitting gap {g['length']} m on {it.id} (valve / flange?)") for g in gaps], msg + words, ""
     if q["kind"] == "riser":
         z, near, w = _cl(s, [(q["x"], q["y"])], q["od"], d)
         for it in s.items:
@@ -134,13 +199,11 @@ def _found(st, d):
         _name(s, it, "P")
         return [it], [], f"{it.id}: vertical {it.nps} pipe, Z {z0:.2f} to {z:.2f} m" + (f" ({w} {near})" if near else ""), ""
     if q["kind"] == "part":
-        for it in s.items:
-            if it.asset == q["type"] and not it.candidate and abs(it.x - q["x"]) + abs(it.y - q["y"]) < .05:
-                return [], [], "", it.id
-        made, lk, _z, msg = LA._place(st, {"type": q["type"], "x": q["x"], "y": q["y"], "rot": q["rot"], "params": q["params"],
-                                           "z": _num(d, "cl") if _num(d, "cl") is not None else s.d().pipe_cl_z, "fixed_z": d.get("cl_fixed")})
-        made[0].src, made[0].layer = "pick", q["layer"] or made[0].layer
-        return made, [], f"{made[0].name} · {q['why']}{msg[len(made[0].name):]}", ""
+        same = _there(s, q)
+        if same:
+            return [], [], "", same
+        it, msg = _part(st, q, _num(d, "cl") if _num(d, "cl") is not None else s.d().pipe_cl_z, d.get("cl_fixed"), q["layer"])
+        return [it], [], f"{it.name} · {q['why']}{msg[len(it.name):]}", ""
     if q["kind"] == "area":
         it, msg = _area(s, q, d)
         A = abs(K.SG.area([p[:2] for p in it.footprint()]))

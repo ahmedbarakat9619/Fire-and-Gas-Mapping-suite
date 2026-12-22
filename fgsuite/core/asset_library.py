@@ -460,17 +460,19 @@ add("reducer", "Reducer", "مسلوب", C11, B.reducer, [CL(), DN(200), DN(150, 
                                                   P("od1", "Drawn OD 1 (0 = by size)", "القطر المرسوم ١", 0.0, "len", 0, 5), P("od2", "Drawn OD 2 (0 = by size)", "القطر المرسوم ٢", 0.0, "len", 0, 5),
                                                   P("off", "End 2 sideways", "إزاحة الطرف الثاني", 0.0, "len", -5, 5)], cls="pipe", fit="",
     help="Click inside the reducer drawn in the plan: it takes its two ends, length and angle. Or drag from one end to the other.")
+NECK = [P("c1", "Pipe flange and neck at end 1", "الفلانشة المقابلة ورقبتها ١", 0.0, "len", 0, 3), P("c2", "Pipe flange and neck at end 2", "الفلانشة المقابلة ورقبتها ٢", 0.0, "len", 0, 3)]
 for _k, _n, _a, _d in (("flange", "Flange joint", "فلانشة", "pair"), ("blind", "Blind flange", "فلانشة عمياء", "blind"), ("cap", "End cap", "طبة", "cap")):
     add(_k, _n, _a, C11, B.flange, [CL(), DN(), P("type", "Type", "النوع", _d, [["pair", "flange pair"], ["blind", "blind flange"], ["cap", "end cap"]]), P("cls", "Class", "الفئة", 300, CLS),
                                    P("ax", "Axis", "المحور", "h", AX), P("ODf", "Drawn flange OD (0 = by class)", "قطر الفلانشة المرسوم", 0.0, "len", 0, 6),
-                                   P("tk", "Drawn thickness (0 = by class)", "السُمك المرسوم", 0.0, "len", 0, 2)], cls="pipe", fit="")
+                                   P("tk", "Drawn thickness (0 = by class)", "السُمك المرسوم", 0.0, "len", 0, 2), *NECK], cls="pipe", fit="")
 
 for _k, _n, _a in (("gate", "Gate valve", "محبس بوابة"), ("globe", "Globe valve", "محبس جلوب"), ("ball", "Ball valve", "محبس كروي"), ("butterfly", "Butterfly valve", "محبس فراشة"),
                    ("check", "Check valve", "محبس عدم رجوع"), ("cv", "Control valve (CV)", "محبس تحكم"), ("esdv", "ESDV", "محبس طوارئ ESDV"), ("sdv", "SDV", "محبس إغلاق SDV"),
                    ("bdv", "BDV", "محبس تفريغ BDV"), ("psv", "PSV / PRV", "صمام أمان PSV")):
     add("v_" + _k, _n, _a, C12, B.valve, [CL(), DN(), P("cls", "Class", "الفئة", 300, CLS), P("ends", "Ends", "الأطراف", "flanged", [["flanged", "flanged"], ["welded", "welded"]]),
-                                         P("Lv", "Face to face (0 = standard)", "الطول", 0.0, "len", 0, 10), P("stem", "Stem", "اتجاه الساق", "up", STEM), P("ax", "Pipe is", "الماسورة", "h", AX),
-                                         P("fluid", "Fluid", "المائع", "", "text")], cls="valve", fit="", help="Click a pipe: it takes its direction, size and elevation.")
+                                         P("Lv", "Length, end to end (0 = standard)", "الطول", 0.0, "len", 0, 10), P("stem", "Stem", "اتجاه الساق", "up", STEM), P("ax", "Pipe is", "الماسورة", "h", AX),
+                                         P("fluid", "Fluid", "المائع", "", "text"), P("ODf", "Drawn flange OD (0 = by class)", "قطر الفلانشة المرسوم", 0.0, "len", 0, 6),
+                                         P("tk", "Drawn flange thickness (0 = by class)", "سُمك الفلانشة المرسوم", 0.0, "len", 0, 2), *NECK], cls="valve", fit="", help="Click a pipe: it takes its direction, size and elevation.")
 
 add("manifold", "Manifold", "مانيفولد", C13, B.manifold, [CL(), DN(200, label="Header size", ar="مقاس الهيدر"), DN(100, "dn2", "Branch size", "مقاس الفرع"), P("n", "Branches", "عدد الفروع", 4, "int", 1, 40),
                                                        P("sp", "Branch spacing", "تباعد الفروع", .6, "len", .05, 10), P("Lb", "Branch length", "طول الفرع", .6, "len", .1, 20),

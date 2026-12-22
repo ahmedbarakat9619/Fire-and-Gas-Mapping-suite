@@ -6,7 +6,7 @@ JS_SMART = r"""
 const smartPick=()=>autoCls()&&$('newshape').value==='prism', numOr=id=>{const v=$(id).value.trim(); return v===''||isNaN(+v)?undefined:+v};
 let CLT=false;   // a level that was typed for the next pipe
 const clArgs=()=>({cl:+$('newcl').value||0,...(CLT||!$('autocl').checked?{cl_fixed:true}:{})});
-const smartBody=w=>({...pickBody(w),...clArgs(),h:numOr('newh'),z0:numOr('newz0'),stack:$('autorel').checked,levels:$('zdwg').checked,gapleaks:$('gapleaks').checked});
+const smartBody=w=>({...pickBody(w),...clArgs(),h:numOr('newh'),z0:numOr('newz0'),stack:$('autorel').checked,levels:$('zdwg').checked,gapleaks:$('gapleaks').checked,fits:$('autofit').checked});
 const smartTool=i=>(i.kind==='prism'||i.kind==='vcyl')&&!(TOOLS[mode]&&(TOOLS[mode].opts||[]).some(o=>o.k==='cls'));
 async function smartPut(d){ const r=await runCmd('Draw','/api/smart/pick',{...d,holes:d.holes||[],closures:d.closures||[],ctrl:d.ctrl||[],h:numOr('newh'),z0:numOr('newz0'),stack:$('autorel').checked}); if(r) afterPick(r); return r}
 async function smartClick(w){ const r=await runCmd('Pick','/api/smart/pick',smartBody(w)); if(r){ CLT=false; afterPick(r)} return r}
@@ -17,6 +17,7 @@ function pickOld(id){ HIST.drop&&UNDO.length&&UNDO[UNDO.length-1]===plain()&&HIS
 async function levelOf(path,od){ const a=clArgs(); CLT=false; if(a.cl_fixed) return {z:a.cl,from:'',why:''}; try{ await flushSave(); return await api('/api/smart/level',{path:path.map(p=>[p[0],p[1]]),od,...a})}catch(e){ return {z:a.cl,from:'',why:''}} }
 async function levelTo(r,od){ if(r.levels||!r.path) return; const l=await levelOf(r.path,od); r.path=r.path.map(p=>[p[0],p[1],l.z]); if(l.from){ r.from=l.from; r.why=l.why} }
 $('newcl').addEventListener('change',()=>{ if(IDLE_M.includes(mode)&&sel.size||!S||!S.open) return; const v=+$('newcl').value; if(isNaN(v)) return; CLT=true; S.defaults.pipe_cl_z=v; api('/api/settings',{defaults:{pipe_cl_z:v}}).catch(()=>{})});
+$('autofit').checked=PREF.autofit!==false; $('autofit').addEventListener('change',e=>{ PREF.autofit=e.target.checked; savePref()});
 $('autocl').checked=PREF.autocl!==false; $('autocl').addEventListener('change',e=>{ PREF.autocl=e.target.checked; savePref()});
 { let src=null; const f=refreshSide; refreshSide=function(){ f(); if(S&&S.open&&S.source!==src){ src=S.source; CLT=false; const v=String(+(+S.defaults.pipe_cl_z).toFixed(3)); if(document.activeElement!==$('newcl')){ $('newcl').value=v; TOOLV.newcl=v} } } }
 

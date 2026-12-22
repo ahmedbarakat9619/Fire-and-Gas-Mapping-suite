@@ -452,7 +452,8 @@ class _Grid:
         self.ids = ids[o]
         self.h, self.ox, self.oy = h, ox, oy
 
-    def query(self, x0, y0, x1, y1):
+    def query(self, x0, y0, x1, y1, raw=False):
+        """Ids in the cells of a box, each once in rising order; ``raw``: as they come, an id may repeat."""
         cx0 = int(math.floor((x0 - self.ox) / self.h))
         cx1 = int(math.floor((x1 - self.ox) / self.h))
         cy0 = int(math.floor((y0 - self.oy) / self.h))
@@ -461,10 +462,12 @@ class _Grid:
             return np.unique(self.ids)
         out = []
         for cx in range(cx0, cx1 + 1):
-            lo = np.searchsorted(self.keys, cx * 1_000_003 + cy0, "left")
-            hi = np.searchsorted(self.keys, cx * 1_000_003 + cy1, "right")
+            lo = self.keys.searchsorted(cx * 1_000_003 + cy0, "left")
+            hi = self.keys.searchsorted(cx * 1_000_003 + cy1, "right")
             if hi > lo:
                 out.append(self.ids[lo:hi])
+        if raw:
+            return out[0] if len(out) == 1 else np.concatenate(out) if out else np.zeros(0, np.int64)
         return np.unique(np.concatenate(out)) if out else np.zeros(0, np.int64)
 
 

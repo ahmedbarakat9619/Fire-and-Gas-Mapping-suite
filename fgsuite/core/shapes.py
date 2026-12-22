@@ -363,18 +363,29 @@ class _Rays:
         j = int(np.argmin(t))
         return float(t[j]), int(c[j])
 
-    def hits(self, px, py, dx, dy, maxd, n=4):
+    def hits(self, px, py, dx, dy, maxd, n=4, eps=1e-5):
         """Up to n successive hits along a ray: [(t, seg)]."""
-        out, d = [], 0.0
-        for _ in range(n):
-            h = self.cast(px + dx * d, py + dy * d, dx, dy, maxd - d)
-            if h is None:
-                break
-            d += h[0]
-            out.append((d, h[1]))
-            d += 1e-5
-            if d >= maxd:
-                break
+        x1, y1 = px + dx * maxd, py + dy * maxd
+        c = self.grid.query(min(px, x1), min(py, y1), max(px, x1), max(py, y1), True)
+        if not len(c):
+            return []
+        S = self.S[c]
+        ax, ay, bx, by = S.T
+        ex, ey = bx - ax, by - ay
+        den = dx * ey - dy * ex
+        wx, wy = ax - px, ay - py
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (wx * ey - wy * ex) / den
+            s = (wx * dy - wy * dx) / den
+        j = np.nonzero((np.abs(den) > 1e-12) & (t > eps) & (t <= maxd) & (s >= -1e-9) & (s <= 1 + 1e-9))[0]
+        out, last = [], -1.0
+        for i in j[np.argsort(t[j], kind="stable")].tolist():
+            v = float(t[i])
+            if v - last > eps:                                   # lines on top of each other count once
+                out.append((v, int(c[i])))
+                last = v
+                if len(out) >= n:
+                    break
         return out
 
     def seg_dir(self, k):

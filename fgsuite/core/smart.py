@@ -16,6 +16,7 @@ import math
 import numpy as np
 
 from . import cad as C
+from . import fittings as FT
 from . import pipe_data as PD
 from . import shapes as SH
 from . import surface_graph as SG
@@ -175,15 +176,18 @@ def _grow(R, e):
 def _whole(g, pts):
     """The outline together with its mirror half, when a centre line cuts the symbol in two."""
     P = _corners(pts)
+    if not 3 <= len(P) <= 60:                    # a hall or a road outline is no symbol
+        return P
     A = abs(SG.area(P))
-    for i in sorted(range(len(P)), key=lambda i: -math.dist(P[i], P[(i + 1) % len(P)])):
+    c = _inner(P)
+    for i in sorted(range(len(P)), key=lambda i: -math.dist(P[i], P[(i + 1) % len(P)]))[:4]:
         a, b = P[i], P[(i + 1) % len(P)]
         t = _u(a, b)
 
         def mirror(p):
             k = (p[0] - a[0]) * -t[1] + (p[1] - a[1]) * t[0]
             return (p[0] + 2 * k * t[1], p[1] - 2 * k * t[0])
-        q = mirror(_inner(P))
+        q = mirror(c)
         f = g.pick(*q)
         if not f or abs(f["area"] - A) > 0.04 * A:
             continue
@@ -264,11 +268,15 @@ def pipe_body(g, x, y, max_od=1.25) -> dict:
                 w = ta + tb
                 if std_od(w, .012):
                     e = _at((x, y), t, 0, ta)
-                    C.setdefault((round(w, 3), round(e[0], 2), round(e[1], 2)), (_miss(w) > .0025, w, e))
-    for _bad, w, e in sorted(C.values())[:7]:
+                    C.setdefault((round(w, 3), round(e[0], 2), round(e[1], 2)), (_miss(w) > .0025, w, e, t))
+    for _bad, w, e, t in sorted(C.values())[:7]:
         p = SH.trace_pipe(g, e[0], e[1], .003, od=w)
-        if "od" in p and _is_pipe(p, x, y):
-            return p
+        if "od" not in p and not _bad:                           # a branch or a hole drawn in the pipe just here: start beside it
+            p = next((q for k in (.6, -.6) if "od" in (q := SH.trace_pipe(g, *_at(e, t, k * w), .003, od=w))), p)
+        if "od" in p and min(_seg_d((x, y), a, b) for a, b in zip(p["path"], p["path"][1:])) <= .55 * p["od"]:
+            p = _without_valves(g, stop_at_reducer(g, p, x, y))
+            if _is_pipe(p, x, y) and FT.looks_real(g, *max(zip(p["path"], p["path"][1:]), key=lambda e: math.dist(*e)), p["od"]):
+                return p
     return {}
 
 
@@ -296,6 +304,8 @@ def _from_face(g, x, y) -> dict:
         return {}
     P = _corners(f["pts"])
     S = [(a, b, math.dist(a, b)) for a, b in zip(P, P[1:] + P[:1])]
+    if f["area"] > 40 or 2 * f["area"] > 1.3 * sum(q[2] for q in S):          # wider than any pipe
+        return {}
     cand = []
     for a, b, w in S:
         if std_od(w, .012) and w <= 1.25:
@@ -431,6 +441,93 @@ def _flange(g, e, od):
             "why": f"flange drawn {_mm(e['wa'])} across, {_mm(hi - lo)} thick"}
 
 
+def along_pipe(g, path, od, gaps=()) -> list:
+    """The valves, flanges and reducers drawn on a pipe and at its two ends, as ``fitting_at`` answers."""
+    out = []
+
+    def add(q):
+        if all(math.dist((q["x"], q["y"]), (o["x"], o["y"])) > .4 * min(q["L"], o["L"]) for o in out):
+            out.append(q)
+    P = [tuple(p[:2]) for p in path]
+    for i, (a, b) in enumerate(zip(P, P[1:])):
+        L, t = math.dist(a, b), _u(a, b)
+        if L < .5 * od:
+            continue
+        for q in FT.on_axis(g, a, b, od):
+            s = (q["x"] - a[0]) * t[0] + (q["y"] - a[1]) * t[1]
+            lo, hi = s - q["L"] / 2, s + q["L"] / 2
+            if abs(PD.od(q["params"]["dn"]) - od) > .06 * od + .002:
+                continue
+            if 0 <= s <= L or i == 0 and abs(hi) < .06 or i == len(P) - 2 and abs(lo - L) < .06:
+                add(q)
+    for h in gaps:                                               # welded valves and cones
+        if any(math.dist((h["x"], h["y"]), (q["x"], q["y"])) < .5 * max(q["L"], h["length"]) for q in out):
+            continue
+        q = fitting_at(g, h["x"], h["y"])
+        if q and q["type"] in ("v_ball", "v_check") and abs(PD.od(q["params"]["dn"]) - od) <= .06 * od + .002:
+            add({**q, "L": q["params"]["Lv"]})
+    for a, b in ((P[1], P[0]), (P[-2], P[-1])):                  # a reducer at the end
+        t = _u(a, b)
+        q = reducer_after(g, b, t, od)
+        if q:
+            add({**q, "L": q["params"]["Lr"]})
+    return out
+
+
+def reducer_after(g, b, t, od):
+    """The reducer that begins where a pipe (going in direction t) ends at b, None = there is none."""
+    q = fitting_at(g, *_at(b, t, .1 * od, .01 * od), "reducer")
+    if not q or not .2 < q["params"]["Lr"] / od < 4:
+        return None
+    r = (math.cos(math.radians(q["rot"])), math.sin(math.radians(q["rot"])))
+    e = [_at((q["x"], q["y"]), r, k * q["params"]["Lr"] / 2) for k in (-1, 1)]
+    w = [q["params"][o] or PD.od(q["params"][d]) for d, o in (("dn", "od1"), ("dn2", "od2"))]
+    k = 0 if math.dist(e[0], b) < math.dist(e[1], b) else 1
+    ok = math.dist(e[k], b) < .1 * od + .01 and abs(w[k] - od) < .05 * od and .2 * od < w[1 - k] and abs(w[1 - k] - od) > .08 * od
+    return q if ok and _beyond(SH._Rays(g), e[1 - k], t, w[1 - k] * 1.05, .85) else None
+
+
+def stop_at_reducer(g, p, x, y):
+    """A pipe ends at its reducer: what the trace found behind one (lines that happen to be as far apart) is cut off."""
+    for h in p["gaps"]:
+        P = [tuple(q) for q in p["path"]]
+        i = min(range(len(P) - 1), key=lambda i: _seg_d((h["x"], h["y"]), P[i], P[i + 1]))
+        c = min(range(len(P) - 1), key=lambda i: _seg_d((x, y), P[i], P[i + 1]))
+        t = _u(P[i], P[i + 1])
+        s = (h["x"] - x) * t[0] + (h["y"] - y) * t[1]
+        ahead = i > c or i == c and s > 0
+        e = _at((h["x"], h["y"]), t, (-.5 if ahead else .5) * h["length"])
+        q = next((q for k in (0, -.15, -.3, -.45, -.6, .12) if (q := reducer_after(g, _at(e, t, (k if ahead else -k) * p["od"]), t if ahead else (-t[0], -t[1]), p["od"]))), None)
+        if q is None:
+            continue
+        r = _u((0, 0), t)
+        d = math.radians(q["rot"])
+        L = q["params"]["Lr"] / 2
+        ends = [_at((q["x"], q["y"]), (math.cos(d), math.sin(d)), k * L) for k in (-1, 1)]
+        e = min(ends, key=lambda v: ((v[0] - e[0]) * r[0] + (v[1] - e[1]) * r[1]) * (1 if ahead else -1))
+        P = P[:i + 1] + [e] if ahead else [e] + P[i + 1:]
+        G = [o for o in p["gaps"] if o is not h and min(_seg_d((o["x"], o["y"]), a, b) for a, b in zip(P, P[1:])) < .1 * p["od"]]
+        n = {**p, "path": [[round(float(v), 4) for v in q] for q in P], "gaps": G, "length": round(SH.path_length(P), 3)}
+        n["quality"] = round(SH.path_quality(SH._Rays(g), P, p["od"]), 2)
+        n["branches"] = [b for b in p["branches"] if min(_seg_d((b["x"], b["y"]), a, c) for a, c in zip(P, P[1:])) < p["od"]]
+        return stop_at_reducer(g, n, x, y)
+    return p
+
+
+def _without_valves(g, p):
+    """The same trace with its quality measured where it is a pipe: the valves and flanges on it have no pipe edges."""
+    if not p["gaps"] or p["quality"] >= .85 or p["quality"] * p["length"] < .72 * (p["length"] - sum(h["length"] for h in p["gaps"])):
+        return p
+    n = 0.0
+    P = [tuple(q[:2]) for q in p["path"]]
+    for h in p["gaps"]:
+        c = (h["x"], h["y"])
+        a, b = min(zip(P, P[1:]), key=lambda e: _seg_d(c, *e))
+        t, k = _u(a, b), h["length"] / 2 + .3
+        n += max((min(h["length"], q["L"]) for q in FT.on_axis(g, _at(c, t, -k), _at(c, t, k), p["od"], .3) if math.dist(c, (q["x"], q["y"])) < .3 * q["L"]), default=0.0)
+    return {**p, "quality": round(min(1.0, p["quality"] * p["length"] / max(p["length"] - n, .3 * p["length"])), 2)}
+
+
 def fitting_at(g, x, y, want="", items=(), on=None):
     """The fitting drawn at a point as {'type', 'x', 'y', 'rot', 'params', 'why'}; None = no such symbol here.
 
@@ -440,6 +537,10 @@ def fitting_at(g, x, y, want="", items=(), on=None):
         return None
     R = SH._Rays(g)
     valve = want.startswith("v_")
+    if valve or want in ("", "flange"):          # flange joints and valves with their flanges, whatever is drawn over them
+        q = FT.at(g, x, y, dirs_near(R, x, y, .4))
+        if q and (not want or valve == q["type"].startswith("v_")):
+            return {**q, "type": want or q["type"]}
     f = g.pick(x, y)
     if f and not valve:
         e = ends_of(_whole(g, f["pts"]))
@@ -456,9 +557,10 @@ def fitting_at(g, x, y, want="", items=(), on=None):
                 if not want and e["wb"] < .2 * e["wa"]:                  # a cone up to a point is the symbol of a check valve
                     od = _beyond(R, e["a"], (-t[0], -t[1]), e["wa"], .3) or _beyond(R, e["b"], t, e["wa"], .3)
                     r = _reducer(e)
-                    return {**r, "type": "v_check", "params": {"dn": _dn(od), "Lv": r["params"]["Lr"]}, "why": f"cone symbol {L:.2f} m long in the {PD.nps(_dn(od))} pipe"} if od else r
-                return _reducer(e)
-        if e and e["kind"] == "rect" and want in ("", "flange", "blind") and e["wa"] <= 2.5:
+                    return {**r, "type": "v_check", "params": {"dn": _dn(od), "Lv": r["params"]["Lr"]}, "why": f"cone symbol {L:.2f} m long in the {PD.nps(_dn(od))} pipe"} if od and L > .8 * e["wa"] else None if od else r
+                if want or e["wb"] < .93 * e["wa"]:
+                    return _reducer(e)
+        if e and e["kind"] == "rect" and want in ("flange", "blind") and e["wa"] <= 2.5:
             t, T = _u(e["a"], e["b"]), math.dist(e["a"], e["b"])
             od = max((_beyond(R, e["b"], t, e["wa"], .3) or 0, _beyond(R, e["a"], (-t[0], -t[1]), e["wa"], .3) or 0))
             if not od and want:
@@ -487,7 +589,7 @@ def fitting_at(g, x, y, want="", items=(), on=None):
         ways.sort(key=lambda q: (_miss(q[0]) > .0025, q[0]))
     for od, t, c in ways:
         k = gap_at(g, c[0], c[1], t, od)
-        if k and (valve or .75 * od <= math.dist(*k) <= 7 * od):
+        if k and (valve or .75 * od <= math.dist(*k) <= min(7 * od, max(.4, (2.2 if circ else 1.4) * PD.valve_l(_dn(od)))) and (circ and circ[2] > .3 * od or FT.body_in(g, *k, od))):
             break
     else:
         return None
@@ -740,7 +842,7 @@ def read(s, g, face, x, y, r) -> dict:
                         return {"kind": "riser", "x": circ[0], "y": circ[1], "od": od, "layer": layer, "why": "round end of a pipe"}
         if f:
             return {"kind": "part", "layer": layer, **f}
-        p = pipe_body(g, x, y) or _from_face(g, x, y)
+        p = pipe_body(g, x, y) or _from_face(g, x, y) or FT.piece(g, x, y, dirs_near(SH._Rays(g), x, y, .4))
         if p:
             return {"kind": "pipe", "layer": layer, **p}
         if circ:
@@ -750,6 +852,15 @@ def read(s, g, face, x, y, r) -> dict:
     circ = circle_of(face["pts"])
     return {"kind": "area", "pts": face["pts"], "holes": face.get("holes", []), "closures": face.get("closures", []), "layer": layer,
             **({"circle": circ} if circ else {})}
+
+
+def in_part(q, x, y) -> bool:
+    """The point lies in a flanged fitting ``fitting_at`` has found."""
+    if "L" not in q:
+        return False
+    r = math.radians(q["rot"])
+    dx, dy = x - q["x"], y - q["y"]
+    return abs(dx * math.cos(r) + dy * math.sin(r)) <= q["L"] / 2 and abs(dy * math.cos(r) - dx * math.sin(r)) <= q["W"] / 2
 
 
 def _is_pipe(p, x, y):
@@ -764,7 +875,7 @@ def _is_pipe(p, x, y):
 
 # ============================================================================ fit a library part to a drawn size
 FITTINGS = ("Piping", "Valves", "Piping specials")
-_NOT_SIZE = ("z0", "zc", "H", "h", "ins", "ach", "pitch", "rise", "x0")
+_NOT_SIZE = ("c1", "c2", "z0", "zc", "H", "h", "ins", "ach", "pitch", "rise", "x0")
 
 
 def _local(it):

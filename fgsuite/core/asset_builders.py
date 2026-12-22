@@ -816,6 +816,15 @@ def reducer(k, p, g):
         k.turn("v")
 
 
+def _neck(k, x, s, c, t, ro, r):
+    """The flange of the pipe with its weld neck, from x in direction s, c long in all."""
+    t = min(t, c)
+    k.tube(*sorted(((x, 0, 0), (x + s * t, 0, 0))), ro)
+    if c - t > .002:
+        a, b = (x + s * t, min(r * 1.25, ro * .85)), (x + s * c, r)
+        k.revolve([(0, a[0]), (a[1], a[0]), (b[1], b[0]), (0, b[0])] if s > 0 else [(0, b[0]), (b[1], b[0]), (a[1], a[0]), (0, a[0])], (0, 0, 0), (1, 0, 0))
+
+
 def flange(k, p, g):
     ro, t, r = (p["ODf"] or PD.flange_od(p["dn"], p["cls"])) / 2, p["tk"] or PD.flange_t(p["dn"], p["cls"]), PD.od(p["dn"]) / 2
     r = min(r, ro * .9)
@@ -831,7 +840,10 @@ def flange(k, p, g):
         k.tube((.0015, 0, 0), (t, 0, 0), ro)
         k.tube((-.0015, 0, 0), (.0015, 0, 0), ro * .75)              # gasket
         for s in (-1, 1):
-            if not p["tk"]:                                           # a drawn flange ends where it is drawn
+            c = p["c1"] if s < 0 else p["c2"]
+            if c > .002:                                              # weld neck
+                _neck(k, s * t, s, c, 0.0, ro, r)
+            elif not p["tk"]:                                         # a drawn flange ends where it is drawn
                 a, b = sorted((s * t, s * (t + r)))
                 k.tube((a, 0, 0), (b, 0, 0), r)
             k.line((s * t / 2, -ro), (s * t / 2, ro))
@@ -845,8 +857,13 @@ def valve(k, p, g):
     """Valves: body with end flanges, bonnet and the operator of the type. Drawn along x, stem up."""
     kind, dn = g["type"][2:], p["dn"]
     r = PD.od(dn) / 2
-    L = p["Lv"] or (max(.05, r * .7) if kind == "butterfly" else PD.valve_l(dn))
-    ro, t = PD.flange_od(dn, p["cls"]) / 2, PD.flange_t(dn, p["cls"])
+    LT = p["Lv"] or (max(.05, r * .7) if kind == "butterfly" else PD.valve_l(dn)) + p["c1"] + p["c2"]
+    c1, c2 = (0.0, 0.0) if kind == "psv" else (p["c1"], p["c2"])
+    f = min(1.0, .7 * LT / (c1 + c2)) if c1 + c2 > 0 else 1.0           # the valve itself keeps at least 30 %
+    c1, c2 = c1 * f, c2 * f
+    L = LT - c1 - c2
+    ro, t = (p["ODf"] or PD.flange_od(dn, p["cls"])) / 2, p["tk"] or PD.flange_t(dn, p["cls"])
+    r = min(r, ro * .9)
     t = min(t, L / 4)
     welded = p["ends"] == "welded"
     h = max(L * .32, r * 1.5)
@@ -935,7 +952,13 @@ def valve(k, p, g):
             k.line((h * .5, h * 1.2), (-h * .5, h * 2.2))
         elif kind == "bdv":
             k.line((-h * .5, h * 1.7), (h * .5, h * 1.7))
-    k.outline(rect(-L / 2, -ro, L / 2, ro))
+    if c1 + c2 > 0:                                                   # the flanges of the pipe on both sides belong to it
+        k.shift((c1 - c2) / 2)
+        for s, c in ((-1, c1), (1, c2)):
+            if c > .002:
+                _neck(k, s * (LT / 2 - c), s, c, p["tk"] or t, ro, r)
+                k.line((s * (LT / 2 - c), -ro), (s * (LT / 2 - c), ro))
+    k.outline(rect(-LT / 2, -ro, LT / 2, ro))
     _dir(k, p)
 
 
