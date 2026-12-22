@@ -142,13 +142,6 @@ def is_axis_rect(pts, tol=1e-4) -> bool:
 
 
 # ============================================================================ triangulation (with holes)
-def _in_tri(p, a, b, c, eps=1e-12):
-    def cr(o, u, v):
-        return (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0])
-    d1, d2, d3 = cr(a, b, p), cr(b, c, p), cr(c, a, p)
-    return (d1 > eps and d2 > eps and d3 > eps) or (d1 < -eps and d2 < -eps and d3 < -eps)
-
-
 def _ear_clip(pts):
     n = len(pts)
     if n < 3:
@@ -157,6 +150,23 @@ def _ear_clip(pts):
     if area(pts) < 0:
         idx.reverse()
     tris, guard = [], 0
+    X, Y = np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float)
+    live, blocked = np.ones(n, bool), {}      # blocked: an ear that is no ear -> the corner that lies in it
+
+    def in_it(i0, i1, i2, a, b, c):
+        """A corner inside the triangle (corners at the same place as its own are bridge duplicates), or None."""
+        j = blocked.get((i0, i1, i2))
+        if j is not None and live[j]:
+            return j
+        d1 = (b[0] - a[0]) * (Y - a[1]) - (b[1] - a[1]) * (X - a[0])
+        d2 = (c[0] - b[0]) * (Y - b[1]) - (c[1] - b[1]) * (X - b[0])
+        d3 = (a[0] - c[0]) * (Y - c[1]) - (a[1] - c[1]) * (X - c[0])
+        w = np.flatnonzero((d1 > 1e-12) & (d2 > 1e-12) & (d3 > 1e-12) & live)
+        w = [int(j) for j in w if j not in (i0, i1, i2) and tuple(pts[j][:2]) not in (a[:2], b[:2], c[:2])]
+        if not w:
+            return None
+        blocked[(i0, i1, i2)] = w[0]
+        return w[0]
     while len(idx) > 3 and guard < 20 * n:
         guard += 1
         m = len(idx)
@@ -166,28 +176,17 @@ def _ear_clip(pts):
             cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
             if cr <= 1e-14:
                 continue
-            bad = False
-            for j in idx:
-                if j in (i0, i1, i2):
-                    continue
-                q = pts[j]
-                if (q[0] == a[0] and q[1] == a[1]) or (q[0] == b[0] and q[1] == b[1]) or \
-                        (q[0] == c[0] and q[1] == c[1]):
-                    continue  # bridge duplicates
-                if _in_tri(q, a, b, c):
-                    bad = True
-                    break
-            if bad:
+            if in_it(i0, i1, i2, a, b, c) is not None:
                 continue
             tris.append((i0, i1, i2))
-            idx.pop(k)
+            live[idx.pop(k)] = False
             break
         else:  # degenerate leftovers: drop a collinear vertex and go on
             for k in range(len(idx)):
                 a, b, c = pts[idx[k - 1]], pts[idx[k]], pts[idx[(k + 1) % len(idx)]]
                 cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
                 if abs(cr) <= 1e-12:
-                    idx.pop(k)
+                    live[idx.pop(k)] = False
                     break
             else:
                 break
@@ -226,13 +225,30 @@ def _bridge(outer, hole):
 def self_crossing(pts):
     """First pair of edges (i, j) of a closed outline that cross, or None."""
     n = len(pts)
-    for i in range(n):
-        a, b = pts[i], pts[(i + 1) % n]
-        for j in range(i + 2, n):
-            if i == 0 and j == n - 1:
-                continue
-            if _segs_cross(a, b, pts[j], pts[(j + 1) % n]):
-                return i, j
+    if n < 12:
+        for i in range(n):
+            a, b = pts[i], pts[(i + 1) % n]
+            for j in range(i + 2, n):
+                if not (i == 0 and j == n - 1) and _segs_cross(a, b, pts[j], pts[(j + 1) % n]):
+                    return i, j
+        return None
+    A = np.array([p[:2] for p in pts], float)
+    D = np.roll(A, -1, 0) - A
+
+    def side(p, d, q):                    # sign of (d x (q - p)), 0 within the same limit as _segs_cross
+        v = d[..., 0] * (q[..., 1] - p[..., 1]) - d[..., 1] * (q[..., 0] - p[..., 0])
+        return np.where(np.abs(v) < 1e-14, 0, np.sign(v))
+    B = np.roll(A, -1, 0)
+    for i0 in range(0, n, 256):
+        k = np.arange(i0, min(i0 + 256, n))
+        p, d, e = A[k, None], D[k, None], B[k, None]
+        x = (side(p, d, A[None]) * side(p, d, B[None]) < 0) & (side(A[None], D[None], p) * side(A[None], D[None], e) < 0)
+        x &= np.arange(n)[None] >= k[:, None] + 2
+        if i0 == 0:
+            x[0, n - 1] = False
+        if x.any():
+            i, j = np.unravel_index(int(np.argmax(x)), x.shape)
+            return int(i) + i0, int(j)
     return None
 
 

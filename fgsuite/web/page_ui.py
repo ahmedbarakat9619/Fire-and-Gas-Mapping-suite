@@ -48,7 +48,7 @@ let STRIP_KEY='', CTXH=0;
 function ctxFit(){ const h=Math.ceil($('ctx').getBoundingClientRect().height); if(h&&h!==CTXH){ CTXH=h; $('ctxw').style.height=h+'px'; resize()} }   // the plan follows at once, not one frame later
 function ctxStrip(){ $('ctxt').textContent=MODE_T[mode]||mode; $('ctx').classList.toggle('idle',IDLE_M.includes(mode)); const its=S&&S.items?selItems():[], idle=['select','pan','move','copy','rotate','mirror','scale'].includes(mode);
   const show=mode!=='select', hasS=show&&its.some(isSurf), hasP=show&&its.some(isPipe);   // Select keeps one steady row: its values are in Properties
-  $('g_surf').classList.toggle('on',SURF_M.includes(mode)||idle&&hasS); $('g_pipe').classList.toggle('on',PIPE_M.includes(mode)||idle&&hasP);
+  $('g_surf').classList.toggle('on',SURF_M.includes(mode)||idle&&hasS); $('g_pipe').classList.toggle('on',PIPE_M.includes(mode)||mode==='pick'||idle&&hasP);
   $('lwalkfollow').style.display='none';
   $('g_sel').classList.toggle('on',idle&&sel.size>0); $('g_pick').classList.toggle('on',mode==='select'); cvtPanel(); $('ctxsel').textContent=sel.size?sel.size+' selected':''; $('ctxdone').style.display=['pan','select'].includes(mode)?'none':'';
   $('ctxapply').textContent=hasS||hasP?'✎ edits the selection':'';

@@ -50,29 +50,31 @@ window.gl3dResize=gl3dResize;
 async function gl3dShow(){ if(!glInit()) return; gl3dResize(); await flushSave(); await loadMesh(!BUF)}
 function mesh3dLater(){ clearTimeout(meshT); meshT=setTimeout(async()=>{ try{ await flushSave(); await loadMesh(false)}catch(e){} },300)}
 function mkBuf(a){ if(!GL) return null; const b=GL.createBuffer();GL.bindBuffer(GL.ARRAY_BUFFER,b);GL.bufferData(GL.ARRAY_BUFFER,a instanceof Float32Array?a:new Float32Array(a),GL.STATIC_DRAW);return b}
-let MESHJ=null; async function loadMesh(fitCam){ if(!S||!S.open||!glInit()) return; const j=await api('/api/mesh'); MESHJ=j; if(j.issues) S.issues=j.issues; buildMesh(fitCam)}
+let MESHJ=null; async function loadMesh(fitCam){ if(!S||!S.open||!glInit()) return; const old=new Map((MESHJ?MESHJ.items:[]).map(m=>[m.id,m])); const j=await api('/api/mesh',{have:Object.fromEntries([...old].map(([i,m])=>[i,m.key]))}); j.items=j.items.map(m=>{ if(m.tri) return m; const o=old.get(m.id); return o.cls===m.cls?o:{...o,cls:m.cls}}); MESHJ=j; if(j.issues) S.issues=j.issues; buildMesh(fitCam)}
+// normals, feature edges and box of one solid: worked out once and kept with it until the solid changes
+function meshPart(m,edges){ if(!m.P){ const t=m.tri, n=t.length, P=m.P=new Float32Array(t), N=m.N=new Float32Array(n); const lo=m.lo=[1e18,1e18,1e18],hi=m.hi=[-1e18,-1e18,-1e18];
+    for(let q=0;q<n;q+=9){ const ux=t[q+3]-t[q],uy=t[q+4]-t[q+1],uz=t[q+5]-t[q+2],vx=t[q+6]-t[q],vy=t[q+7]-t[q+1],vz=t[q+8]-t[q+2]; let a=uy*vz-uz*vy,b=uz*vx-ux*vz,c=ux*vy-uy*vx; const l=Math.hypot(a,b,c)||1; a/=l;b/=l;c/=l; for(let v=0;v<9;v+=3){ N[q+v]=a;N[q+v+1]=b;N[q+v+2]=c}
+      for(let v=0;v<9;v++){ const x=t[q+v],e=v%3; if(x<lo[e])lo[e]=x; if(x>hi[e])hi[e]=x} } }
+  if(edges&&!m.E){ const t=m.tri,N=m.N,ids=new Map(),em=new Map(),E=[]; const vid=i=>{ const k=Math.round(t[i]*1000)+','+Math.round(t[i+1]*1000)+','+Math.round(t[i+2]*1000); let r=ids.get(k); if(r===undefined) ids.set(k,r=ids.size); return r};
+    for(let q=0;q<t.length;q+=9){ const V=[vid(q),vid(q+3),vid(q+6)]; for(let e=0;e<3;e++){ const a=V[e],b=V[(e+1)%3],k=a<b?a*67108864+b:b*67108864+a; const r=em.get(k); if(r===undefined) em.set(k,{a:q+e*3,b:q+(e+1)%3*3,q,f:-1}); else if(r.f<0) r.f=q } }
+    for(const r of em.values()) if(r.f<0||Math.abs(N[r.q]*N[r.f]+N[r.q+1]*N[r.f+1]+N[r.q+2]*N[r.f+2])<.86) E.push(t[r.a],t[r.a+1],t[r.a+2],t[r.b],t[r.b+1],t[r.b+2]); m.E=new Float32Array(E)}
+  return m}
 // colours, hidden items and display modes need no new mesh from the server
-function buildMesh(fitCam){ if(!MESHJ||!GL&&!NOGL) return; const j={items:MESHJ.items.filter(m=>{ const it=S.items.find(i=>i.id===m.id); return !it||!hid(it,true)})}; ID_OF=[]; IDX={};
+function buildMesh(fitCam){ if(!MESHJ||!GL&&!NOGL) return; const BY=new Map(S.items.map(i=>[i.id,i])); const j={items:MESHJ.items.filter(m=>{ const it=BY.get(m.id); return !it||!hid(it,true)})}; ID_OF=[]; IDX={};
   let nt=0,ns=0; for(const m of j.items){ nt+=m.tri.length/9; ns+=m.open/9}   // solid triangles first, then the ones detectors see through
-  const P=new Float32Array(nt*9),N=new Float32Array(nt*9),C=new Float32Array(nt*9),I=new Float32Array(nt*3); let o=0,os=0,oo=ns*3;
-  let lo=[1e18,1e18,1e18],hi=[-1e18,-1e18,-1e18]; const E=[],EC=[],EI=[], doEdges=nt<400000;
-  j.items.forEach((m,k)=>{ ID_OF.push(m.id); IDX[m.id]=k; const it=S.items.find(i=>i.id===m.id); const col=hex2rgb(it?dispCol(it):(CLS_COL[m.cls]||'#888')); const t=m.tri;
-    const ilo=[1e18,1e18,1e18],ihi=[-1e18,-1e18,-1e18]; const em=doEdges?new Map():null;
-    for(let q=0;q<t.length;q+=9){ const op=q>=m.open; o=op?oo:os; const ax=t[q],ay=t[q+1],az=t[q+2],bx=t[q+3],by=t[q+4],bz=t[q+5],cx=t[q+6],cy=t[q+7],cz=t[q+8];
-      const n=norm(cross([bx-ax,by-ay,bz-az],[cx-ax,cy-ay,cz-az]));
-      for(let v=0;v<3;v++){ const x=t[q+v*3],y=t[q+v*3+1],z=t[q+v*3+2]; P[o*3]=x;P[o*3+1]=y;P[o*3+2]=z; N[o*3]=n[0];N[o*3+1]=n[1];N[o*3+2]=n[2]; C[o*3]=col[0];C[o*3+1]=col[1];C[o*3+2]=col[2]; I[o]=k; o++;
-        if(x<ilo[0])ilo[0]=x;if(y<ilo[1])ilo[1]=y;if(z<ilo[2])ilo[2]=z;if(x>ihi[0])ihi[0]=x;if(y>ihi[1])ihi[1]=y;if(z>ihi[2])ihi[2]=z }
-      if(op) oo=o; else os=o;
-      if(em){ const V=[[ax,ay,az],[bx,by,bz],[cx,cy,cz]]; for(let e=0;e<3;e++){ const a=V[e],b=V[(e+1)%3]; const ka=a.map(v=>Math.round(v*1000)).join(','),kb=b.map(v=>Math.round(v*1000)).join(',');
-        const key=ka<kb?ka+'|'+kb:kb+'|'+ka; const r=em.get(key); if(r) r.n.push(n); else em.set(key,{a,b,n:[n]}) } } }
-    if(em){ const lum=0.3*col[0]+0.59*col[1]+0.11*col[2]; const dk=lum<0.33?col.map(c=>Math.min(1,c*0.6+0.32)):col.map(c=>c*0.45); for(const r of em.values()){ let edge=r.n.length===1; if(!edge){ const d=Math.abs(dot(r.n[0],r.n[1])); edge=d<0.86 }
-        if(edge){ E.push(...r.a,...r.b); EC.push(...dk,...dk); EI.push(k,k)} } }
-    m.lo=ilo; m.hi=ihi; for(let e=0;e<3;e++){lo[e]=Math.min(lo[e],ilo[e]);hi[e]=Math.max(hi[e],ihi[e])} });
+  const P=new Float32Array(nt*9),N=new Float32Array(nt*9),C=new Float32Array(nt*9),I=new Float32Array(nt*3); let os=0,oo=ns*3;
+  let lo=[1e18,1e18,1e18],hi=[-1e18,-1e18,-1e18]; const doEdges=nt<400000; let ne=0; for(const m of j.items){ meshPart(m,doEdges); if(doEdges) ne+=m.E.length}
+  const E=new Float32Array(ne), EC=new Float32Array(ne), EI=new Float32Array(ne/3); let oe=0;
+  j.items.forEach((m,k)=>{ ID_OF.push(m.id); IDX[m.id]=k; const it=BY.get(m.id); const col=hex2rgb(it?dispCol(it):(CLS_COL[m.cls]||'#888')), n=m.P.length, c=m.open;
+    const put=(from,to,at)=>{ if(to<=from) return; P.set(m.P.subarray(from,to),at*3); N.set(m.N.subarray(from,to),at*3); for(let o=at,z=at+(to-from)/3;o<z;o++){ C[o*3]=col[0];C[o*3+1]=col[1];C[o*3+2]=col[2]; I[o]=k} };
+    put(0,c,os); put(c,n,oo); os+=c/3; oo+=(n-c)/3;
+    if(doEdges){ const lum=0.3*col[0]+0.59*col[1]+0.11*col[2]; const dk=lum<0.33?col.map(c=>Math.min(1,c*0.6+0.32)):col.map(c=>c*0.45); E.set(m.E,oe); for(let q=oe;q<oe+m.E.length;q+=3){ EC[q]=dk[0];EC[q+1]=dk[1];EC[q+2]=dk[2]; EI[q/3]=k} oe+=m.E.length}
+    for(let e=0;e<3;e++){lo[e]=Math.min(lo[e],m.lo[e]);hi[e]=Math.max(hi[e],m.hi[e])} });
   BBOX3=j.items.map(m=>[m.lo,m.hi]);
   const SB=new Float32Array(nt*3);
   freeBuf(BUF); freeBuf(EDG); freeBuf(gridBuf); EW={p:E,c:EC,i:EI};
   BUF={p:mkBuf(P),n:mkBuf(N),c:mkBuf(C),i:mkBuf(I),s:mkBuf(SB),ids:I,count:nt*3,solid:ns*3};
-  EDG=E.length?{p:mkBuf(E),n:mkBuf(new Float32Array(E.length)),c:mkBuf(EC),i:mkBuf(EI),s:mkBuf(new Float32Array(EI.length)),ids:new Float32Array(EI),count:E.length/3}:null;
+  EDG=E.length?{p:mkBuf(E),n:mkBuf(new Float32Array(E.length)),c:mkBuf(EC),i:mkBuf(EI),s:mkBuf(new Float32Array(EI.length)),ids:EI,count:E.length/3}:null;
   if(!nt&&geoBB){lo=[geoBB[0],geoBB[1],0];hi=[geoBB[2],geoBB[3],1]}
   if(G&&G.window){const xs=G.window.map(p=>p[0]),ys=G.window.map(p=>p[1]);lo[0]=Math.min(lo[0],...xs);lo[1]=Math.min(lo[1],...ys);hi[0]=Math.max(hi[0],...xs);hi[1]=Math.max(hi[1],...ys);lo[2]=Math.min(lo[2],0);hi[2]=Math.max(hi[2],0)}
   if(isFinite(lo[0])&&lo[0]<1e17) BB3=[lo.slice(),hi.slice()];
@@ -91,7 +93,7 @@ function camFit(lo,hi,now){ const c=[(lo[0]+hi[0])/2,(lo[1]+hi[1])/2,(lo[2]+hi[2
   CT.tx=c[0];CT.ty=c[1];CT.tz=c[2];CT.dist=r/Math.sin(FOV/2)*1.05; if(now) Object.assign(CAM,CT); kick()}
 function sel3d(){ if(!BUF||!GL) return; const on=new Set([...sel].map(id=>IDX[id]).filter(k=>k!==undefined));
   const f=(b)=>{ if(!b) return; const a=new Float32Array(b.count); for(let v=0;v<b.count;v++) a[v]=on.has(b.ids[v])?1:0; GL.bindBuffer(GL.ARRAY_BUFFER,b.s); GL.bufferData(GL.ARRAY_BUFFER,a,GL.STATIC_DRAW)};
-  f(BUF); f(EDG)}
+  f(BUF); f(EDG); gl3dDraw()}
 function eye(){ return [CAM.tx+CAM.dist*Math.cos(CAM.el)*Math.cos(CAM.az),CAM.ty+CAM.dist*Math.cos(CAM.el)*Math.sin(CAM.az),CAM.tz+CAM.dist*Math.sin(CAM.el)]}
 function camMat(){ const e=eye(); const f=CAM.el<0?-1:1, up=Math.abs(CAM.el)>1.55?[-f*Math.cos(CAM.az),-f*Math.sin(CAM.az),0]:[0,0,1];
   if(isOrtho()){ const h=CAM.dist*Math.tan(FOV/2), a=glc.width/Math.max(glc.height,1), b=BB3||[[0,0,0],[1,1,1]], c=[0,1,2].map(i=>(b[0][i]+b[1][i])/2), R=Math.hypot(b[1][0]-b[0][0],b[1][1]-b[0][1],b[1][2]-b[0][2])*.7+Math.hypot(c[0]-CAM.tx,c[1]-CAM.ty,c[2]-CAM.tz)+20; return m4mul(m4ortho(h*a,h,CAM.dist-R,CAM.dist+R),m4look(e,[CAM.tx,CAM.ty,CAM.tz],up))}
@@ -99,12 +101,12 @@ function camMat(){ const e=eye(); const f=CAM.el<0?-1:1, up=Math.abs(CAM.el)>1.5
 function bindDraw(b,prim,from,to){ for(const [n,buf,sz] of [['aP',b.p,3],['aN',b.n,3],['aC',b.c,3],['aI',b.i,1],['aS',b.s,1]]){const l=LOC[n]; if(l<0) continue; GL.bindBuffer(GL.ARRAY_BUFFER,buf);GL.enableVertexAttribArray(l);GL.vertexAttribPointer(l,sz,GL.FLOAT,false,0,0)}
   const a=from||0,n=(to===undefined?b.count:to)-a; if(n>0) GL.drawArrays(prim,a,n)}
 // render on demand; the camera eases to its target (damping) and keeps a little spin after a flick
-function kick(){ if(!RAF) RAF=requestAnimationFrame(tick)}
+let SCENE=true; function kick(){ SCENE=true; if(!RAF) RAF=requestAnimationFrame(tick)}
 function tick(){ RAF=0; if(view==='2d'||!GL&&!NOGL) return; let moving=false;
   if(!glDrag&&(Math.abs(VEL.az)>1e-4||Math.abs(VEL.el)>1e-4)){ CT.az+=VEL.az; CT.el=Math.max(-1.565,Math.min(1.565,CT.el+VEL.el)); VEL.az*=0.88; VEL.el*=0.88; moving=true}
   for(const k of ['tx','ty','tz','az','el']){ const d=CT[k]-CAM[k]; if(Math.abs(d)>1e-5*(k==='az'||k==='el'?1:Math.max(CAM.dist,1))){ CAM[k]+=d*0.32; moving=true} else CAM[k]=CT[k] }
   const r=CT.dist/CAM.dist; if(Math.abs(r-1)>1e-4){ CAM.dist*=Math.pow(r,0.32); moving=true} else CAM.dist=CT.dist;
-  const t0=performance.now(); render3(false); frameTick(performance.now()-t0); if(moving) kick()}
+  const t0=performance.now(); if(SCENE||moving||!GL) render3(false); else paint3(); SCENE=false; frameTick(performance.now()-t0); if(moving) kick()}
 function gl3dDraw(){ if(!GL&&!NOGL||!BUF) return; kick()}
 function render3(pick){ if(!pick) paint3(); if(!GL){ if(!pick) gizmo(); return} GL.viewport(0,0,glc.width,glc.height); GL.useProgram(P3);
   GL.uniformMatrix4fv(LOC.uM,false,camMat()); GL.uniform3fv(LOC.uEye,eye()); GL.uniform1f(LOC.uPick,pick?1:0); GL.uniform1f(LOC.uHover,pick?-9:HOVER3); GL.uniform1f(LOC.uLine,0); const Z=zRange(), Q=secPlane(), M=pick?'shade':dispMode(); GL.uniform4f(LOC.uClip,Z?Z[0]:0,Z?Z[1]:0,Z?1:0,0); GL.uniform4f(LOC.uSec,...(Q||[0,0,0,0])); GL.uniform1f(LOC.uHat,!pick&&(Z||Q)&&M!=='xray'?(THM.cv3[0]<.5?1:2):0);
@@ -129,7 +131,7 @@ function fbo(){ if(FB&&FB.w===glc.width&&FB.h===glc.height) return FB; if(FB){ G
   GL.bindFramebuffer(GL.FRAMEBUFFER,null); FB={f,t,rb,w:glc.width,h:glc.height}; return FB}
 function gl3dPick(px,py){ if(!BUF) return null; if(!GL){ // nearest wire line within 8 px
     let best=null,bd=8*DPR(); const M=camMat(); for(let k=0;k<EW.p.length;k+=6){ const a=proj3([EW.p[k],EW.p[k+1],EW.p[k+2]],M),b=proj3([EW.p[k+3],EW.p[k+4],EW.p[k+5]],M); if(!a||!b) continue; const d=segD(px/DPR(),py/DPR(),a,b)[0]*DPR(); if(d<bd){bd=d;best=EW.i[k/3]}} return best} const f=fbo(); GL.bindFramebuffer(GL.FRAMEBUFFER,f.f); render3(true); const d=new Uint8Array(4);
-  GL.readPixels(Math.floor(px),Math.max(0,glc.height-1-Math.floor(py)),1,1,GL.RGBA,GL.UNSIGNED_BYTE,d); GL.bindFramebuffer(GL.FRAMEBUFFER,null); kick();
+  GL.readPixels(Math.floor(px),Math.max(0,glc.height-1-Math.floor(py)),1,1,GL.RGBA,GL.UNSIGNED_BYTE,d); GL.bindFramebuffer(GL.FRAMEBUFFER,null);
   const id=d[0]+d[1]*256+d[2]*65536-1; return id>=0&&id<ID_OF.length?id:null}
 function focus3d(its){ if(!BBOX3) return; let lo=[1e18,1e18,1e18],hi=[-1e18,-1e18,-1e18],n=0; for(const it of its){ const k=IDX[it.id]; if(k===undefined) continue; n++; const [a,b]=BBOX3[k]; for(let e=0;e<3;e++){lo[e]=Math.min(lo[e],a[e]);hi[e]=Math.max(hi[e],b[e])}}
   if(!n) return; const c=[(lo[0]+hi[0])/2,(lo[1]+hi[1])/2,(lo[2]+hi[2])/2]; const r=Math.max(Math.hypot(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2])/2,0.5);
@@ -170,7 +172,7 @@ glc.addEventListener('pointermove',e=>{ IN3=true; SHIFT=e.shiftKey; if(!glDrag){
   else { const da=-dx*0.0075, de=dy*0.0075; CT.az+=da; CT.el=Math.max(-1.565,Math.min(1.565,CT.el+de)); VEL.az=da*0.6; VEL.el=de*0.6; kick()} });
 // ---------------------------------------------------------------- overlay: draft, exact preview, snap mark, handles, wire fallback
 function proj3(p,M){ M=M||camMat(); const w=M[3]*p[0]+M[7]*p[1]+M[11]*p[2]+M[15]; if(w<=1e-6) return null; const d=DPR(); return [(M[0]*p[0]+M[4]*p[1]+M[8]*p[2]+M[12])/w*glc.width/2/d+glc.width/2/d, glc.height/2/d-(M[1]*p[0]+M[5]*p[1]+M[9]*p[2]+M[13])/w*glc.height/2/d]}
-function ov3Later(){ if(view!=='2d') kick()}
+function ov3Later(){ if(view!=='2d'&&!RAF) RAF=requestAnimationFrame(tick)}
 function paint3(){ const o=$('ov3'); if(!o.width) return; const g=o.getContext('2d'),d=DPR(),M=camMat(); g.setTransform(d,0,0,d,0,0); g.clearRect(0,0,o.width/d,o.height/d); if(!S||!S.open) return; const P=p=>proj3(p,M);
   const line=(pts,close,col,w,dash)=>{ g.strokeStyle=col; g.lineWidth=w||1.5; g.setLineDash(dash||[]); g.beginPath(); let on=false; for(const p of close?[...pts,pts[0]]:pts){ const s=P(p); if(!s){on=false;continue} on?g.lineTo(s[0],s[1]):g.moveTo(s[0],s[1]); on=true} g.stroke(); g.setLineDash([])};
   const wire=(it,col)=>{ const [a,b]=zr(it); if(it.kind==='run'&&it.cls==='pipe'||it.kind==='run'){ line(it.path,false,col,Math.max(2,it.od/(2*CAM.dist*Math.tan(FOV/2)/Math.max(glc.height/d,1)))); return} if(it.kind==='ref') return line(it.path,!!it.closed,col,1.6,[8,4]); if(it.kind==='mark'){ const r=tolW(7); line([[it.x-r,it.y,it.z],[it.x+r,it.y,it.z]],false,col,2); return line([[it.x,it.y-r,it.z],[it.x,it.y+r,it.z]],false,col,2)} for(const h of it.holes||[]) for(const z of [a,b]) line(h.map(p=>[p[0],p[1],z]),true,col,1); const f=it.fp||fpOf(it); line(f.map(p=>[p[0],p[1],a]),true,col); line(f.map(p=>[p[0],p[1],b]),true,col); const n=f.length>12?Math.ceil(f.length/8):1; for(let i=0;i<f.length;i+=n) line([[f[i][0],f[i][1],a],[f[i][0],f[i][1],b]],false,col,1)};

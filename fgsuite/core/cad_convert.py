@@ -23,6 +23,7 @@ import json
 import math
 import os
 import re
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 
 import ezdxf
@@ -1309,18 +1310,19 @@ def _family(s):
     return {it.id: it for it in items}, kids
 
 
-def surface_mesh(s: Session, what: str = "solid") -> list:
+def surface_mesh(s: Session, what: str = "solid", only=None) -> list:
     """Closed solids of the items: [{id, cls, layer, faces:[[(x,y,z) x3|4], ...], open}].
 
     what: "solid" = only what blocks the view of the detectors (the obstructions DXF, the study), "open" = only the
     rest (reference DXF: gratings, mesh, handrails...), "all" = both, the open faces last (``open`` = index of the first).
     Every surface is its own watertight body: a 'raise' / 'hole' child is cut out of its parent through the full height
     and fills the space with its own body, a pit deeper than its slab gets a floor and walls of ``PIT_SKIN``.
+    only: ids to make (default all).
     """
     out, o = [], s.options()
     by, kids = _family(s)
     for it in by.values():
-        if it.kind == "prism" and it.mode != "hole" and it.z1 <= it.z0:
+        if it.kind == "prism" and it.mode != "hole" and it.z1 <= it.z0 or only is not None and it.id not in only:
             continue
         a, b = [], []
         for faces, part in item_shells(s, it, by, kids, o["tess"]):
@@ -1337,6 +1339,29 @@ MIN_SIZE_M = 0.001  # anything thinner than 1 mm is a mistake, not an obstructio
 
 def item_issues(it: Item) -> list:
     """Why this item would be missing or wrong in the 3D model: [{code, text, fix}] (fix: one-click repair or '')."""
+    if it.kind != "prism":
+        return _issues(it)
+    k = ("issues", repr(it.pts), it.z0, it.z1)               # an outline is checked once, not after every change of the model
+    return [dict(q) for q in _kept(k, lambda: _issues(it))]
+
+
+_KEEP, _KEEP_MAX = OrderedDict(), 3000
+
+
+def _kept(key, make):
+    """``make()``, remembered by content: only what changed is worked out again."""
+    try:
+        v = _KEEP[key]
+        _KEEP.move_to_end(key)
+        return v
+    except KeyError:
+        v = _KEEP[key] = make()
+        while len(_KEEP) > _KEEP_MAX:
+            _KEEP.popitem(last=False)
+        return v
+
+
+def _issues(it: Item) -> list:
     out = []
 
     def add(code, text, fix=""):
@@ -1504,22 +1529,62 @@ def zone_issues(s: Session) -> list:
     return out
 
 
-def mesh_json(s: Session) -> dict:
+_GEO = ("kind", "x1", "y1", "x2", "y2", "z", "od", "x", "y", "lx", "ly", "lz", "r", "z0", "z1", "pts", "mode", "path", "bend", "occlude",
+        "holes", "closed", "asset", "params", "rot", "flip", "occ", "policy")
+
+
+_SOLIDS = {}   # key -> triangles
+
+
+def _mesh_keys(s: Session) -> dict:
+    """id -> short text that changes whenever the solid of the item changes: its own geometry, that of the surfaces it is
+    cut into and of those cut into it, and the export settings."""
+    import hashlib
+    by, kids = _family(s)
+    opt, own = repr(sorted(s.options().items())), {}
+    for i, it in by.items():
+        own[i] = repr([getattr(it, k) for k in _GEO] + ([id(AS._type(it.asset, None))] if it.asset else []))
+
+    def one(it):
+        q, p, n = [opt, own[it.id]], by.get(it.parent) if it.mode == "hole" else None, 0
+        while p is not None and n < 60:
+            q.append(own[p.id])
+            p, n = by.get(p.parent) if p.mode == "hole" else None, n + 1
+        q += [own[c.id] for c in kids.get(it.id, [])]
+        return hashlib.sha1("|".join(q).encode("utf8", "replace")).hexdigest()[:16]
+    return {i: one(it) for i, it in by.items()}
+
+
+def mesh_json(s: Session, have: dict | None = None) -> dict:
     """Triangles for the WebGL preview: per item flat xyz list (z up) + its class; ``open`` = first number of the part the
-    detectors see through."""
+    detectors see through. ``key`` names the solid: for items whose key is in ``have`` (id -> key) the triangles are left
+    out, the page still has them."""
     resolve_relations(s)
-    out = []
-    for m in surface_mesh(s, "all"):
-        tri, cut = [], 0
-        for i, f in enumerate(m["faces"]):
-            if i == m["open"]:
-                cut = len(tri)
-            ts = [f] if len(f) == 3 else [(f[0], f[1], f[2]), (f[0], f[2], f[3])]
-            for t in ts:
-                for p in t:
-                    tri += [round(p[0], 4), round(p[1], 4), round(p[2], 4)]
-        out.append({"id": m["id"], "cls": m["cls"], "tri": tri, "open": cut if m["open"] < len(m["faces"]) else len(tri)})
+    keys, have = _mesh_keys(s), have or {}
+    by, out = {it.id: it for it in s.items}, []
+    new = {i for i, k in keys.items() if k not in _SOLIDS}
+    if new:
+        if len(_SOLIDS) > 2 * len(keys) + 500:                   # what undo may bring back stays, within reason
+            now = set(keys.values())
+            for k in [k for k in _SOLIDS if k not in now]:
+                del _SOLIDS[k]
+        made = {m["id"]: _triangles(m) for m in surface_mesh(s, "all", new)}
+        _SOLIDS.update({keys[i]: made.get(i) for i in new})
+    for i, k in keys.items():
+        if _SOLIDS[k]:
+            out.append({"id": i, "cls": by[i].cls, "key": k, **({} if have.get(i) == k else _SOLIDS[k])})
     return {"items": out, "issues": all_issues(s)}
+
+
+def _triangles(m: dict) -> dict:
+    tri, cut = [], 0
+    for i, f in enumerate(m["faces"]):
+        if i == m["open"]:
+            cut = len(tri)
+        for t in [f] if len(f) == 3 else [(f[0], f[1], f[2]), (f[0], f[2], f[3])]:
+            for p in t:
+                tri += [round(p[0], 4), round(p[1], 4), round(p[2], 4)]
+    return {"tri": tri, "open": cut if m["open"] < len(m["faces"]) else len(tri)}
 
 
 def write_2d(s: Session, path: str) -> dict:

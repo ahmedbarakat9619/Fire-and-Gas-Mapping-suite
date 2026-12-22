@@ -1,4 +1,5 @@
 """Smart pick, automatic levels and resizing (core/smart.py, web/smart_api.py) on a synthetic piping plan."""
+import itertools
 import json
 import math
 import os
@@ -27,11 +28,14 @@ def dxf(tmp_path_factory):
     return str(f)
 
 
+PORT = itertools.count()                # a port stays taken for a minute after its server ends
+
+
 @pytest.fixture()
 def app(dxf, tmp_path):
     """The running program with the drawing open: app(path, **body); app.at(x, y) = place in the plan of make_piping."""
     from fgsuite.web import server
-    srv, st, url = server.serve(int(os.environ.get("FGS_TEST_PORT", 8900)) + 40, str(tmp_path / "w"), open_browser=False, block=False)
+    srv, st, url = server.serve(int(os.environ.get("FGS_TEST_PORT", 8900)) + 45 + next(PORT) % 50, str(tmp_path / "w"), open_browser=False, block=False)
 
     def post(route, **d):
         r = urllib.request.Request(url.rstrip("/") + route, json.dumps(d).encode(), {"Content-Type": "application/json"})
@@ -177,7 +181,7 @@ def test_levels_follow_what_the_pipe_touches(app):
     lv = lambda path, **k: app("/api/smart/level", path=[list(app.at(*q)) for q in path], od=.1143, cl=1.5, **k)  # noqa: E731
     assert (lv([(1, 0), (1, 4)])["z"], lv([(1, 0), (1, 4)])["from"]) == (2.2, p["id"])
     assert lv([(1, 0), (1, 4)], cl_fixed=True)["z"] == 1.5 and lv([(30, 30), (31, 30)])["z"] == 1.5
-    big = one(app.pick(12, .1))                                   # beyond the reducer, in line with the 16"
+    big = one(app.pick(12, .1, fits=False))                       # beyond the reducer, in line with the 16"
     assert big["path"][0][2] == 2.2
     r = app("/api/smart/pick", x=0, y=0, r=.05, preview=True, pts=[list(app.at(*c)) for c in ((20, 20), (22, 20), (22, 22))])
     n = len(app.st.s.items)

@@ -416,10 +416,11 @@ function addRun(path2d,od,nps,src,note){ const z=+$('newcl').value; snapshot(); 
   Object.assign(it,{path:path2d.map(p=>[p[0],p[1],p.length>2?p[2]:z]),od,nps,z,src,note:note||''}); it.id=nextId('P'); it.name=it.id+' '+nps;
   S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); return it}
 async function tracePipeClick(raw){ if(!graph) await ensureGraph(); guide('Following the pipe ...');
-  const j=await api('/api/trace/pipe',{x:raw[0],y:raw[1],r:tolW(8),levels:$('zdwg').checked}); const r=j.pipe; setGuide(); if(r.error) return toast(r.error,true);
+  const j=await api('/api/trace/pipe',{x:raw[0],y:raw[1],r:tolW(8),levels:$('zdwg').checked,fits:$('autofit').checked}); const r=j.pipe; setGuide(); if(r.error) return toast(r.error,true);
   if(r.same) return pickOld(r.same); await levelTo(r,r.od_nps);
   const it=addRun(r.path,+(+r.od_nps).toFixed(4),r.nps,'trace',`traced: edges ${(r.od*1000).toFixed(0)} mm apart, ${r.gaps.length} fitting gap(s)${r.levels?' · height from the drawing':''}`);
-  let msg=`${it.id}: ${r.nps} · ${r.length.toFixed(2)} m · ${r.path.length-1} legs/bends${zSays(r)}`;
+  let msg=`${it.id}: ${r.nps} · ${r.length.toFixed(2)} m · ${r.path.length-1} legs/bends${zSays(r)}${r.fits_say||''}`;
+  if((r.fits||[]).length){ for(const f of r.fits){ const q=S.items.length, pre=f.id.replace(/\d+$/,''), n=nextId(pre); f.name=String(f.name||'').replace(f.id,n); f.id=n; if(!r.levels) moveIt(f,0,0,r.path[0][2]-f.z); S.items.push(f)} sel=new Set([it.id,...r.fits.map(f=>f.id)]); changed()}
   if(r.gaps.length&&$('gapleaks').checked){ const tags=new Set(S.leaks.map(l=>l.tag)); let n=1;
     for(const g of r.gaps){ while(tags.has('LS-'+String(n).padStart(2,'0'))) n++; const t='LS-'+String(n).padStart(2,'0'); tags.add(t);
       S.leaks.push({tag:t,x:g.x,y:g.y,z:g.z!==undefined?g.z:+$('newcl').value,kind:'fitting',confirmed:false,note:`fitting gap ${g.length} m on ${it.id} (valve / flange?)`})}

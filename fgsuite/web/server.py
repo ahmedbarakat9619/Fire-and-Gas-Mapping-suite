@@ -26,6 +26,7 @@ from ..core import levels as LV
 from .page import PAGE
 from .app_page import APP_PAGE
 from . import geo_api as GA
+from . import smart_api as SA
 from ..core import smart as SM
 from . import study as SY
 
@@ -339,6 +340,7 @@ def make_handler(st: State):
                     elif u.path == "/api/trace/pipe":
                         g = st.trace_graph(purpose="snap")
                         r = SM.pipe_near(g, float(d["x"]), float(d["y"]), float(d["r"]))
+                        raw = {**r, "path": [tuple(p[:2]) for p in r.get("path", [])], "layer": ""}
                         if "od" in r and d.get("levels", True):
                             p3 = LV.of_path(LV.of_session(s), r["path"], r["od"], (float(d["x"]), float(d["y"])), s.items)
                             if p3:
@@ -350,6 +352,10 @@ def make_handler(st: State):
                             r["nps"] = nps or f"OD {r['od'] * 1000:.0f} mm"
                             r["od_nps"] = od or r["od"]
                             r["same"] = SM.same_pipe(s.items, r["path"], r["od_nps"])
+                            if d.get("fits") and not r["same"]:   # the valves, flanges and reducers drawn on it
+                                p3 = [p if len(p) > 2 else [*p, 0.0] for p in r["path"]]
+                                made, r["gaps"], r["fits_say"] = SA._with_fittings(st, d, K.Item("~", "run", "pipe", "~", od=r["od_nps"], path=p3), raw)
+                                r["fits"] = [st.item_json(m) for m in made]
                         return self._json({"pipe": r})
                     elif u.path == "/api/trace/centreline":
                         r = LV.follow(LV.of_session(s), float(d["x"]), float(d["y"]), float(d["r"]), s.d().trace_snap,
@@ -389,6 +395,8 @@ def make_handler(st: State):
                         out = st.summary()
                         out["recognition"] = res
                         return self._json(out)
+                    elif u.path == "/api/mesh":   # only the solids the page does not have yet
+                        return self._json(K.mesh_json(s, d.get("have")))
                     elif u.path == "/api/items":
                         s.items = [K.Item.from_dict(x) for x in d.get("items", [])]
                         if "leaks" in d:  # one request = one saved state (undo restores everything together)
