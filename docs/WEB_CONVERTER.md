@@ -77,15 +77,18 @@
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
 
+### الجديد في الإصدار 6.5: ارتفاع المواسير من الرسمة
+
+- **المواسير المرسومة 3D** بتاخد ارتفاعها وميلها والأجزاء الرأسية من الرسمة لوحدها، في Centreline وTrace pipe وPipe by two edges وConvert والتعرّف التلقائي. الاختيار `Z from drawing` في الشريط اللي فوق، وشغال من الأول. الخط المرسوم على Z = 0 بياخد الـ CL اللي انت كاتبه.
+  - مواسير فوق بعض: كل كليك في نفس المكان بياخد الدور اللي بعده.
+  - لو الخط كمّل على ارتفاع تاني من غير ماسورة رأسية مرسومة، الماسورة بتقف عنده والرسالة بتقولك.
+  - الارتفاع بيتاخد زي ما هو مرسوم. لو أرضية الرسمة على +100.000 مثلاً، نزّل المواسير بـ dZ.
+
 ### الجديد في الإصدار 6.4: استيراد الرسمات الصعبة
 
 - **الطبقات المقفولة** في AutoCAD بتفتح مقفولة هنا كمان: ظاهرة، ومابتتحددش ومابتتتبعش. فك القفل من Layers لما تحتاجها.
 - **الارتفاع المشترك** للرسمة هو الارتفاع اللي عليه أكتر العناصر. والخطوط اللي فوق بعض على ارتفاعات مختلفة (أدوار الرف) بتتقال لوحدها، مش «تكرار».
 - **أسماء الطبقات العربي** (مواسير، تانك، مبنى، جدار، منطقة، مسار...) بتاخد الدور المناسب تلقائي.
-- **المواسير المرسومة 3D** بتاخد ارتفاعها وميلها والأجزاء الرأسية من الرسمة لوحدها، في Centreline وTrace pipe وPipe by two edges وConvert والتعرّف التلقائي. الاختيار `Z from drawing` في الشريط اللي فوق، وشغال من الأول. الخط المرسوم على Z = 0 بياخد الـ CL اللي انت كاتبه.
-  - مواسير فوق بعض: كل كليك في نفس المكان بياخد الدور اللي بعده.
-  - لو الخط كمّل على ارتفاع تاني من غير ماسورة رأسية مرسومة، الماسورة بتقف عنده والرسالة بتقولك.
-  - الارتفاع بيتاخد زي ما هو مرسوم. لو أرضية الرسمة على +100.000 مثلاً، نزّل المواسير بـ dZ.
 
 ### الجديد في الإصدار 6.3: واجهة الاستوديو
 
@@ -260,15 +263,18 @@
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
 
+### New in v6.5: pipe heights from the drawing
+
+- **Pipes drawn in 3D** bring their own height, slope and risers: Centreline, Trace pipe, Pipe by two edges, Convert to pipe and Auto-detect read Z from the lines (`Z from drawing` in the options strip, on by default). A line at Z = 0 uses the typed CL. The message after each pipe says which one was used.
+  - Pipes above each other: every further click on the same place takes the next tier. Pipes that only cross in the plan are not joined; where a line goes on at another height without a riser the pipe stops and the message says so.
+  - The two edge lines of a pipe are taken as drawn at centre-line height. Heights are used as drawn: when grade is e.g. +100.000 in the drawing, move the pipes down with dZ.
+
 ### New in v6.4: difficult drawings
 
 - **Locked layers** of the DXF start locked: shown, not picked and not traced. Unlock them under Layers when you need them.
 - The **common elevation** of a drawing is the one most items have. Lines that lie over each other at different heights (rack tiers) are reported as such, no longer as duplicates. A polyline with a single point counts as zero length.
 - **Arabic layer names** (مواسير، تانك، مبنى، جدار، منطقة، مسار ...) get their role automatically.
 - Messages about a drawing disappear when another drawing is opened. Dark CAD colours are lifted to a contrast of 3:1.
-- **Pipes drawn in 3D** bring their own height, slope and risers: Centreline, Trace pipe, Pipe by two edges, Convert to pipe and Auto-detect read Z from the lines (`Z from drawing` in the options strip, on by default). A line at Z = 0 uses the typed CL. The message after each pipe says which one was used.
-  - Pipes above each other: every further click on the same place takes the next tier. Pipes that only cross in the plan are not joined; where a line goes on at another height without a riser the pipe stops and the message says so.
-  - The two edge lines of a pipe are taken as drawn at centre-line height. Heights are used as drawn: when grade is e.g. +100.000 in the drawing, move the pipes down with dZ.
 
 ### New in v6.3: the studio interface
 
