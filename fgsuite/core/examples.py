@@ -62,4 +62,5 @@ def well_bay_demo() -> Project:
         coverage=0.964, use_mapping_coverage=False, sensor_ldu=2.0e-6, logic_pfd=4.4e-4, final_ldu=1e-7,
         mitigation_eff=0.97, mitigation_basis="Evacuation - quarterly drills, 97 % observed success (ISA D.3)"))
     p.assumptions.append("Well bay wellheads idealised as 1 x 1 x 2.5 m blocks (ISA Annex D.1 simplification).")
+    p.d3d_settings["sensor_arch"] = "1oo1"  # as in the worked example of ISA-TR84.00.07
     return p

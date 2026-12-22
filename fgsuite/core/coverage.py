@@ -152,6 +152,11 @@ def opgd_sees(det: Detector, pts: np.ndarray, cloud_d: float, setpoint_lelm: flo
     return chord * cloud_conc_lel >= setpoint_lelm
 
 
+def beam_blocked(det: Detector, solids: Solids) -> bool:
+    """Something solid stands between the transmitter and the receiver of an open-path pair."""
+    return bool(solids.blocked(np.array([det.x, det.y, det.z], float), np.array([[det.x2, det.y2, det.z2]], float))[0])
+
+
 def detector_mask(project: Project, zone: Zone, det: Detector, hazard: str, pts: np.ndarray,
                   solids: Solids | None = None) -> np.ndarray:
     b = zone_basis(project, zone)
@@ -163,6 +168,8 @@ def detector_mask(project: Project, zone: Zone, det: Detector, hazard: str, pts:
     if hazard == "gas" and det.kind == "opgd":
         sp = ph.opgd_action_lelm if ph.basis() == "action" else ph.opgd_alarm_lelm
         conc = float(project.d3d_settings.get("cloud_conc_lel", 1.0))
+        if beam_blocked(det, solids if solids is not None else project_solids(project)):
+            return np.zeros(len(pts), bool)  # something solid stands in the beam: the pair is in fault, it detects nothing
         return opgd_sees(det, pts, b.gas_cloud_m, sp, conc)
     if hazard == "toxic" and det.kind == "toxic":
         return point_sees(det, pts, b.toxic_cloud_m)

@@ -26,7 +26,8 @@ class ProcessData:
     pressure: float = 10.0
     pressure_unit: str = "barg"  # barg | psig
     temp_c: float = 30.0
-    h2s_ppm: float = 0.0
+    h2s_ppm: float = 0.0  # concentration of the toxic component ``tox_gas``
+    tox_gas: str = "H2S"
     occupancy: str = "rare"
     ignition: str = "low"
     congestion: str = "low"
@@ -89,15 +90,19 @@ def _flag_suspects(project, win, rec_layers: dict):
     return n
 
 
-def _single_line_runs(project, od: float, nps: str) -> int:
-    """Pipes drawn as single centre lines on piping layers (layer name contains PIP / LINE / P&ID)."""
+def _single_line_runs(project, od: float, nps: str, roles: dict | None = None) -> int:
+    """Pipes drawn as single centre lines on piping layers: the role the engineer gave the layer, else its name."""
+    from .cad_convert import guess_role
+    roles = roles or {}
     st = CadSettings.from_dict(project.cad)
     idx = get_index(st.source)
     lines = idx.polylines(st.skip_layers, st.window, st.transform())
     lays = [l for l, m in zip(idx.layers, idx.mask(st.skip_layers, st.window)) if m]
     n = 0
     for lay, q in zip(lays, lines):
-        if not re.search(r"PIP|PROCESS|P&ID|PIPING", str(lay), re.I):
+        role = roles.get(lay) or guess_role(str(lay))
+        if re.search(r"VALVE|FITTING|SUPPORT", str(lay), re.I) or \
+                role != "piping" and not (role == "auto" and re.search(r"PIP|PROCESS|P&ID", str(lay), re.I)):
             continue
         for (xa, ya), (xb, yb) in zip(q[:-1], q[1:]):
             if math.hypot(xb - xa, yb - ya) < 0.5:
@@ -168,6 +173,66 @@ def _is_barrel(r, runs) -> bool:
     return False
 
 
+EQ_TYPE = {"tank": "Atmospheric storage tank", "column": "Column/tower/contactor", "pump": "Centrifugal pump",
+           "pump_skid": "Centrifugal pump", "compressor": "Compressor/expander", "turbine": "Compressor/expander",
+           "hex_st": "Shell & tube heat exchanger", "finfan": "Air-cooled heat exchanger",
+           "pig_launcher": "Pig launcher/receiver", "pig_receiver": "Pig launcher/receiver",
+           "manifold": "Piping manifold", "metering": "Piping manifold", "loading_arm": "Piping manifold",
+           **{k: "Pressure vessel/reactor" for k in ("vessel_v", "drum_h", "separator", "bullet", "sphere_tank",
+                                                     "reactor", "skid", "box", "poly_solid")}}
+
+
+def _equipment_from(items, roles: dict, proc: ProcessData) -> list:
+    """[(Equipment, item)] of the drawn / recognised items that hold the process fluid. Buildings, structures and shapes
+    on layers without a role are no hazard sources."""
+    out = []
+    for it in items:
+        role, key = roles.get(it.layer, "auto"), it.asset if it.kind == "asset" else ""
+        if it.kind in ("pipe", "run", "valve") or not it.include:
+            continue
+        if it.kind != "asset":
+            if not (it.cls in ("vessel", "equipment") and (role == "equipment" or it.cls == "vessel" or not it.layer)):
+                continue
+            key = it.rec_type or {"sphere": "sphere_tank", "vcyl": "tank" if it.r >= 1.5 else "vessel_v"}.get(it.kind, "box")
+        if key not in EQ_TYPE:
+            continue
+        P = it.footprint()
+        xs, ys = [q[0] for q in P], [q[1] for q in P]
+        z0, z1 = it.zrange()
+        tank = key == "tank"
+        out.append((Equipment(
+            tag=it.name or it.id, eq_type=EQ_TYPE[key], fluid=proc.fluid, pressure_psig=0.0 if tank else round(proc.psig, 1),
+            temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas, x=round(min(xs), 2), y=round(min(ys), 2),
+            length=round(max(xs) - min(xs), 2), width=round(max(ys) - min(ys), 2), elevation=round(z0, 2),
+            height=round(z1 - z0, 2), solid=False,
+            notes="auto from CAD: outline of the drawing" + (", type not known - check" if key in ("box", "poly_solid") else "")
+                  + (", atmospheric pressure assumed" if tank else "")), it))
+    box = lambda e: (e.x, e.y, e.x + e.length, e.y + e.width)  # noqa: E731
+    inside = lambda a, b: a[0] >= b[0] - .01 and a[1] >= b[1] - .01 and a[2] <= b[2] + .01 and a[3] <= b[3] + .01  # noqa: E731
+    return [(e, it) for i, (e, it) in enumerate(out)
+            if not any(j != i and inside(box(e), box(o)) and (j < i or not inside(box(o), box(e)))
+                       for j, (o, _i) in enumerate(out))]  # a detail inside an outline (motor on its skid) is part of it
+
+
+def _clusters(boxes: list, gap: float) -> list:
+    """Bounding boxes of the groups of boxes that are closer to each other than ``gap``."""
+    g = [tuple(b) for b in boxes]
+    again = True
+    while again:
+        again = False
+        for i in range(len(g)):
+            for j in range(i + 1, len(g)):
+                a, b = g[i], g[j]
+                if math.hypot(max(0, a[0] - b[2], b[0] - a[2]), max(0, a[1] - b[3], b[1] - a[3])) <= gap:
+                    g[i] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                    del g[j]
+                    again = True
+                    break
+            if again:
+                break
+    return g
+
+
 def levels_of(idx, st):
     """Heights of the lines of the plot window, None for a drawing that is flat at Z = 0."""
     from .cad_convert import _visible_ids
@@ -178,7 +243,9 @@ def levels_of(idx, st):
     return Levels(idx, st, _visible_ids(idx, skip, st.window), skip)
 
 
-def auto_from_cad(project, proc: ProcessData) -> AutoResult:
+def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = None, keep_pipes: bool = False) -> AutoResult:
+    """``items``: what was traced in the drawing or recognised in it (cad_convert.Item); ``roles``: layer -> role;
+    ``keep_pipes``: the pipe runs of the study came from the traced model, do not look for them again."""
     from . import model3d as M3
     from . import piping as PP
     res = AutoResult()
@@ -186,15 +253,18 @@ def auto_from_cad(project, proc: ProcessData) -> AutoResult:
     if not st.source:
         raise ValueError("No CAD drawing loaded.")
     doc = get_index(st.source).doc
-    rec = PP.recognise(doc, st)
-    M3.from_recognition(project, rec, levels=levels_of(get_index(st.source), st))
+    if keep_pipes:
+        rec = PP.recognise(doc, st) if not project.leak_sources else None
+    else:
+        rec = PP.recognise(doc, st)
+        M3.from_recognition(project, rec, levels=levels_of(get_index(st.source), st))
     detected = [x for x in project.pipe_runs if x.source.startswith("detected")]  # same order as rec.runs
-    layer_of = {pr.id: r.layer for r, pr in zip(rec.runs, detected)}
+    layer_of = {pr.id: r.layer for r, pr in zip(rec.runs if rec else [], detected)}
     win = _window_local(project)
-    res.runs_excluded = _flag_suspects(project, win, layer_of)
+    res.runs_excluded = 0 if keep_pipes else _flag_suspects(project, win, layer_of)
     if not any(r.include for r in project.pipe_runs):
         od = next((k for k, v in PP.NPS_OD.items() if v == proc.single_line_nps), 0.1143)
-        n = _single_line_runs(project, od, proc.single_line_nps)
+        n = _single_line_runs(project, od, proc.single_line_nps, roles)
         if n:
             res.single_line = True
             res.notes.append(f"No double-line pipes found: {n} single-line segments on piping layers were used with "
@@ -202,7 +272,7 @@ def auto_from_cad(project, proc: ProcessData) -> AutoResult:
     res.runs = sum(1 for r in project.pipe_runs if r.include)
     res.fittings = len(project.fittings)
     # leak-source proposals, only from included runs
-    inc = [r for r, pr in zip(rec.runs, detected) if pr.include]
+    inc = (rec.runs if keep_pipes else [r for r, pr in zip(rec.runs, detected) if pr.include]) if rec else []
     cands = PP.leak_candidates(inc, rec.gaps, rec.circles) if inc else []
     zs = [r.z1 for r in project.pipe_runs if r.include]
     z_leak = round(sum(zs) / len(zs), 3) if zs else 1.0
@@ -216,65 +286,76 @@ def auto_from_cad(project, proc: ProcessData) -> AutoResult:
                          "the map (tab 3).")
     # equipment from the piping (needed for hazard ranking): manifold + large-bore items (traps)
     inc_runs = [r for r in project.pipe_runs if r.include]
+    boxes = []
+    drawn = _equipment_from(items, roles or {}, proc)
+    if inc_runs or drawn:
+        project.equipment[:] = [e for e in project.equipment if not e.notes.startswith("auto from CAD")]
     if inc_runs:
         net0 = main_network(inc_runs)
         xs = [v for r in net0 for v in (r.x1, r.x2)]
         ys = [v for r in net0 for v in (r.y1, r.y2)]
+        boxes.append((min(xs), min(ys), max(xs), max(ys)))
         top = max(max(r.z1, r.z2) + r.od / 2 for r in net0)
-        project.equipment[:] = [e for e in project.equipment if not e.notes.startswith("auto from CAD")]
         project.equipment.append(Equipment(
             tag="PIPING", eq_type="Piping manifold", fluid=proc.fluid, pressure_psig=round(proc.psig, 1),
-            temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, x=min(xs), y=min(ys), length=max(xs) - min(xs) or 0.5,
-            width=max(ys) - min(ys) or 0.5, height=round(top, 2), solid=False,
+            temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas, x=min(xs), y=min(ys),
+            length=max(xs) - min(xs) or 0.5, width=max(ys) - min(ys) or 0.5, height=round(top, 2), solid=False,
             notes="auto from CAD: piping footprint (for hazard ranking; the pipes themselves are the obstructions)"))
         for r in inc_runs:
             if _is_barrel(r, inc_runs):
                 project.equipment.append(Equipment(
                     tag=f"TRAP-{len(project.equipment):02d}", eq_type="Pig launcher/receiver", fluid=proc.fluid,
-                    pressure_psig=round(proc.psig, 1), temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm,
+                    pressure_psig=round(proc.psig, 1), temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas,
                     x=min(r.x1, r.x2) - r.od / 2, y=min(r.y1, r.y2) - r.od / 2,
                     length=abs(r.x2 - r.x1) + r.od, width=abs(r.y2 - r.y1) + r.od,
                     elevation=max(0.0, r.z1 - r.od / 2), height=r.od,
                     notes=f"auto from CAD: large-bore run {r.nps} (pig trap / barrel?) - check type"))
-        res.equipment = sum(1 for e in project.equipment if e.notes.startswith("auto from CAD"))
-    # zones
-    if proc.create_zones and inc_runs and (proc.replace_zones or not project.zones):
-        buf = project.philosophy.graded_buffer_m
-        net = main_network(inc_runs)
-        pts = [(v, w) for r in net for v, w in ((r.x1, r.y1), (r.x2, r.y2))]
-        x0 = min(p[0] for p in pts) - buf
-        y0 = min(p[1] for p in pts) - buf
-        x1 = max(p[0] for p in pts) + buf
-        y1 = max(p[1] for p in pts) + buf
-        if win:
-            x0, y0, x1, y1 = max(x0, win[0]), max(y0, win[1]), min(x1, win[2]), min(y1, win[3])
-        r1 = lambda v: round(v, 1)  # noqa: E731
+    for e, _it in drawn:
+        project.equipment.append(e)
+        boxes.append((e.x, e.y, e.x + e.length, e.y + e.width))
+    res.equipment = sum(1 for e in project.equipment if e.notes.startswith("auto from CAD"))
+    # zones: one set per group of equipment (units further than 10 m apart are different zones)
+    if proc.create_zones and boxes and (proc.replace_zones or not project.zones):
         if proc.replace_zones:
             project.zones.clear()
             project.null_zones.clear()
-        fz = Zone(name="Fire Zone", description="auto from CAD", x0=r1(x0), y0=r1(y0), x1=r1(x1), y1=r1(y1),
-                  floor_z=0.0, ceiling_z=6.0, occupancy=proc.occupancy, ignition=proc.ignition,
-                  congestion=proc.congestion, hazards="fire", graded_mode="zone")
-        gz = Zone(name="Gas Zone", description="auto from CAD", x0=fz.x0, y0=fz.y0, x1=fz.x1, y1=fz.y1, floor_z=0.0,
-                  ceiling_z=6.0, occupancy=proc.occupancy, ignition=proc.ignition, congestion=proc.congestion,
-                  hazards="gas", graded_mode="zone")
-        project.zones += [fz, gz]
-        vf = ZR.fire_vertical(project, fz)
-        fz.floor_z, fz.ceiling_z = vf.z0, vf.z1
-        vg = ZR.gas_vertical(project, gz)
-        gz.floor_z, gz.ceiling_z = vg.z0, max(vg.z1, vg.z0 + 0.5)
+        buf = project.philosophy.graded_buffer_m
         fp = F.get(project, proc.fluid)
-        if fp and fp.toxic or proc.h2s_ppm >= 100:
-            tz = Zone(name="Toxic Zone", description="auto from CAD", x0=fz.x0, y0=fz.y0, x1=fz.x1, y1=fz.y1,
-                      floor_z=gz.floor_z, ceiling_z=gz.ceiling_z, occupancy=proc.occupancy, ignition=proc.ignition,
-                      congestion=proc.congestion, hazards="toxic", graded_mode="zone")
-            project.zones.append(tz)
-        for e in project.equipment:
-            if e.notes.startswith("auto from CAD"):
-                e.zone_id = fz.id
+        for k, (x0, y0, x1, y1) in enumerate(_clusters(boxes, 10.0)):
+            full = sum((b[2] - b[0] + 2 * buf) * (b[3] - b[1] + 2 * buf) for b in boxes if x0 <= b[0] and b[2] <= x1 and y0 <= b[1] and b[3] <= y1)
+            mode = "zone" if full >= 0.5 * (x1 - x0 + 2 * buf) * (y1 - y0 + 2 * buf) else "equipment"  # EGPC 8.2.2.1
+            _zones_around(project, proc, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), win, f" {k + 1}" if k else "",
+                          bool(fp and fp.toxic or proc.h2s_ppm >= 100), res, mode)
         res.zones = [z.name for z in project.zones if z.description == "auto from CAD"]
-        res.notes.append(vf.why_en)
-        res.notes.append(vg.why_en)
     elif project.zones and proc.create_zones:
         res.notes.append("Zones already exist and were kept (tick 'replace' to rebuild them from the drawing).")
     return res
+
+
+def _zones_around(project, proc, box, win, suffix, toxic, res, mode):
+    x0, y0, x1, y1 = box
+    if win:
+        x0, y0, x1, y1 = max(x0, win[0]), max(y0, win[1]), min(x1, win[2]), min(y1, win[3])
+    if x1 - x0 < 0.5 or y1 - y0 < 0.5:
+        return
+    r1 = lambda v: round(v, 1)  # noqa: E731
+
+    def zone(name, hazard):
+        return Zone(name=name + suffix, description="auto from CAD", x0=r1(x0), y0=r1(y0), x1=r1(x1), y1=r1(y1), floor_z=0.0,
+                    ceiling_z=6.0, occupancy=proc.occupancy, ignition=proc.ignition, congestion=proc.congestion,
+                    hazards=hazard, graded_mode=mode)
+    fz, gz = zone("Fire Zone", "fire"), zone("Gas Zone", "gas")
+    for e in project.equipment:
+        if e.notes.startswith("auto from CAD") and x0 <= e.x + e.length / 2 <= x1 and y0 <= e.y + e.width / 2 <= y1:
+            e.zone_id = fz.id
+    project.zones += [fz, gz]
+    vf, vg = ZR.fire_vertical(project, fz), ZR.gas_vertical(project, gz)
+    fz.floor_z, fz.ceiling_z = vf.z0, vf.z1
+    gz.floor_z, gz.ceiling_z = vg.z0, max(vg.z1, vg.z0 + 0.5)
+    if toxic:
+        tz = zone("Toxic Zone", "toxic")
+        tz.floor_z, tz.ceiling_z = gz.floor_z, gz.ceiling_z
+        project.zones.append(tz)
+    for why in (vf.why_en, vg.why_en):
+        if why not in res.notes:
+            res.notes.append(why)

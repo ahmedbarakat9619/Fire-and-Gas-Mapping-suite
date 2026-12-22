@@ -179,7 +179,7 @@ class Study:
 
     def coverage_all(self) -> dict:
         from ..core import placement as PL
-        from ..core.coverage import achieved, compute, zone_detectors_for
+        from ..core.coverage import achieved, beam_blocked, compute, zone_detectors_for
         from ..core.occlusion import project_solids
         from ..core.ranking import rank_zone
         from ..core.report import verdict
@@ -197,8 +197,7 @@ class Study:
                        "achieved": None, "cov1": None, "cov2": None, "verdict": "-", "gap": None}
                 if n:
                     cr = compute(p, z, hz)
-                    row["blocked"] = [q.tag for q in zone_detectors_for(p, z, hz) if q.kind == "opgd" and
-                                      solids.blocked(np.array([q.x, q.y, q.z], float), np.array([[q.x2, q.y2, q.z2]], float))[0]]
+                    row["blocked"] = [q.tag for q in zone_detectors_for(p, z, hz) if q.kind == "opgd" and beam_blocked(q, solids)]
                     if cr.n_points:
                         v = achieved(p, cr)
                         row.update(achieved=_r(v), cov1=_r(cr.cov_1oon), cov2=_r(cr.cov_2oon), verdict=verdict(v, r.target, r.min_acceptable),
@@ -236,6 +235,8 @@ class Study:
     def _template(self, z, hz, model="", height=None) -> Detector:
         from ..core import placement as PL
         kind = PL.KIND[hz]
+        if (R.GAS_DETECTOR_LIBRARY.get(model) or {}).get("kind") == "opgd":
+            model = ""  # the single positions are point detectors; beams are added next to them when allowed
         t = Detector(kind=kind, model=model or PL.best_model(self.p, z, hz), zone_id=z.id,
                      z=float(height) if height not in (None, "") else PL.mount_height(self.p, z, hz)[0])
         lib = R.FLAME_DETECTOR_LIBRARY.get(t.model)
@@ -282,7 +283,7 @@ class Study:
         def prog(v):
             self.progress[key] = v
         new, hist = optimise(p, z, hz, tmpl, float(d.get("target", 0.9)), int(d.get("k", 2)), int(d.get("n", 10)),
-                             float(d.get("spacing") or self._spacing(z, hz)), progress=prog, beams=bool(d.get("beams")))
+                             float(d.get("spacing") or self._spacing(z, hz)), progress=prog, beams=d.get("beams") or False)
         self.progress[key] = 100
         return {"new": [asdict(x) for x in new], "history": [[n, _r(c)] for n, c in hist]}
 
@@ -391,6 +392,44 @@ class Study:
         p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess), "last": now}
         self.dirty = True
         return n
+
+    def auto_cad(self, sess, d: dict) -> dict:
+        """Zones, equipment, obstacles and leak sources from the open drawing: the model the engineer traced when there
+        is one, else what the program recognises in the drawing."""
+        import copy
+
+        from ..core import cad_convert as K
+        from ..core import cad_study as CS
+        p, proc = self.p, CS.ProcessData(**{k: v for k, v in d.items() if k in CS.ProcessData.__dataclass_fields__})
+        mine = [i for i in sess.items if i.include and not i.candidate and i.kind not in K.REF_KINDS]
+        if mine:
+            self.from_drawing(sess, {"leaks": True})
+            items, model = mine, sess
+        else:
+            model = copy.deepcopy(sess)
+            K.recognise(model)
+            items = [i for i in model.items if i.include]
+        pipes = bool(mine) and any(r.source == "drawing" for r in p.pipe_runs)
+        r = CS.auto_from_cad(p, proc, items, sess.roles, keep_pipes=pipes)
+        if not (r.equipment or r.runs):
+            raise ValueError("No pipes or equipment were found in the drawing. Give the layers a role (piping / equipment) in the "
+                             "Drawing workspace, or trace the equipment there, then try again.")
+        if not mine:  # what stands in the way of the detectors, with its real shape
+            p.obstacles = [o for o in p.obstacles if not o.name.startswith("[auto] ")]
+            by, kids = K._family(model)
+            eq = [e for e in p.equipment if e.notes.startswith("auto from CAD: outline")]
+            for it in items:
+                if it.kind in ("pipe", "run", "valve") or it.cls == "structure" or model.roles.get(it.layer, "auto") == "auto":
+                    continue
+                F = it.footprint()
+                x0, y0, x1, y1 = min(q[0] for q in F), min(q[1] for q in F), max(q[0] for q in F), max(q[1] for q in F)
+                if it.cls == "building" and any(x0 <= e.x + e.length / 2 <= x1 and y0 <= e.y + e.width / 2 <= y1 for e in eq):
+                    continue  # a wall or bund drawn around equipment, not a closed block
+                for o in obstacles_of(it, by, kids, model.options()):
+                    o.name = o.name.replace("[drw] ", "[auto] ", 1)
+                    p.obstacles.append(o)
+        self.dirty = True
+        return asdict(r)
 
     def drawing_link(self) -> dict:
         """Is the study still the same as the drawing it was filled from, and the Detect3D results still valid?"""
@@ -631,19 +670,11 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             st.dirty = True
             return st.state()
         if path == "/study/effectiveness":
-            from ..core.coverage import achieved, compute
-            from ..core.effectiveness import evaluate
+            from ..core.effectiveness import case_coverage, evaluate, study_arch
             out = []
             for c in p.effectiveness:
-                cov = None
-                z = p.zone(c.zone_id)
-                if z is not None and c.use_mapping_coverage:
-                    hz_res = [x for x in p.d3d_results if x.zone_id == z.id and x.hazard == c.hazard]
-                    if hz_res:
-                        cov = hz_res[0].cov_2plus if p.philosophy.target_voting().startswith("2") else hz_res[0].one_oo_n()
-                    else:
-                        cov = achieved(p, compute(p, z, c.hazard))
-                er = evaluate(c, cov, d.get("arch", "1oo1"))
+                cov = case_coverage(p, c)
+                er = evaluate(c, cov, d.get("arch") or study_arch(p))
                 out.append({"id": c.id, **{k: (v if not isinstance(v, float) else float(f"{v:.6g}"))
                                            for k, v in asdict(er).items()}})
             from ..core.coverage import scenario_coverage
@@ -764,16 +795,12 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
         if path == "/study/drawing_link":
             return st.drawing_link()
         if path == "/study/auto_cad":
-            from ..core import cad_study as CS
             if drawing_state is None or drawing_state.s is None:
                 raise ValueError("Open the drawing in the Drawing workspace first (it gives the study its DXF, units, "
                                  "window and origin).")
             if not p.cad:
                 p.cad = dict(drawing_state.s.settings)
-            pd = CS.ProcessData(**{k: v for k, v in d.items() if k in CS.ProcessData.__dataclass_fields__})
-            r = CS.auto_from_cad(p, pd)
-            st.dirty = True
-            return {"auto": asdict(r), **st.state()}
+            return {"auto": st.auto_cad(drawing_state.s, d), **st.state()}
         if path == "/study/pick":  # native dialog helper for the page
             kind = d.get("kind", "open")
             flt = [tuple(x) for x in d.get("filters", [])] or None

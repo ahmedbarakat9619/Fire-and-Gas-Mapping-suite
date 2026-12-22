@@ -40,6 +40,28 @@ class EffResult:
     notes: list
 
 
+def study_arch(project) -> str:
+    """Architecture of the sensors: chosen in the study, otherwise from the voting the coverage is measured on.
+    A target met by two detectors (2ooN) needs both of them to work: 2oo2."""
+    a = project.d3d_settings.get("sensor_arch")
+    return a if a in ARCH else "2oo2" if project.philosophy.two_oo_n() else "1oo1"
+
+
+def case_coverage(project, case, known: dict | None = None) -> float | None:
+    """Detector coverage of a case: the last Detect3D result of the zone hazard if there is one, otherwise the coverage of
+    this suite (``known``: values already calculated, {"zone|hazard": {"achieved": v}}). None: the typed value is used."""
+    z = project.zone(case.zone_id)
+    if z is None or not case.use_mapping_coverage:
+        return None
+    d3 = [x for x in project.d3d_results if x.zone_id == z.id and x.hazard == case.hazard]
+    if d3:
+        return d3[-1].cov_2plus if project.philosophy.two_oo_n() else d3[-1].one_oo_n()
+    if known is not None:
+        return (known.get(f"{z.id}|{case.hazard}") or {}).get("achieved")
+    from .coverage import achieved, compute
+    return achieved(project, compute(project, z, case.hazard))
+
+
 def evaluate(case, coverage: float | None = None, sensor_arch: str = "1oo1") -> EffResult:
     cov = coverage if (coverage is not None and case.use_mapping_coverage) else case.coverage
     ps = pfd(case.sensor_ldu, case.sensor_ti_h, sensor_arch)

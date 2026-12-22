@@ -1,4 +1,6 @@
 # JavaScript of the unified app (core + components + workspaces). Assembled into app_page.APP_PAGE.
+from .app_layout import LAYOUT_JS
+from .app_study import STUDY_JS
 from .app_ws import WS_JS
 
 CORE_JS = r"""
@@ -15,13 +17,13 @@ const uid=()=>Math.random().toString(16).slice(2,10);
 const GRADE_COL={'A*':'#c92a2a','A':'#e8590c','B':'#f08c00','C':'#2f9e44','N/A':'#868e96'};
 const VERD_COL={PASS:'#2b8a3e',MARGINAL:'#e67700',FAIL:'#d6336c'};
 const VERD_AR={PASS:'مقبول',MARGINAL:'حدّي',FAIL:'غير مقبول'};
-const HZ=['fire','gas','toxic'], HZ_L={fire:['Fire','حريق'],gas:['Flammable gas','غاز قابل للاشتعال'],toxic:['Toxic (H2S)','غاز سام H2S']};
+const HZ=['fire','gas','toxic'], HZ_L={fire:['Fire','حريق'],gas:['Flammable gas','غاز قابل للاشتعال'],toxic:['Toxic gas','غاز سام']};
 const hzL=h=>L(...HZ_L[h]);
 let P=null, D={}, REF={}, PATH='', DIRTY=false, WS='home', UNDO=[], REDO=[], saveT=null, inflight=null;
 
 // ---------------------------------------------------------------- i18n / theme
 function applyLang(){ document.documentElement.lang=LANG; document.documentElement.dir=LANG==='ar'?'rtl':'ltr'; $('langlbl').textContent=LANG==='ar'?'EN':'ع';
-  document.querySelectorAll('[data-t]').forEach(e=>{const [en,ar]=e.dataset.t.split('|');e.textContent=L(en,ar)}); buildRail(); render()}
+  document.querySelectorAll('[data-t]').forEach(e=>{const [en,ar]=e.dataset.t.split('|');e.textContent=L(en,ar)}); render()}
 function toggleLang(){ LANG=LANG==='ar'?'en':'ar'; try{localStorage.setItem('fg_lang',LANG)}catch(e){} applyLang()}
 function toggleTheme(){ THEME=THEME==='dark'?'light':'dark'; try{localStorage.setItem('fg_theme',THEME)}catch(e){} document.documentElement.dataset.theme=THEME; render()}
 function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
@@ -30,17 +32,17 @@ function css(v){return getComputedStyle(document.documentElement).getPropertyVal
 let busyN=0; function busy(on){busyN+=on?1:-1;$('busy').style.display=busyN>0?'block':'none'}
 async function api(path,body,quiet){ busy(true); try{ const r=await fetch(path,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
     const j=await r.json(); if(!r.ok||j.error){ if(!quiet) toast((j.error||'Error')+(j.trace?'\n'+j.trace.split('\n').slice(-3).join('\n'):''),'err'); throw j} return j } finally{busy(false)} }
-function toast(t,kind){ const e=document.createElement('div'); e.className='toast '+(kind||''); e.textContent=t; $('toasts').appendChild(e); setTimeout(()=>e.remove(),kind==='err'?9000:3800)}
+function toast(t,kind){ const e=document.createElement('div'); e.className='toast '+(kind||''); e.textContent=t; const h=$('toasts'); while(h.querySelectorAll('.toast:not(.ask):not(.err)').length>1) h.querySelector('.toast:not(.ask):not(.err)').remove(); h.appendChild(e); setTimeout(()=>e.remove(),kind==='err'?9000:3200)}
 function setStudy(j){ if(j.project){P=j.project} if(j.derived) D=j.derived; if(j.refs) REF=j.refs; if('path' in j) PATH=j.path; if('dirty' in j) DIRTY=j.dirty; header()}
 function header(){ $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'; $('ppath').textContent=PATH||L('not saved yet','لم يُحفظ بعد');
   const st=$('stale'); if(st) st.style.display=D&&D.drawing&&D.drawing.results_stale?'':'none';
-  const s=$('saved'); s.className=DIRTY?'dirty':''; s.textContent=DIRTY?L('● Unsaved changes','● تعديلات غير محفوظة'):L('✓ Saved','✓ محفوظ'); document.title=(DIRTY?'• ':'')+((P&&P.info.name)||'F&G Mapping Suite')}
+  buildRail(); stepBar(); const s=$('saved'); s.className=DIRTY?'dirty':''; s.textContent=DIRTY?L('● Unsaved','● غير محفوظ'):L('✓ Saved','✓ محفوظ'); document.title=(DIRTY?'• ':'')+((P&&P.info.name)||'F&G Mapping Suite')}
 
 // ---------------------------------------------------------------- undo + sync (the page owns the project)
 const snap=()=>JSON.stringify(P);
 function mark(){ UNDO.push(snap()); if(UNDO.length>150) UNDO.shift(); REDO=[]}
 function commit(opts){ opts=opts||{}; DIRTY=true; header(); clearTimeout(saveT); saveT=setTimeout(push,opts.now?0:350); if(opts.render!==false) refresh()}
-async function push(){ clearTimeout(saveT); const body={project:P}; try{ const j=await api('/study/project',body,true); D=j.derived; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
+async function push(){ clearTimeout(saveT); const body={project:P}; try{ const j=await api('/study/project',body,true); D=j.derived; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
 function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); P=JSON.parse(UNDO.pop()); commit({now:true}); render()}
 function redo(){ if(!REDO.length) return; UNDO.push(snap()); P=JSON.parse(REDO.pop()); commit({now:true}); render()}
 
@@ -50,13 +52,13 @@ let ASK=null; function ask(text,yes,no,input){ if(ASK) ASK(null); return new Pro
   for(const [n,v] of [[yes,1],[no,0]]){ const b=document.createElement('button'); b.className='btn sm'+(v?' pri':''); b.textContent=n; b.onclick=()=>done(i?(v?i.value.trim():null):!!v); r.appendChild(b)} e.appendChild(r); $('toasts').appendChild(e); document.addEventListener('keydown',key,true); (i||r.firstChild).focus()})}
 
 // ---------------------------------------------------------------- files
-async function newStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/new',{})); go('project'); toast(L('New study','دراسة جديدة'))}
-async function demoStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/demo',{})); render(); toast(L('Demo study loaded','تم تحميل مثال'))}
+async function newStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/new',{})); go('home')}
+async function demoStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/demo',{})); invalidate(); go('home'); toast(L('Demo study loaded','تم تحميل مثال'))}
 async function openStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return;
-  if(REF.native_dialogs){ const j=await api('/study/open',{}); if(j.cancelled) return; UNDO=[];REDO=[]; setStudy(j); render(); return toast(L('Opened ','تم فتح ')+PATH,'ok')}
+  if(REF.native_dialogs){ const j=await api('/study/open',{}); if(j.cancelled) return; UNDO=[];REDO=[]; setStudy(j); invalidate(); go('home'); return toast(L('Opened ','تم فتح ')+PATH,'ok')}
   $('fileup').click()}
 $('fileup').addEventListener('change',async e=>{ const f=e.target.files[0]; if(!f) return; const txt=await f.text(); e.target.value='';
-  try{ const pj=JSON.parse(txt); UNDO=[];REDO=[]; setStudy(await api('/study/upload',{project:pj})); render(); toast(L('Opened ','تم فتح ')+f.name,'ok')}catch(err){toast(L('Not a study file','الملف ليس ملف دراسة'),'err')}});
+  try{ const pj=JSON.parse(txt); UNDO=[];REDO=[]; setStudy(await api('/study/upload',{project:pj})); invalidate(); go('home'); toast(L('Opened ','تم فتح ')+f.name,'ok')}catch(err){toast(L('Not a study file','الملف ليس ملف دراسة'),'err')}});
 async function saveStudy(as){ await push(); const j=await api('/study/save',{as:!!as}); if(j.cancelled) return; setStudy(j); toast(L('Saved: ','تم الحفظ: ')+j.saved,'ok')}
 async function quitApp(){ if(DIRTY){ const a=await ask(L('Save the study before closing?','حفظ الدراسة قبل الإغلاق؟'),L('Save','حفظ'),L('Close without saving','إغلاق بدون حفظ')); if(a===null) return; if(a) await saveStudy()}
   try{ await push()}catch(e){} try{ await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'; HB&&clearInterval(HB)}
@@ -69,10 +71,10 @@ async function openFile(f){ const j=await api('/study/open_path',{path:decodeURI
 function modal(title,html,buttons,wide){ const v=$('veil'); v.innerHTML=`<div class="modal ${wide?'wide':''}"><header>${title}</header><div class="mb">${html}</div><footer></footer></div>`;
   const f=v.querySelector('footer'); return new Promise(res=>{ for(const [t,val,cls] of (buttons||[[L('Close','إغلاق'),null]])){ const b=document.createElement('button'); b.className='btn '+(cls||''); b.textContent=t; b.onclick=()=>{ const r=typeof val==='function'?val():val; if(r===false) return; close(); res(r)}; f.appendChild(b)}
     const close=()=>{v.classList.remove('on');v.innerHTML='';document.removeEventListener('keydown',kd)}; const kd=e=>{if(e.key==='Escape'){close();res(null)}}; document.addEventListener('keydown',kd); v.classList.add('on'); v.onclick=e=>{if(e.target===v){close();res(null)}};
-    const fi=v.querySelector('input,select'); if(fi) setTimeout(()=>fi.focus(),30)})}
+    const fi=v.querySelector('input,select'); if(fi) setTimeout(()=>fi.type!=='range'&&fi.focus(),30)})}
 function commands(){ const c=WSDEF.map(w=>[L('Go to: ','اذهب إلى: ')+L(w.en,w.ar),()=>go(w.id),w.key||'']);
   return c.concat([[L('Save','حفظ'),()=>saveStudy(),'Ctrl+S'],[L('Save as…','حفظ باسم…'),()=>saveStudy(true),''],[L('New study','دراسة جديدة'),newStudy,''],[L('Open study…','فتح دراسة…'),openStudy,'Ctrl+O'],[L('Load the demo study','تحميل مثال'),demoStudy,''],
-   [L('Calculate coverage','احسب التغطية'),()=>{go('layout');calcCov()},''],[L('Optimise detector layout','تحسين توزيع الكواشف'),()=>{go('layout');optimiseDlg()},''],[L('Add zone','إضافة منطقة'),()=>{go('plant');addRow('zones')},''],[L('Add equipment','إضافة معدة'),()=>{go('plant');addRow('equipment')},''],
+   [L('Calculate coverage','احسب التغطية'),()=>{go('layout');calcCov()},''],[L('Place the detectors automatically','وزّع الكواشف تلقائياً'),()=>{go('layout');autoLayout()},''],[L('Optimise one zone…','تحسين منطقة واحدة…'),()=>{go('layout');optimiseDlg()},''],[L('Add zone','إضافة منطقة'),()=>{go('plant');WSX.plant.setTool('zone')},''],[L('Add equipment','إضافة معدة'),()=>{go('plant');WSX.plant.setTool('equipment')},''],
    [L('Copy the drawing model into the study','نقل موديل الرسمة للدراسة'),()=>fromDrawing(),''],[L('Auto study from the drawing','دراسة تلقائية من الرسمة'),()=>autoCadDlg(),''],
    [L('Export Detect3D hand-over (xlsx)','تصدير ملف Detect3D'),()=>d3dExport('handover'),''],[L('Import Detect3D results','استيراد نتائج Detect3D'),()=>{go('d3d');d3dScan()},''],
    [L('Word report','تقرير Word'),()=>{go('report');reportWord()},''],[L('Toggle dark / light theme','تبديل المظهر'),toggleTheme,''],[L('العربية / English','العربية / English'),toggleLang,''],[L('Undo','تراجع'),undo,'Ctrl+Z'],[L('Redo','إعادة'),redo,'Ctrl+Y']])}
@@ -154,7 +156,7 @@ let CADBG=null; async function cadBackground(){ try{ const s=await api('/api/sta
 function drawCad(V){ if(!CADBG) return; const c=V.ctx; c.strokeStyle=THEME==='dark'?'#3a4452':'#c7ced6'; c.lineWidth=1; c.beginPath();
   for(const [li,f] of CADBG.polys){ c.moveTo(V.sx(f[0]),V.sy(f[1])); for(let i=2;i<f.length;i+=2) c.lineTo(V.sx(f[i]),V.sy(f[i+1]))} c.stroke()}
 function projBB(){ const xs=[],ys=[]; for(const z of P.zones){xs.push(z.x0,z.x1);ys.push(z.y0,z.y1)} for(const e of P.equipment){xs.push(e.x,e.x+e.length);ys.push(e.y,e.y+e.width)}
-  if(!xs.length&&CADBG&&CADBG.window){ for(const p of CADBG.window){xs.push(p[0]);ys.push(p[1])} } if(!xs.length) return [0,0,30,20]; return [Math.min(...xs)-2,Math.min(...ys)-2,Math.max(...xs)+2,Math.max(...ys)+2]}
+  if(!xs.length&&CADBG&&CADBG.window){ for(const p of CADBG.window){xs.push(p[0]);ys.push(p[1])} } if(!xs.length&&CADBG) for(const [,f] of CADBG.polys) for(let i=0;i<f.length;i+=2){ xs.push(f[i]); ys.push(f[i+1])} if(!xs.length) return [0,0,30,20]; if(xs.length>5000){ const m=a=>a.reduce((p,v)=>[Math.min(p[0],v),Math.max(p[1],v)],[1/0,-1/0]), X=m(xs), Y=m(ys); return [X[0]-2,Y[0]-2,X[1]+2,Y[1]+2]} return [Math.min(...xs)-2,Math.min(...ys)-2,Math.max(...xs)+2,Math.max(...ys)+2]}
 function form(obj,fields,onch){ // fields: [k,en,ar,type,opts]
   return fields.map(([k,en,ar,t,o])=>{ const v=obj[k]; const id='f_'+k+'_'+uid();
     if(t==='bool') return `<label class="chk"><input type="checkbox" data-fk="${k}" ${v?'checked':''}> ${L(en,ar)}</label>`;
@@ -165,4 +167,4 @@ function bindForm(host,obj,onch){ host.addEventListener('change',e=>{ const k=e.
   obj[k]=t.type==='checkbox'?t.checked:t.type==='number'?(t.value===''?null:+t.value):t.value; commit({render:false}); onch&&onch(k)})}
 """
 
-APP_JS = CORE_JS + WS_JS
+APP_JS = CORE_JS + WS_JS.replace("/*LAYOUT*/", LAYOUT_JS).replace("/*STUDY*/", STUDY_JS)

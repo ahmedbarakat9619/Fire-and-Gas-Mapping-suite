@@ -163,15 +163,24 @@ def _d3d(p: Project, add, ranks, stale):
         f"نتائج Detect3D لـ {len(have)} من {len(graded)} خطر", "import")
 
 
-def _eff(p: Project, add):
+def _eff(p: Project, add, cov=None):
     if not p.effectiveness:
         return add("info", "Optional: needed only when a risk reduction is claimed for the F&G system (EGPC §3 leaves it out)",
                    "اختياري: مطلوب بس لو هتحسب تقليل خطورة لنظام F&G (خارج نطاق EGPC §3)", "")
+    from .effectiveness import case_coverage, evaluate, study_arch
     for c in p.effectiveness:
         z = p.zone(c.zone_id)
+        en, ar = f"{z.name if z else '-'} / {HAZARD_EN.get(c.hazard, c.hazard)}", f"{z.name if z else '-'} / {HAZARD_AR.get(c.hazard, c.hazard)}"
+        cv = case_coverage(p, c, cov or {})
         rrf = c.unmitigated_freq / max(c.tolerable_freq, 1e-30)
-        add("warn" if rrf > 10 else "ok", f"{z.name if z else '-'} / {HAZARD_EN.get(c.hazard, c.hazard)}: needed RRF {rrf:.3g}" + (" - above 10: IEC 61511 applies" if rrf > 10 else ""),
-            f"{z.name if z else '-'} / {HAZARD_AR.get(c.hazard, c.hazard)}: ‏RRF المطلوب {rrf:.3g}" + (" — أعلى من 10: يطبق IEC 61511" if rrf > 10 else ""), "")
+        if cv is None and c.use_mapping_coverage:
+            add("info", f"{en}: needed RRF {rrf:.3g}", f"{ar}: ‏RRF المطلوب {rrf:.3g}", c.id)
+            continue
+        r = evaluate(c, cv, study_arch(p))
+        add("ok" if r.meets else "warn", f"{en}: risk reduction {r.rrf:.3g} of {rrf:.3g}" + ("" if r.meets else " - not enough: raise the coverage, the availability or the action, or add another layer"),
+            f"{ar}: تقليل الخطورة {r.rrf:.3g} من {rrf:.3g}" + ("" if r.meets else " — مش كفاية: زوّد التغطية أو الإتاحة أو الإجراء، أو ضيف طبقة حماية تانية"), c.id)
+        if rrf > 10:
+            add("warn", f"{en}: needed RRF above 10 - IEC 61511 applies", f"{ar}: ‏RRF المطلوب أعلى من 10 — يطبق IEC 61511", c.id)
 
 
 def _just(p: Project, add):
@@ -200,6 +209,8 @@ def _few(tags, n=4):
 def deliverables(p: Project) -> list[dict]:
     """The report parts of EGPC §9.2 and whether the study already has the content for them."""
     z, d = bool(p.zones), bool(p.detectors)
+    if z and p.equipment and not d:  # every hazard tolerable without an F&G system: "no detection needed" is the result
+        d = not any(r.grade != "N/A" for q in p.zones for r in rank_zone(p, q).values())
     ok = {"philosophy": True, "areas": z, "method": True, "targets": z and bool(p.equipment), "maps": z and d, "zones": z, "layout": d, "table": d,
           "assumptions": bool(p.assumptions), "software": True, "references": True}
     return [{"key": k, "en": en, "ar": ar, "ws": ws, "ok": ok[k]} for k, en, ar, ws in R.DELIVERABLES]
@@ -210,7 +221,7 @@ def guide(p: Project, cov: dict | None = None, stale: bool = False) -> dict:
     ranks = {z.id: rank_zone(p, z) for z in p.zones}
     steps, nxt = [], None
     run = {"project": lambda a: _basis(p, a), "plant": lambda a: _model(p, a), "ranking": lambda a: _risk(p, a, ranks),
-           "layout": lambda a: _coverage(p, a, ranks, cov), "d3d": lambda a: _d3d(p, a, ranks, stale), "eff": lambda a: _eff(p, a),
+           "layout": lambda a: _coverage(p, a, ranks, cov), "d3d": lambda a: _d3d(p, a, ranks, stale), "eff": lambda a: _eff(p, a, cov),
            "just": lambda a: _just(p, a), "report": lambda a: _report(p, a)}
     for sid, en, ar, sen, sar, ref in STEPS:
         items: list = []
@@ -230,4 +241,4 @@ def guide(p: Project, cov: dict | None = None, stale: bool = False) -> dict:
                 nxt = {"ws": s["id"], **it}
                 break
     part = [s["done"] for s in steps if s["done"] is not None]
-    return {"steps": steps, "next": nxt, "progress": round(sum(part) / max(len(part), 1), 3), "deliverables": deliverables(p)}
+    return {"steps": steps, "next": nxt, "progress": 0.0 if not (p.zones or p.equipment) else round(sum(part) / max(len(part), 1), 3), "deliverables": deliverables(p)}

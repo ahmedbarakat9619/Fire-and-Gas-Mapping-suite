@@ -71,10 +71,10 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
             y = zone.y0 + j * (zone.y1 - zone.y0) / (ny - 1)
             perim += [(zone.x0, y), (zone.x1, y)]
         for (x, y) in perim:
-            base = math.degrees(math.atan2(cy - y, cx - x))
+            base = round(math.degrees(math.atan2(cy - y, cx - x)))
             for dp in (-30, 0, 30):
                 for tilt in (-15, -30, -45):
-                    cands.append(replace(template, x=x, y=y, z=z, pan_deg=base + dp, tilt_deg=tilt))
+                    cands.append(replace(template, x=round(x, 2), y=round(y, 2), z=z, pan_deg=float((base + dp) % 360), tilt_deg=tilt))
     else:
         from .placement import mount_height
         heavy = "heavier" in mount_height(project, zone, hazard)[1]
@@ -98,14 +98,14 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
         if hazard == "gas" and beams:
             # points stay low for a heavy gas; a beam may also run at chest height, where it is clear of kerbs and vehicles
             up = [round(min(zone.floor_z + 1.5, zone.ceiling_z), 2)] if heavy and zone.ceiling_z - zone.floor_z > 2 else []
-            cands += _beams(project, zone, template, spacing, zs + up)
+            cands = ([] if beams == "only" else cands) + _beams(project, zone, template, spacing, zs + up)
     return cands
 
 
 def optimise(project: Project, zone: Zone, hazard: str, template: Detector, target: float,
              voting_k: int = 2, max_new: int = 20, spacing: float = 3.0, res: float | None = None,
-             progress=None, beams: bool = False) -> tuple[list, list]:
-    """Return (new_detectors, history[(n_added, coverage)])."""
+             progress=None, beams: bool | str = False) -> tuple[list, list]:
+    """Return (new_detectors, history[(n_added, coverage)]). ``beams``: open-path pairs next to the points (True) or "only"."""
     grid = build_grid(project, zone, res)
     g = grid.graded
     pts = grid.pts[g]
@@ -130,6 +130,21 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
 
     chosen, history = [], [(0, cov(counts))]
     used = np.zeros(len(cands), bool)
+    at = np.array([(c.x, c.y, c.z) for c in cands], float).reshape(-1, 3)
+    # two detectors on one spot are blinded by the same obstruction and are no independent vote
+    apart = min(3.0, max(zone.x1 - zone.x0, zone.y1 - zone.y0) / 6) if hazard == "fire" else 1.0
+
+    def close(d):  # one flame detector above the other counts as one spot, gas detectors at two heights do not
+        q = np.array([c.kind == d.kind for c in cands]) & (np.hypot(at[:, 0] - d.x, at[:, 1] - d.y) < apart)
+        if hazard != "fire":
+            q &= np.abs(at[:, 2] - d.z) < apart
+            if d.kind == "opgd":
+                q &= np.array([math.hypot(c.x2 - d.x2, c.y2 - d.y2) < apart for c in cands])
+        return q
+
+    if len(cands):
+        for d in project.detectors:
+            used |= close(d)
     for step in range(max_new):
         if cov(counts) >= target or len(cands) == 0:
             break
@@ -142,6 +157,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         if gains[best] <= 0:
             break
         used[best] = True
+        used |= close(cands[best])
         counts = counts + masks[best]
         chosen.append(cands[best])
         history.append((len(chosen), cov(counts)))
@@ -151,9 +167,9 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     existing = {d.tag for d in project.detectors}
     for c in chosen:
         k, pre = 1, "OP" if c.kind == "opgd" else prefix
-        while f"{pre}-{zone.name}-{k:02d}" in existing:
+        while f"{pre}-{k:03d}" in existing:
             k += 1
-        c.tag = f"{pre}-{zone.name}-{k:02d}"
+        c.tag = f"{pre}-{k:03d}"
         c.id = Detector().id
         c.zone_id = zone.id
         existing.add(c.tag)

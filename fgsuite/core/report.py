@@ -16,7 +16,7 @@ from .. import APP_NAME, __version__
 from . import refdata as R
 from .coverage import achieved, compute
 from .design_basis import all_decisions, zone_basis
-from .effectiveness import evaluate
+from .effectiveness import case_coverage, evaluate, study_arch
 from .model import Project
 from .plotting import save_layout, save_zone_map
 from .ranking import HAZARD_EN, HAZARDS, rank_equipment, rank_zone
@@ -364,14 +364,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         doc.add_heading("10. FGS Effectiveness (ISA-TR84.00.07 §4.6.9-4.6.11)", 1)
         for c in project.effectiveness:
             z = project.zone(c.zone_id)
-            cov = None
-            if z and c.use_mapping_coverage:
-                d3 = [x for x in project.d3d_results if x.zone_id == z.id and x.hazard == c.hazard]
-                if d3:
-                    cov = d3[-1].cov_2plus if ph.two_oo_n() else d3[-1].one_oo_n()
-                else:
-                    cov = achieved(project, compute(project, z, c.hazard))
-            er = evaluate(c, cov)
+            cov = case_coverage(project, c)
+            er = evaluate(c, cov, study_arch(project))
             doc.add_heading(f"{z.name if z else '-'} - {HAZARD_EN.get(c.hazard, c.hazard)}", 2)
             _table(doc, ["Parameter", "Value"], [
                 ("Function type", c.function_type),

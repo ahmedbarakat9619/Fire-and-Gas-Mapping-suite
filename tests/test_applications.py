@@ -116,3 +116,65 @@ def test_report_of_the_new_kinds_of_study(st, key):
     post(st, "/study/project", {"project": s["project"]})
     assert os.path.getsize(post(st, "/study/report/word", {"maps": True})["file"]) > 20000
     assert os.path.isfile(post(st, "/study/d3d/export", {"what": "handover"})["file"])
+
+
+def test_a_blocked_beam_detects_nothing_and_no_two_detectors_share_a_spot():
+    from fgsuite.core.coverage import compute
+    from fgsuite.core.model import Detector, Equipment, Project, Zone
+    from fgsuite.core.optimizer import optimise
+    p = Project()
+    z = Zone(name="Z", x0=0, y0=0, x1=30, y1=20, floor_z=0, ceiling_z=6, hazards="gas")
+    p.zones, p.equipment = [z], [Equipment(tag="E", zone_id=z.id, x=12, y=8, length=6, width=4, height=3, pressure_psig=500)]
+    p.detectors = [Detector(tag="OP", kind="opgd", zone_id=z.id, x=0, y=10, z=1.5, x2=30, y2=10, z2=1.5)]
+    assert compute(p, z, "gas").f1 + compute(p, z, "gas").f2 == 0
+    p.detectors[0].z = p.detectors[0].z2 = 4.0
+    assert compute(p, z, "gas").f1 > 0
+    p.detectors = []
+    for _ in range(3):  # one at a time, as "best next detector" does
+        new, _h = optimise(p, z, "gas", Detector(kind="point_gas", z=1.5), 1.0, 2, 1, 2.5)
+        p.detectors += new
+    at = [(d.x, d.y, d.z) for d in p.detectors]
+    assert len(at) == 3 and len(set(at)) == 3
+    new, _h = optimise(p, z, "gas", Detector(kind="point_gas", z=1.5), 1.0, 2, 1, 2.5, beams="only")
+    assert new[0].kind == "opgd"
+
+
+def test_effectiveness_case_that_misses_its_risk_reduction_is_a_finding():
+    from fgsuite.core import applications as APP
+    from fgsuite.core.model import EffectivenessCase
+    from fgsuite.core.workflow import guide
+    p = APP.build("compressor", {})
+    z = p.zones[0]
+    p.effectiveness = [EffectivenessCase(zone_id=z.id, hazard="fire", function_type="mitigative", unmitigated_freq=1e-3, tolerable_freq=2e-4)]
+    st = next(s for s in guide(p, {f"{z.id}|fire": {"achieved": .8, "verdict": "PASS", "target": .8}})["steps"] if s["id"] == "eff")
+    assert st["state"] == "warn" and "not enough" in st["items"][0]["en"]
+    st = next(s for s in guide(p, {f"{z.id}|fire": {"achieved": .97, "verdict": "PASS", "target": .9}})["steps"] if s["id"] == "eff")
+    assert st["state"] == "ok"
+
+
+def test_auto_study_from_a_drawing_with_single_line_pipe_tank_and_pump(tmp_path):
+    import ezdxf
+
+    from fgsuite.core import cad_convert as K
+    from fgsuite.core.ranking import rank_zone
+    from fgsuite.web.study import Study
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = 6
+    m = doc.modelspace()
+    m.add_line((10, 12), (30, 12), dxfattribs={"layer": "GAS_PIPING"})
+    m.add_circle((14, 4), 2.5, dxfattribs={"layer": "TANKS_EQUIPMENT"})
+    m.add_lwpolyline([(20, 3), (24, 3), (24, 5), (20, 5)], close=True, dxfattribs={"layer": "TANKS_EQUIPMENT"})
+    m.add_lwpolyline([(90, 3), (94, 3), (94, 5), (90, 5)], close=True, dxfattribs={"layer": "TANKS_EQUIPMENT"})
+    doc.saveas(tmp_path / "p.dxf")
+    s, st = K.open_drawing(str(tmp_path / "p.dxf")), Study(str(tmp_path))
+    st.p.cad = dict(s.settings)
+    r = st.auto_cad(s, {"fluid": "Ammonia", "pressure": 10, "tox_gas": "NH3", "h2s_ppm": 1e6, "create_zones": True, "replace_zones": True})
+    p = st.p
+    assert r["equipment"] == 4 and r["runs"] == 1 and len(p.obstacles) == 3
+    assert [z.hazards for z in p.zones] == ["fire", "gas", "toxic"] * 2  # the far unit is a zone of its own
+    assert {e.eq_type for e in p.equipment} >= {"Atmospheric storage tank", "Piping manifold"}
+    assert all(e.tox_gas == "NH3" and e.zone_id for e in p.equipment)
+    assert rank_zone(p, p.zones[2])["toxic"].grade != "N/A"
+    n = len(p.equipment), len(p.obstacles)
+    st.auto_cad(s, {"fluid": "Ammonia", "create_zones": True, "replace_zones": True})
+    assert (len(p.equipment), len(p.obstacles)) == n  # a second run replaces, it does not add
