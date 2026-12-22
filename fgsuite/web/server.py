@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 from ..core import cad_convert as K
 from .page import PAGE
 from .app_page import APP_PAGE
+from . import geo_api as GA
 from . import study as SY
 
 
@@ -46,24 +47,27 @@ class State:
 
     # ------------------------------------------------------------------ trace graphs (cached)
     def trace_graph(self, build=True, purpose="faces"):
-        """faces: for "pick inside" (no annotation / piping); snap: every visible line (walk, pipes, chains)."""
+        """faces: for "pick inside" (no annotation / piping); snap: every visible line (walk, pipes, chains);
+        path: the same with the small gaps closed (magnetic outline)."""
         s = self.s
         df = s.d()
-        key = K.trace_key(s, df.trace_snap, df.trace_gap, purpose)
+        key = K.trace_key(s, df.trace_snap, df.trace_gap, "snap" if purpose == "path" else purpose)
         g = self.graphs.get(purpose)
         if g and g[0] == key:
             return g[1]
         if not build:
             return None
         t = time.time()
-        gr = K.build_trace_graph(s, df.trace_snap, df.trace_gap, purpose)
+        gr = (self.trace_graph(purpose="snap").with_gaps_closed() if purpose == "path" else
+              K.build_trace_graph(s, df.trace_snap, df.trace_gap, purpose))
         self.graphs[purpose] = (key, gr, round(time.time() - t, 3))
         return gr
 
     def graph_info(self):
         g = self.trace_graph()
         self.trace_graph(purpose="snap")
-        return {"stats": g.stats(), "build_s": round(self.graphs["faces"][2] + self.graphs["snap"][2], 3),
+        self.trace_graph(purpose="path")
+        return {"stats": g.stats(), "build_s": round(self.graphs["faces"][2] + self.graphs["snap"][2] + self.graphs["path"][2], 3),
                 "closures": g.closure_segments(), "snap": self.s.d().trace_snap, "gap": self.s.d().trace_gap,
                 "ignore_piping": self.s.d().trace_ignore_piping >= 0.5}
 
@@ -81,7 +85,7 @@ class State:
                 "info": s.info, "settings": s.settings, "roles": s.roles, "defaults": s.defaults,
                 "roles_all": K.ROLES, "role_help": K.ROLE_HELP, "units_all": list(K.C.UNITS),
                 "items": [self.item_json(it) for it in s.items], "leaks": [asdict(l) for l in s.leaks],
-                "zones": s.zones, "last_export": self.last_export, "classes": K.SURFACE_CLASSES, "modes": K.MODES,
+                "zones": s.zones, "bridges": s.bridges, "last_export": self.last_export, "classes": K.SURFACE_CLASSES, "modes": K.MODES,
                 "levels": s.levels, "scale": s.cad_settings().transform().scale, "locked": s.locked, "issues": K.all_issues(s),
                 "export_stale": bool(self.last_export) and self.export_sig != K.signature(s),
                 "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR, "kinds": K.KINDS, "kind_help": K.KIND_HELP,
@@ -172,6 +176,8 @@ def make_handler(st: State):
                 if u.path == "/api/mesh":
                     with st.lock:
                         return self._json(K.mesh_json(self._need()))
+                if u.path == "/api/registry":
+                    return self._json(GA.handle(st, u.path, {}))
                 if u.path == "/api/box":  # the rows of one item exactly as in the exported Excel
                     with st.lock:
                         s = self._need()
@@ -224,6 +230,8 @@ def make_handler(st: State):
                     return self._json({"snap": g.snap_point(float(d["x"]), float(d["y"]), float(d["r"]),
                                                             tuple(last) if last else None,
                                                             tuple(d.get("kinds") or K.SG.SNAP_KINDS)), "ready": True})
+                if u.path in GA.FAST:
+                    return self._json(GA.handle(st, u.path, json.loads(self._body() or b"{}")))
                 if u.path == "/api/shutdown":
                     with st.lock:
                         st.autosave()
@@ -246,6 +254,8 @@ def make_handler(st: State):
                         st.open(p)
                         return self._json(st.summary())
                     d = json.loads(self._body() or b"{}")
+                    if u.path in GA.ROUTES:
+                        return self._json(GA.handle(st, u.path, d))
                     if u.path == "/api/open":
                         p = d.get("path", "").strip().strip('"')
                         if not os.path.isfile(p):
@@ -324,10 +334,7 @@ def make_handler(st: State):
                         it = next((i for i in s.items if i.id == d["id"]), None)
                         if it is None or it.kind != "prism":
                             raise ValueError("Select one surface to split.")
-                        pieces = K.SG.split_polygon(it.pts, d["a"], d["b"])
-                        if not pieces:
-                            raise ValueError("The cut line does not cross this surface.")
-                        K.split_item(s, it, pieces)
+                        GA.EO.run(s, "split", [it.id], {"path": [d["a"], d["b"]]})
                     elif u.path == "/api/suggest":
                         res = K.suggest(s)
                         st.autosave()
@@ -349,6 +356,8 @@ def make_handler(st: State):
                             s.zones = d["zones"]
                         if "levels" in d:
                             s.levels = d["levels"]
+                        if "bridges" in d:
+                            s.bridges = [[float(v) for v in b] for b in d["bridges"]]
                         warn = K.resolve_relations(s)
                         st.autosave()
                         out = st.summary()
@@ -392,7 +401,7 @@ def make_handler(st: State):
     return H
 
 
-TOOL_VERSION = "6.0"
+TOOL_VERSION = "6.1"
 
 
 class _Server(ThreadingHTTPServer):

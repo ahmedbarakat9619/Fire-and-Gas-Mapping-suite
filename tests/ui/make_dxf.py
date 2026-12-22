@@ -11,7 +11,7 @@ import ezdxf
 OX, OY = 500000.0, 3300000.0
 
 
-def make(path):
+def make(path, extra=0):
     doc = ezdxf.new("R2018")
     doc.header["$INSUNITS"] = 4
     m = doc.modelspace()
@@ -31,6 +31,9 @@ def make(path):
     L((25, -3), (30, 28), "JUNK")
     m.add_text("TOS EL +3.50", height=300, dxfattribs={"layer": "NOTES"}).set_placement(P(3.2, 5.5))
     m.add_text("UNIT 100", height=500, dxfattribs={"layer": "NOTES"}).set_placement(P(15, 10))
+    for i in range(extra):      # a dense field of short lines east of the building, for the speed checks
+        x, y = 40 + (i % 200) * 0.5, (i // 200) * 0.5
+        L((x, y), (x + 0.35, y + 0.2 * (i % 3)), "JUNK")
     doc.saveas(path)
 
 

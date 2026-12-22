@@ -115,6 +115,8 @@ def _selftest_new_features(out_dir: str):
     from .core import surface_graph as SGR
     from .core import numbers as _nm, occlusion as _oc  # noqa: F401
     from .web import page_3d as _p3, page_draw as _pd, page_js as _pj, page_ui as _pu, page_ws as _pw  # noqa: F401
+    from .core import edit_ops as _eo, geom_ops as _go, spatial as _sp, trace_ops as _to, type_registry as _tr  # noqa: F401
+    from .web import geo_api as _ga, page_cad as _pc, page_core as _pk  # noqa: F401
     d2 = ezdxf.new("R2018")
     d2.header["$INSUNITS"] = 4
     m2 = d2.modelspace()

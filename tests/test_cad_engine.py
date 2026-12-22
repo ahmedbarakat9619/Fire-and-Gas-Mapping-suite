@@ -221,6 +221,14 @@ def test_shortest_path_follows_the_lines():
     assert T.shortest_path(g, (0, 5), (50, 50), .1) is None
 
 
+def test_path_goes_over_closed_gaps():
+    g = SG.PlanarGraph([[0, 0, 8, 0], [8.04, 0, 20, 0], [20, 0, 20, 12]], close_gaps=False)
+    assert T.shortest_path(g, (1, 0), (20, 6), .1) is None
+    n = len(g.edges)
+    p = T.shortest_path(g.with_gaps_closed(), (1, 0), (20, 6), .1)
+    assert p["pts"] == [[1, 0], [20, 0], [20, 6]] and len(g.edges) == n
+
+
 def test_path_search_has_a_time_guard():
     n = 120
     s = [[i, j, i + 1, j] for i in range(n) for j in range(n)] + [[i, j, i, j + 1] for i in range(n) for j in range(n)]
@@ -543,3 +551,15 @@ def test_twenty_thousand_entities_stay_fast(tmp_path):
     box = (time.perf_counter() - t) / 100 * 1000
     print(f"\n20 500 entities: pick {pick:.2f} ms, crossing window {box:.2f} ms")
     assert pick < 20 and box < 60          # generous for slow CI machines
+
+
+def test_convert_survives_degenerate_lines():
+    from fgsuite.core.type_registry import REGISTRY
+    geo = [{"pts": [(1, 1), (1, 1)], "closed": False}, {"pts": [(0, 0), (3, 0), (0, 0)], "closed": False},
+           {"pts": [(5, 5)] * 4, "closed": True}, {"circle": [8, 8, 0.0]}, {"circle": [8, 8, 1.0]}]
+    for t in REGISTRY.catalog():
+        REGISTRY.convert(t["key"], geo)
+    made, _ = REGISTRY.convert("surface", [geo[-1]])
+    assert len(made) == 1 and len(made[0].pts) == 48                     # a circle is a surface too
+    made, _ = REGISTRY.convert("ref", [geo[1]])
+    assert [list(p[:2]) for p in made[0].path][:2] == [[0, 0], [3, 0]]

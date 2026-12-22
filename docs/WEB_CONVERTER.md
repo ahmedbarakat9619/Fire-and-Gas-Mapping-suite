@@ -77,9 +77,29 @@
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
 
+### الجديد في الإصدار 6.1
+
+**الخط الذكي (`L`):** كليكات متتالية ومعاها كتابة الطول أو الزاوية. وأنت بترسم: `A` ضلع قوس (كرّرها لتغيير طريقة القوس: مماسي، بـ3 نقط، نصف قطر ثابت)، `L` ضلع مستقيم، `C` إقفال، `F` يقلب ناحية السُمك، `Backspace` يمسح آخر نقطة، `Enter` أو `Space` إنهاء. من الشريط اختار الناتج: جسم بسُمك، سطح مقفول، أو خط مساعد. القوس بيفضل قوس وتقدر تعدّله بعد الرسم. وفيه كمان أداة قوس (`A`)، خط مساعد، وعلامة نقطة.
+
+**التعديل:** Trim (`X`)، Extend (`Shift+X`)، Offset (`Y`)، Fillet (`U`)، Chamfer (`Shift+U`)، Break، Join (`J`)، Cut out (فتحة بأي شكل، بكامل الارتفاع أو بين منسوبين)، Door / window، Array (صفوف، على خط، حول مركز)، Align، Distribute، Subtract، Explode، Simplify. كل أمر بيوري الناتج قبل الكليك، وبيتراجع بـ`Ctrl+Z` واحدة.
+
+**المقابض:** اسحب الركن، منتصف الضلع (يضيف ركن، ومع `Alt` يزق الضلع كله)، منتصف القوس، المركز، أو اليد الدائرية للّف (`Shift` = كل 15°). كليك يمين على ركن أو ضلع: مسح، إضافة، إحداثي بالظبط، خط ↔ قوس.
+
+**التحديد:** من الشمال لليمين (أزرق) = اللي جوه بالكامل، والعكس (أخضر) = أي حاجة يلمسها. وكمان Lasso، مضلع، وخط Fence من خانة «by». `Tab` يبدّل بين العناصر اللي فوق بعض، والاسم بيظهر جنب الماوس. الفلتر بيفصل خطوط الرسمة عن المقترحات والعناصر المؤكدة.
+
+**تحويل خطوط الرسمة:** كليك على أي خط في الـ DXF (أو Connected / Similar / Layer / Block)، اختار يبقى إيه (سطح، حائط، حفرة، أسطوانة، ماسورة...)، وشوف الناتج قبل Convert.
+
+**التتبع:** Pick (`P`) فيه 3 طرق بـ`Tab`: المساحة اللي تحت الماوس، أقصر حلقة، أو الحد الخارجي، مع الاحتفاظ بالفتحات لو حبيت. الفجوات الأكبر من السماحية بتتعلّم بالمقاس، وكليك واحدة تقفلها (ملف الرسمة نفسه لا يتغير). Walk (`W`) بقى مغناطيسي: الخط الأخضر هو المسار اللي هيتاخد على خطوط الرسمة، وابعد عن الخطوط لو عايز ضلع حر.
+
+**Geometry doctor** (تبويب Checks): فجوات، نسخ مكررة، أضلاع صفرية، أركان زيادة، حدود متقاطعة، نقط Z شاذة. مع Show وإصلاح بكليك، وتراجع واحد عن الكل.
+
+**اختصارات اتغيرت عن 6.0:** `L` بقى الخط، ومسار الماسورة بقى `Q`.
+
+**السماحيات:** كلها في ملف واحد `fgsuite/core/tolerances.py`. نصف قطر الالتقاط (6 أو 8 أو 10 بكسل) من زر `…` في الشريط السفلي.
+
 ### الجديد في الإصدار 6
 
-**أدوات الرسم:** مضلع أو رسم حر (`G`)، مستطيل (`R`)، دائرة أو وعاء رأسي (`C`)، حائط (`B`)، حائط منحني، خزان أفقي (`H`)، سلالم، Pipe rack، مسار ماسورة (`L`)، منطقة (`Z`)، منطقة مستثناة، نقطة تسرب (`I`). وللتعديل: تحريك (`M`)، نسخ (`Shift+C`)، لف (`O`)، Mirror، Scale، Split (`S`)، ودمج الأسطح المتلامسة من قائمة الكليك اليمين.
+**أدوات الرسم:** مضلع أو رسم حر (`G`)، مستطيل (`R`)، دائرة أو وعاء رأسي (`C`)، حائط (`B`)، حائط منحني، خزان أفقي (`H`)، سلالم، Pipe rack، مسار ماسورة (`Q`)، منطقة (`Z`)، منطقة مستثناة، نقطة تسرب (`I`). وللتعديل: تحريك (`M`)، نسخ (`Shift+C`)، لف (`O`)، Mirror، Scale، Split (`S`)، ودمج الأسطح المتلامسة من قائمة الكليك اليمين.
 
 **كتابة الأرقام:** اكتب الطول والماوس في مكانه، و`Tab` ينقلك للخانة التالية. الوحدات مقبولة: `2500mm` و`2,5` و`8'6"` والأرقام العربية.
 
@@ -95,7 +115,7 @@
 
 **اختصارات اتغيرت عن 5.1:** `L` بقى مسار ماسورة (كان المنسوب، وبقى `N`)، و`B` حائط (كان المستطيل، وبقى `R`)، و`C` دائرة. `?` يعرض كل الاختصارات، و`Ctrl+K` كل الأوامر.
 
-**حساسية الماوس:** كلها بالبكسل على الشاشة، فلا تتأثر بالزوم ولا بوحدات الرسمة. مكانها سطر `TOL` في `fgsuite/web/page_draw.py`: snap 12، إمساك المقابض 9، الإقفال على نقطة البداية 10، زاوية polar ‏9، خطوط المحاذاة 7.
+**حساسية الماوس:** كلها بالبكسل على الشاشة، فلا تتأثر بالزوم ولا بوحدات الرسمة. مكانها `SCREEN` في `fgsuite/core/tolerances.py`: snap 12، إمساك المقابض 9، الإقفال على نقطة البداية 10، زاوية polar ‏9، خطوط المحاذاة 7.
 
 ### الحساسية (Trace tolerances)
 
@@ -173,9 +193,21 @@
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
 
+### New in v6.1
+
+- **Smart polyline `L`:** click or type length / angle. While drawing: `A` arc side (again = tangent, 3 points, fixed bulge), `L` straight, `C` close, `F` other side of the thickness, `Backspace` undo a point, `Enter` / `Space` finish. It makes a solid with thickness, a closed surface or a guide line. Arcs stay editable as arcs. Also: arc `A`, guide line, marker.
+- **Edit:** trim `X`, extend `Shift+X`, offset `Y`, fillet `U`, chamfer `Shift+U`, break, join `J`, cut out (any shape, full height or between two levels), door / window, arrays (grid, line, polar), align, distribute, subtract, explode, simplify. Each shows its result before the click and is one `Ctrl+Z`.
+- **Grips:** corners, side mid-points (`Alt` = push the side), arcs, centre, rotation handle (`Shift` = 15° steps), openings. Right-click a corner or side: delete, add, exact position, line ↔ arc.
+- **Selection:** left → right = inside (blue), right → left = touched (green), lasso, polygon, fence. `Tab` goes through overlapping items and names them at the cursor. The filter separates drawing lines, candidates and confirmed items; locked and hidden layers are left out.
+- **Convert:** click drawing lines (or take connected / similar / layer / block), choose what they become, check the preview, Convert.
+- **Tracing:** pick inside `P` has three policies (`Tab`): area under the cursor, shortest loop, outer envelope; openings can be kept. Gaps above the tolerance are marked with their size and bridged by one click (the drawing file is not changed). Walk edge `W` is magnetic.
+- **Geometry doctor** (Checks tab): gaps, duplicates, zero-length sides, redundant corners, crossing outlines, stray Z; one-click repairs, one undo step.
+- **Changed keys:** `L` is the polyline, pipe route is `Q`.
+- **Tolerances:** `fgsuite/core/tolerances.py`. Interfaces for other modules: [CAD_CONTRACT.md](CAD_CONTRACT.md).
+
 ### New in v6
 
-- **Draw:** polygon / freehand `G`, rectangle `R`, circle / vessel `C`, wall `B`, curved wall, horizontal drum `H`, stairs, pipe rack, pipe route `L`, zone `Z`, null zone, leak `I`. **Edit:** move `M`, copy `Shift+C`, rotate `O`, mirror, scale, split `S`, merge touching surfaces (right-click).
+- **Draw:** polygon / freehand `G`, rectangle `R`, circle / vessel `C`, wall `B`, curved wall, horizontal drum `H`, stairs, pipe rack, pipe route `Q`, zone `Z`, null zone, leak `I`. **Edit:** move `M`, copy `Shift+C`, rotate `O`, mirror, scale, split `S`, merge touching surfaces (right-click).
 - **Numbers:** type while drawing, `Tab` for the next field. `2500mm`, `2,5`, `8'6"` and Arabic digits are accepted.
 - **Levels:** choose the work level in the status bar, or draw on an object face in 3D. 3D handles move an item and change its top / base.
 - **Layers:** show, hide, solo, lock (a locked layer is shown but never snapped or traced).
@@ -183,7 +215,7 @@ valves & leaks → 3D check → export.
 - **Study link:** after the first "Import from drawing", later drawing changes are copied when you leave the Drawing workspace. Names, fluids and deletions made in the study are kept; the import button brings everything back. "Detect3D ⚠" appears when the model changed after the results were imported.
 - **Coverage:** sight lines are now blocked by the real shape, not its bounding box, so percentages can differ from v5. Clear "blocks the view" for open items such as fences.
 - **Changed keys:** `L` is pipe route (level is `N`), `B` is wall (rectangle is `R`), `C` is circle. `?` lists all keys, `Ctrl+K` all commands, `F3` snap, `F8` ortho, `F9` grid, `F10` polar.
-- **Mouse tolerances** are screen pixels, independent of zoom and drawing units: `TOL` in `fgsuite/web/page_draw.py` (snap 12, grips 9, close 10, polar 9, tracking 7).
+- **Mouse tolerances** are screen pixels, independent of zoom and drawing units: `SCREEN` in `fgsuite/core/tolerances.py` (snap 12, grips 9, close 10, polar 9, tracking 7).
 - **Not read:** 3D solids (ACIS), proxy objects, OLE / images and unbound XREFs. The file report names what was skipped.
 
 ### Editing after drawing (v5.1)

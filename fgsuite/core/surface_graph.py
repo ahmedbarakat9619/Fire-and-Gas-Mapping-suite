@@ -463,6 +463,17 @@ class PlanarGraph:
             self._close_gaps()
         self._faces()
 
+    def with_gaps_closed(self) -> "PlanarGraph":
+        """The same graph with the small gaps closed (much cheaper than building it again from the segments)."""
+        import copy
+        g = copy.copy(self)
+        for k in ("_egrid", "_eseg", "_comp", "_env"):
+            g.__dict__.pop(k, None)
+        if len(g.nodes) and g.gap > 0:
+            g._close_gaps()
+            g._faces()
+        return g
+
     # ------------------------------------------------------------------ build
     def _split(self, S, ids, keys):
         snap = self.snap

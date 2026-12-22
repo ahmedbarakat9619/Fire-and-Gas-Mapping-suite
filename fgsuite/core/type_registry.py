@@ -9,6 +9,7 @@ Geometry given to ``build`` (see ``cad_select.Selector.geometry``): ``{"pts": [(
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -61,6 +62,7 @@ class Registry:
             v = (params or {}).get(q["k"])
             if v is not None and v != "":
                 p[q["k"]] = v if q.get("t") in ("text",) or isinstance(q.get("t"), list) else float(v)
+        geoms = [{**g, "pts": GO.flatten(g["ctrl"], g.get("closed"))} if g.get("ctrl") else g for g in geoms]
         gs, msg, items = prepare(geoms, tol), [], []
         skipped = 0
         for g in gs:
@@ -71,9 +73,16 @@ class Registry:
             if kind not in t.accepts:
                 skipped += 1
                 continue
-            for it in t.build(g, p):
+            try:
+                made = t.build(g, p)
+            except ValueError as e:            # one line that cannot become this does not stop the others
+                if str(e) not in msg:
+                    msg.append(str(e))
+                continue
+            for it in made:
                 it.layer = it.layer or g.get("layer", "") or "(picked)"
                 it.src = "convert"
+                _keep_arcs(it, g)
                 items.append(it)
         if skipped:
             msg.append(f"{skipped} open line(s) left out: '{t.label}' needs a closed outline."
@@ -86,18 +95,37 @@ def prepare(geoms, tol=None) -> list:
     tol = WORLD["snap"] if tol is None else tol
     out, loose = [], {}
     for g in geoms:
-        if "circle" in g or g.get("closed"):
+        if "circle" in g:
+            if g["circle"][2] > tol:
+                out.append(g)
+        elif max(math.dist(g["pts"][0][:2], q[:2]) for q in g["pts"]) <= 1e-6:   # a point: nothing to build from
+            continue
+        elif g.get("closed"):
             out.append(g)
         else:
             loose.setdefault(g.get("layer", ""), []).append(g["pts"])
     for lay, ps in loose.items():
         for pts, closed in GO.join(ps, tol):
-            out.append({"pts": SG.simplify(pts) if closed else pts, "closed": closed, "layer": lay})
+            q = SG.simplify(pts) if closed else pts
+            if closed and len(q) < 3:             # a line drawn there and back: keep it as a line
+                q, closed = [pts[0], max(pts, key=lambda v: math.dist(v, pts[0]))], False
+            out.append({"pts": q, "closed": closed, "layer": lay})
     return out
 
 
 def _r(v):
     return round(float(v), 4)
+
+
+def _keep_arcs(it, g):
+    """An outline drawn with arcs stays editable as arcs when the shape is that outline."""
+    c = g.get("ctrl")
+    if not c or not GO.has_arcs(c) or it.kind not in ("prism", "ref") or it.holes or len(GO.flatten(c, g["closed"])) != \
+            len(it.pts if it.kind == "prism" else it.path):
+        return
+    if it.kind == "prism" and SG.area(GO.flatten(c, True)) < 0:
+        c = GO.reverse(c, True)
+    it.ctrl = [[_r(p[0]), _r(p[1]), round(float(p[2]), 7)] for p in c]
 
 
 def _pts(P):
@@ -106,7 +134,7 @@ def _pts(P):
 
 # ============================================================================ the basic types
 def _surface(g, p):
-    pts = SG.simplify(g["pts"])
+    pts = SH.circle_pts(*g["circle"], 48) if "circle" in g else SG.simplify(g["pts"])
     if len(pts) < 3 or abs(SG.area(pts)) < WORLD["area"]:
         return []
     return [Item(id="", kind="prism", cls=str(p["cls"]), name="", pts=_pts(GO.ccw(pts)), z0=_r(p["z0"]),

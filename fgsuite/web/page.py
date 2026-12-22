@@ -2,7 +2,12 @@
 # The page is assembled from Python string modules: this one (HTML + CSS), page_js.py (plan view, trace tools, tables),
 # page_3d.py (WebGL 3D view), page_ui.py (studio layout), page_draw.py (drawing engine: tools, snaps, typed numbers,
 # keyboard) and page_ws.py (status bar, palette, menus, layers, checks).
+import json
+
+from ..core.tolerances import LIMITS, SCREEN, WORLD
 from .page_3d import JS_3D
+from .page_cad import JS_CAD
+from .page_core import JS_CORE
 from .page_draw import JS_DRAW
 from .page_js import JS_MAIN
 from .page_ui import JS_UI
@@ -42,23 +47,24 @@ svg.i{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 #rail button:hover{background:var(--raised);color:var(--ink)}#rail button.on{background:var(--acc-s);color:var(--acc);border-color:var(--acc)}
 #rail .sep{width:32px;height:1px;background:var(--line);margin:4px 0;flex:none}
 #center{grid-row:3;grid-column:2;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
-#ctx{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;padding:5px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;height:40px;flex:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+/* a second row of options lies over the plan: the drawing must never move under the cursor */
+#ctxw{position:relative;height:40px;flex:none;z-index:8}#ctx{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;padding:5px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;min-height:40px}
 #ctx .t{font-weight:700;color:var(--acc);white-space:nowrap}#ctx label{display:flex;align-items:center;gap:5px;margin:0;color:var(--mute);white-space:nowrap;font-size:12px}
 #ctx select,#ctx input[type=text]{width:auto;padding:3px 6px}#ctx input[type=number]{width:70px;padding:3px 5px}#ctx .grow{flex:1}
-#ctx .grp{display:none;align-items:center;gap:10px;flex-wrap:nowrap;flex:none}#ctx .grp.on{display:flex}#ctx>*{flex:none}#ctx .grow{flex:1 1 0}#ctx button{white-space:nowrap}
+#ctx .grp{display:none;align-items:center;gap:4px 10px;flex-wrap:wrap}#ctx .grp.on{display:flex}#ctx>*{flex:0 1 auto}#ctx .grow{flex:1 1 0}#ctx button{white-space:nowrap}
 #main{position:relative;flex:1;min-height:0;display:flex;overflow:hidden}
 .vw{position:relative;min-width:0;flex:1;overflow:hidden;background:var(--cv)}#v3{display:none;border-left:1px solid var(--line)}
 canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
 #cv{cursor:grab}#gl{cursor:grab}
 .ovl{position:absolute;z-index:3;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--sh)}
-#guide{top:10px;left:10px;padding:5px 10px;font-size:12px;max-width:min(560px,80%)}
+#guide{top:calc(10px + var(--row2,0px));left:10px;padding:5px 10px;font-size:12px;max-width:min(560px,80%)}
 #status{bottom:10px;left:10px;padding:3px 9px;font:11.5px Consolas,monospace;color:var(--mute)}
 #zbar{bottom:10px;right:10px;display:flex;gap:2px;padding:3px;align-items:center}
 #zbar label{display:flex;align-items:center;gap:4px;margin:0 6px;color:var(--ink);font-size:12px}
 #v3bar{bottom:10px;left:50%;transform:translateX(-50%);display:flex;gap:2px;padding:3px}
 #v3bar button{border:0;background:none;padding:4px 10px;border-radius:5px;font-size:12px;color:var(--ink)}#v3bar button:hover{background:var(--raised)}
 #status:empty{display:none}#v3t{pointer-events:none;top:10px;left:10px;max-width:calc(100% - 150px);padding:4px 10px;font:11.5px Consolas,monospace;color:var(--mute)}
-#north{position:absolute;top:10px;right:12px;z-index:2;color:var(--mute);font:600 11px Consolas;text-align:center;pointer-events:none}
+#north{position:absolute;top:calc(10px + var(--row2,0px));right:12px;z-index:2;color:var(--mute);font:600 11px Consolas;text-align:center;pointer-events:none}
 #legend{display:none}
 #gz{position:absolute;right:8px;top:8px;left:auto;width:110px;height:110px;inset:8px 8px auto auto;pointer-events:none;z-index:2}
 #tip3{display:none;pointer-events:none;padding:3px 8px;font-size:11.5px;white-space:nowrap}
@@ -70,6 +76,7 @@ canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
 .props .pa{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.props .pa button{padding:3px 8px;font-size:12px}
 .props .tip{font-size:11px;color:var(--mute);margin-top:6px}
 #popup{position:absolute;display:none;z-index:7;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:9px;box-shadow:0 6px 20px rgba(0,0,0,.22);max-width:340px}
+#cvp{position:absolute;display:none;left:10px;top:calc(10px + var(--row2,0px));z-index:7;width:268px;background:var(--panel);border:1px solid var(--acc);border-radius:10px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.2);font-size:12px}#cvp .pg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}#cvp label{margin:0 0 1px;font-size:11px}#cvp .pa{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}#cvp .pa button{padding:3px 8px}
 #popup .t{font-weight:600;margin-bottom:4px}#popup button{margin:3px 3px 0 0}
 #bottom{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;min-height:0;height:250px;flex:none}
 #bottom.min{height:34px}#bottom.min .bulk,#bottom.min .tw{display:none}
@@ -131,7 +138,7 @@ a{color:var(--acc)}
 .keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;font-size:12.5px;margin:8px 0;max-height:62vh;overflow:auto}.keys h4,#sp_checks h4{margin:8px 0 5px}.keys div div{margin:3px 0}
 #sbar{grid-column:1/4;grid-row:4;display:flex;align-items:center;gap:9px;padding:0 10px;background:var(--panel);border-top:1px solid var(--line);font:11.5px Consolas,monospace;white-space:nowrap;overflow:hidden}#sbar .dim{color:var(--mute)}#sbar .grow{flex:1}#sbar .st{font-weight:700;color:var(--acc);min-width:56px}#sbar button{padding:1px 6px;font:10.5px "Segoe UI";color:var(--mute)}#sbar button.on{color:var(--acc)}#sbar button.w{color:var(--warn);font-weight:700}#sbar label{display:flex;gap:4px;align-items:center;margin:0;font-size:11px}#sbar select{padding:0 3px;width:auto;max-width:130px;font-size:11px}.bad2{color:var(--bad);font-weight:700}
 .ly{display:flex;align-items:center;gap:5px;padding:3px 8px;border-bottom:1px solid var(--line);font-size:12px}.ly.off .nm{opacity:.45}.ly i{width:10px;height:10px;border-radius:3px;flex:none}.ly .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ly .z{font:10.5px Consolas;color:var(--mute)}.ly .ib{padding:2px 4px;font-size:11px}.ly select{width:88px;padding:1px 3px}.rng{display:flex;align-items:center;gap:8px;margin:0}.rng input{flex:1}
-#sp_layers{padding:0}#sp_leaks{padding:0}.ck{border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:7px;padding:7px 9px;margin:6px 0;font-size:12px}.ck b{display:block}.ck button{margin:5px 5px 0 0;padding:2px 8px}.ck.w{border-left-color:var(--warn)}.ck.b{border-left-color:var(--bad)}.ck.ok{border-left-color:var(--ok)}.ck details{overflow-wrap:anywhere}
+#sp_layers{padding:0}#sp_leaks{padding:0}.ck{border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:7px;padding:7px 9px;margin:6px 0;font-size:12px}.ck b{display:block}.ck button{margin:5px 5px 0 0;padding:2px 8px}.ck.w{border-left-color:var(--warn)}.ck.b{border-left-color:var(--bad)}.ck.ok{border-left-color:var(--ok);background:none}.ck details{overflow-wrap:anywhere}
 .bx{font:11.5px Consolas,monospace;color:var(--ink);margin-top:3px;user-select:text}
 #errb{position:fixed;top:0;left:0;right:0;z-index:60;display:none;gap:10px;align-items:center;padding:8px 14px;background:var(--bad);color:#fff}#errb span{flex:1}#prog{position:fixed;inset:0;z-index:55;display:none;align-items:center;justify-content:center;background:rgba(10,15,22,.4)}#prog>div{background:var(--panel);border-radius:12px;padding:18px 22px;width:min(420px,90vw)}#prog .bar{height:8px;background:var(--raised);border-radius:4px;margin-top:10px;overflow:hidden}#progb{height:100%;background:var(--acc);transition:width .25s}
 .spx{width:5px;cursor:col-resize;flex:none;background:var(--line);touch-action:none}.spx:hover,#sp_y:hover{background:var(--acc)}#sp_x{position:absolute;left:-3px;top:0;bottom:0;background:none;z-index:4}#sp_y{height:4px;cursor:row-resize;background:var(--line);flex:none;touch-action:none}#side{position:relative;min-width:0}
@@ -158,7 +165,7 @@ a{color:var(--acc)}
 </div>
 <nav id="rail"></nav>
 <section id="center">
- <div id="ctx">
+ <div id="ctxw"><div id="ctx">
   <span class="t" id="ctxt">Pan</span>
   <div class="grp" id="g_surf">
    <label>Shape <select id="newshape" title="how the traced outline becomes 3D"><option value="prism">Extrusion</option><option value="vcyl">Vertical cylinder</option><option value="hcyl">Horizontal cylinder</option><option value="sphere">Sphere</option><option value="riser">Riser (vertical pipe)</option></select></label>
@@ -175,12 +182,12 @@ a{color:var(--acc)}
    <label title="valves / flanges found by Trace pipe become leak proposals"><input type="checkbox" id="gapleaks" checked> gaps &rarr; leaks</label>
   </div>
   <div class="grp" id="g_opt"></div>
-  <div class="grp" id="g_pick"><label title="what a click / a drag can select">Selects <select id="pickf"><option value="all">everything</option><option value="surf">surfaces only</option><option value="pipe">pipes only</option><option value="leak">leaks only</option><option value="zone">zones only</option></select></label></div>
+  <div class="grp" id="g_pick"><label title="what a click / a drag can select">Selects <select id="pickf"><option value="all">everything</option><option value="dxf">raw DXF lines</option><option value="conf">confirmed items</option><option value="cand">pending (auto-detected)</option><option value="surf">surfaces only</option><option value="pipe">pipes only</option><option value="ref">guide lines only</option><option value="leak">leaks only</option><option value="zone">zones only</option><option value="lock">everything + locked</option></select></label><label title="how a drag / clicks select">by <select id="picksh"><option value="box">box</option><option value="lasso">lasso</option><option value="poly">polygon (inside)</option><option value="polyx">polygon (touching)</option><option value="fence">fence line</option></select></label></div>
   <div class="grp" id="g_sel">
-   <button onclick="setMode('move')">Move <kbd>M</kbd></button><button onclick="setMode('copy')">Copy</button><button onclick="setMode('rotate')">Rotate <kbd>O</kbd></button><button onclick="setMode('mirror')">Mirror</button><button onclick="arraySel()">Array</button><button onclick="offsetSel()">Offset</button><button onclick="delSel()">Delete</button><button onclick="itemMenu(mouse||[0,0],{clientX:this.getBoundingClientRect().left,clientY:this.getBoundingClientRect().bottom+4},[...sel][0])">More…</button>
+   <button onclick="setMode('move')">Move <kbd>M</kbd></button><button onclick="setMode('copy')">Copy</button><button onclick="setMode('rotate')">Rotate <kbd>O</kbd></button><button onclick="setMode('mirror')">Mirror</button><button onclick="arraySel()">Array</button><button onclick="setMode('offset')">Offset <kbd>Y</kbd></button><button onclick="delSel()">Delete</button><button onclick="itemMenu(mouse||[0,0],{clientX:this.getBoundingClientRect().left,clientY:this.getBoundingClientRect().bottom+4},[...sel][0])">More…</button>
   </div>
   <span class="grow"></span><span class="kv" id="ctxapply" title="Changing Shape / Class / Z0 / Height / Size / CL above changes the selected item(s) too"></span><span class="kv" id="ctxsel"></span><button id="ctxdone" onclick="setMode('select')">Done <kbd>Esc</kbd></button>
- </div>
+ </div></div>
  <main id="main">
   <div class="vw" id="v2"><canvas id="cv"></canvas>
    <div id="guide" class="ovl">Open a DXF to start.</div><div id="north">N<br>&#8593;</div>
@@ -194,7 +201,7 @@ a{color:var(--acc)}
   <div class="spx" id="sp_v" style="display:none"></div>
   <div class="vw" id="v3"><canvas id="gl"></canvas><canvas id="ov3"></canvas><canvas id="gz" width="110" height="110"></canvas><div id="tip3" class="ovl"></div><div id="v3t" class="ovl">3D obstructions · orbit · click to inspect</div>
    <div id="v3bar" class="ovl"><button onclick="camPreset('iso')">Iso</button><button onclick="camPreset('top')">Top</button><button onclick="camPreset('front')">Front</button><button onclick="camPreset('side')">Side</button><button onclick="camPreset('fit')">Fit</button><label style="display:flex;gap:4px;align-items:center;margin:0 6px;font-size:12px;color:var(--ink)"><input type="checkbox" id="edges3" checked onchange="gl3dDraw()"> Edges</label></div></div>
- <div id="hud"></div><div id="popup"></div>
+ <div id="hud"></div><div id="popup"></div><div id="cvp"></div>
  </main>
 <div id="sp_y"></div>
 <section id="bottom" class="min">
@@ -262,7 +269,7 @@ a{color:var(--acc)}
   <div class="ar"><b>Trace pipe</b>: انقر مرة واحدة على أي خط في الماسورة وهي هتتتبع لوحدها كل المسار بالأكواع والمحابس لحد آخرها. <b>Route</b>: ارسم أي مسار بنفسك (أفقي ورأسي). المقاس والقطر بيتقروا من الرسمة.</div>
   <div class="big">
    <button data-m="tpipe" onclick="setMode('tpipe')"><b>Trace pipe</b><small>one click, follows elbows <kbd>T</kbd></small></button>
-   <button data-m="route" onclick="setMode('route')"><b>Route</b><small>any path, risers <kbd>L</kbd></small></button>
+   <button data-m="route" onclick="setMode('route')"><b>Route</b><small>any path, risers <kbd>Q</kbd></small></button>
    <button data-m="cline" onclick="setMode('cline')"><b>Centre line</b><small>single-line pipe <kbd>K</kbd></small></button>
    <button data-m="pipe2e" onclick="setMode('pipe2e')"><b>Pipe by edges</b><small>click both edge lines</small></button>
    <button data-m="valve" onclick="setMode('valve')"><b>Valve</b><small>click on a pipe</small></button>
@@ -294,13 +301,18 @@ a{color:var(--acc)}
 <div id="toast"></div>
 <div id="closed"><div>The tool is closed and your work is saved.<br><span style="font-size:13px;color:#c7ced6">You can close this browser tab.</span></div></div>
 <script>
+/*JS_TOL*/
+/*JS_CORE*/
 /*JS_MAIN*/
 /*JS_3D*/
 /*JS_UI*/
 /*JS_DRAW*/
+/*JS_CAD*/
 /*JS_WS*/
 </script></body></html>
 """
 
-PAGE = HTML.replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI) \
+PAGE = HTML.replace("/*JS_CORE*/", JS_CORE.replace("if(typeof module!=='undefined') module.exports=FGCore;", "")) \
+    .replace("/*JS_TOL*/", "const TOL_SRV=" + json.dumps({"world": WORLD, "screen": SCREEN, "limits": LIMITS}) + ";") \
+    .replace("/*JS_CAD*/", JS_CAD).replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI) \
     .replace("/*JS_DRAW*/", JS_DRAW).replace("/*JS_WS*/", JS_WS)

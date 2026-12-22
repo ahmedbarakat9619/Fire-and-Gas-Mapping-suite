@@ -121,13 +121,13 @@ def nearest_edge(g, x, y, r):
     return (float(d[j]), int(c[j]), (float(q[j, 0]), float(q[j, 1])), float(t[j])) if d[j] <= r else None
 
 
-def _search(g, starts, goals, target, max_len, skip_edge=None, ms=None, max_nodes=None):
+def _search(g, starts, goals, target, max_len, skip_edge=None, ms=None, max_nodes=None, blocked=()):
     """A* from {node: cost} to {node: cost}; target = point for the estimate. -> [nodes] or None."""
     t_end = time.perf_counter() + (ms or LIMITS["path_ms"]) / 1000
     lim = max_nodes or LIMITS["path_nodes"]
     N, dst, order, st, dg = g.nodes, g.he_dst, g._adj_order, g._adj_start, g._adj_deg
     tx, ty = target
-    dist, prev, done = {}, {}, set()
+    dist, prev, done = {}, {}, set(blocked)
     heap = []
     for n, c in starts.items():
         dist[n] = c
@@ -166,9 +166,10 @@ def _search(g, starts, goals, target, max_len, skip_edge=None, ms=None, max_node
     return out[::-1], best[0]
 
 
-def shortest_path(g, a, b, r, detour=None, ms=None):
+def shortest_path(g, a, b, r, detour=None, ms=None, avoid=None):
     """Points along the drawing lines from a to b (both within r of a line) or None: then the caller draws a straight
-    side. A way more than ``detour`` times the straight distance is refused (it would surprise the user)."""
+    side. A way more than ``detour`` times the straight distance is refused (it would surprise the user). ``avoid``: points
+    the way must not pass again (the outline walked so far)."""
     ea, eb = nearest_edge(g, *a, r), nearest_edge(g, *b, r)
     if ea is None or eb is None or math.dist(ea[2], eb[2]) < 1e-9:
         return None
@@ -180,7 +181,14 @@ def shortest_path(g, a, b, r, detour=None, ms=None):
     def ends(e):
         u, v = map(int, g.edges[e[1]])
         return {u: math.dist(e[2], g.nodes[u]), v: math.dist(e[2], g.nodes[v])}
-    res = _search(g, ends(ea), ends(eb), pb, d0 * (detour or LIMITS["path_detour"]) + 2 * r, ms=ms)
+    sa, sb, block = ends(ea), ends(eb), set()
+    for p in avoid or ():
+        e = nearest_edge(g, float(p[0]), float(p[1]), g.snap * 2)
+        for n in map(int, g.edges[e[1]]) if e else ():
+            d = math.dist(p, g.nodes[n])
+            if d <= g.snap * 2 and d < math.dist(p, pa) and d < math.dist(p, pb):
+                block.add(n)
+    res = _search(g, sa, sb, pb, d0 * (detour or LIMITS["path_detour"]) + 2 * r, ms=ms, blocked=block)
     if res is None:
         return None
     nodes, L = res

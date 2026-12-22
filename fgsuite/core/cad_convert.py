@@ -669,7 +669,7 @@ def viewer_geometry(s: Session, limit: int = 60000, ndp: int = 3, hidden: bool =
     out = []
     for i in ids:
         q = (idx.polys[i] - o) @ R_
-        out.append([lid[str(idx.layers[i])], np.round(q, ndp).ravel().tolist()])
+        out.append([lid[str(idx.layers[i])], np.round(q, ndp).ravel().tolist()])   # order = "ids"
     win = None
     if st.window:
         x0, y0, x1, y1 = st.window
@@ -685,7 +685,7 @@ def viewer_geometry(s: Session, limit: int = 60000, ndp: int = 3, hidden: bool =
     b = np.array([[*idx.info.extmin, *idx.info.extmax]], float)[0]  # core of the drawing (stray items left out)
     co = [tf.to_local(x, y) for x, y in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3]))]
     ext = [min(p[0] for p in co), min(p[1] for p in co), max(p[0] for p in co), max(p[1] for p in co)]
-    return {"layers": layers, "polys": out, "window": win, "truncated": int(m.sum()) > limit, "circles": circles,
+    return {"layers": layers, "polys": out, "ids": [int(i) for i in ids], "window": win, "truncated": int(m.sum()) > limit, "circles": circles,
             "extents": [round(v, 3) for v in ext], "colors": C.layer_colors(idx.doc)}
 
 
