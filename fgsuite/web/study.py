@@ -83,9 +83,9 @@ class Study:
             ph, why = determine_phase(e)
             row = {"phase": ph, "phase_why": why}
             if z:
-                rr = rank_equipment(e, z, ign)
+                rr = rank_equipment(e, z, ign, p)
                 row["rank"] = {hz: {"applicable": r.applicable, "L": _r(r.likelihood, 2), "C": _r(r.consequence, 2),
-                                    "rank": _r(r.rank, 2), "grade": r.grade, "trace": list(r.trace)}
+                                    "rank": _r(r.rank, 2), "grade": r.grade, "trace": list(r.trace), "parts": r.parts}
                                for hz, r in rr.items()}
             eq[e.id] = row
         try:
@@ -98,7 +98,12 @@ class Study:
         except Exception:  # noqa: BLE001
             method = None
         link = self.drawing_link()
-        return {"ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
+        from ..core import placement as PL
+        from ..core import workflow as WF
+        place = {z.id: {hz: {"model": PL.best_model(p, z, hz), **dict(zip(("z", "why_en", "why_ar"), PL.mount_height(p, z, hz)))}
+                        for hz in HAZ if z.covers(hz)} for z in p.zones}
+        cov = self.known_coverage()
+        return {"place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
                 "drawing": link, "method": method, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
 
     def readiness(self, ranking) -> list:
@@ -127,8 +132,17 @@ class Study:
         return out
 
     def refs(self) -> dict:
+        from ..core import applications as APP
         from ..core import fluids as FL
-        return {"equipment_types": list(R.EQUIPMENT_AR.keys()), "equipment_ar": R.EQUIPMENT_AR,
+        fl = {n: FL.get(self.p, n) for n in FL.names(self.p)}
+        return {"applications": APP.catalogue(), "references": R.REFERENCES,
+                "fluid_data": {n: {"mw": f.mw, "lel": f.lel_pct, "idlh": f.idlh_ppm, "toxic": f.toxic, "ir": f.ir_detectable, "note": f.note,
+                                   "buoyancy": f.buoyancy, "rd": _r(f.rel_density, 2), "fp": FL.FP_NBP.get(n, (None, None))[0],
+                                   "nbp": FL.FP_NBP.get(n, (None, None))[1]} for n, f in fl.items() if f},
+                "toxic_gases": R.TOXIC_GASES, "eq_freq": R.EQUIPMENT_BASE_FREQUENCY, "occ_adj": {k: v[0] for k, v in R.OCCUPANCY.items()},
+                "ign_adj": {k: v[0] for k, v in R.IGNITION.items()}, "cong_adj": {k: v[0] for k, v in R.CONGESTION.items()},
+                "phase_c": R.PHASE_CONSEQUENCE, "grades": {"fire": R.FIRE_GRADES, "gas": R.FLAM_GRADES, "toxic": R.TOXIC_GRADES},
+                "equipment_types": list(R.EQUIPMENT_AR.keys()), "equipment_ar": R.EQUIPMENT_AR,
                 "occupancy": list(R.OCCUPANCY_AR.keys()), "occupancy_ar": R.OCCUPANCY_AR,
                 "ignition": list(R.IGNITION_AR.keys()), "ignition_ar": R.IGNITION_AR,
                 "congestion": list(R.CONGESTION_AR.keys()), "congestion_ar": R.CONGESTION_AR,
@@ -146,8 +160,92 @@ class Study:
             out["refs"] = self.refs()
         return out
 
+    # ------------------------------------------------------------------ coverage of every zone (dashboard, checks)
+    def _cov_sig(self) -> str:
+        """Everything the built-in coverage depends on; names, notes and results do not count."""
+        import hashlib
+        import json
+        d = self.p.to_dict()
+        keep = {k: d[k] for k in ("zones", "equipment", "detectors", "obstacles", "null_zones", "pipe_runs", "fittings", "fluids", "philosophy",
+                                  "grid_res_m")}
+        keep["leaks"] = [[s.x, s.y, s.z, s.confirmed] for s in self.p.leak_sources]
+        keep["d"] = {k: self.p.d3d_settings.get(k) for k in ("ignition_for_gas", "cloud_conc_lel")}
+        return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()
+
+    def known_coverage(self) -> dict | None:
+        """Coverage of all graded zone hazards when it was calculated for exactly this model."""
+        c = self.cov_cache.get("all")
+        return c[1] if c and c[0] == self._cov_sig() else None
+
+    def coverage_all(self) -> dict:
+        from ..core import placement as PL
+        from ..core.coverage import achieved, compute, zone_detectors_for
+        from ..core.occlusion import project_solids
+        from ..core.ranking import rank_zone
+        from ..core.report import verdict
+        have = self.known_coverage()
+        if have is not None:
+            return have
+        p, out, sig = self.p, {}, self._cov_sig()
+        need, solids = 2 if p.philosophy.two_oo_n() else 1, project_solids(p)
+        for z in p.zones:
+            for hz, r in rank_zone(p, z).items():
+                if r.grade == "N/A":
+                    continue
+                n = len(zone_detectors_for(p, z, hz))
+                row = {"zone": z.id, "hazard": hz, "grade": r.grade, "target": r.target, "min_acc": r.min_acceptable, "n": n,
+                       "achieved": None, "cov1": None, "cov2": None, "verdict": "-", "gap": None}
+                if n:
+                    cr = compute(p, z, hz)
+                    row["blocked"] = [q.tag for q in zone_detectors_for(p, z, hz) if q.kind == "opgd" and
+                                      solids.blocked(np.array([q.x, q.y, q.z], float), np.array([[q.x2, q.y2, q.z2]], float))[0]]
+                    if cr.n_points:
+                        v = achieved(p, cr)
+                        row.update(achieved=_r(v), cov1=_r(cr.cov_1oon), cov2=_r(cr.cov_2oon), verdict=verdict(v, r.target, r.min_acceptable),
+                                   gap=PL.gap(cr, need))
+                out[f"{z.id}|{hz}"] = row
+        self.cov_cache["all"] = (sig, out)
+        return out
+
+    def auto_layout(self, d: dict) -> dict:
+        """Detectors for every graded zone hazard that has not reached its target yet: technology and height from the fluid,
+        voting and target from the philosophy. ``only``: list of "zone|hazard"."""
+        from ..core.optimizer import optimise
+        from ..core import placement as PL
+        p, rows, new = self.p, [], []
+        cov = self.coverage_all()
+        need = 2 if p.philosophy.two_oo_n() else 1
+        todo = [r for k, r in cov.items() if (not d.get("only") or k in d["only"]) and r["verdict"] != "PASS"]
+        for n, r in enumerate(todo):
+            self.progress["auto_layout"] = int(100 * n / max(len(todo), 1))
+            z, hz = p.zone(r["zone"]), r["hazard"]
+            got, hist = optimise(p, z, hz, self._template(z, hz), r["target"], need, int(d.get("n", 60)), self._spacing(z, hz), beams=d.get("beams", True))
+            new += got
+            rows.append({"zone": z.id, "hazard": hz, "added": len(got), "before": _r(hist[0][1]) if hist else None,
+                         "after": _r(hist[-1][1]) if hist else None, "target": r["target"], "min_acc": r["min_acc"]})
+        self.progress["auto_layout"] = 100
+        return {"new": [asdict(x) for x in new], "rows": rows}
+
+    def _spacing(self, z, hz) -> float:
+        from ..core.design_basis import zone_basis
+        b, span, thin = zone_basis(self.p, z), max(z.x1 - z.x0, z.y1 - z.y0), min(z.x1 - z.x0, z.y1 - z.y0)
+        if hz == "fire":
+            return round(min(max(2.0, span / 8), 6.0), 1)
+        return round(max(min(max(1.0, (b.toxic_cloud_m if hz == "toxic" else b.gas_cloud_m) * .5, span / 40), 6.0, thin / 3), .5), 1)
+
+    def _template(self, z, hz, model="", height=None) -> Detector:
+        from ..core import placement as PL
+        kind = PL.KIND[hz]
+        t = Detector(kind=kind, model=model or PL.best_model(self.p, z, hz), zone_id=z.id,
+                     z=float(height) if height not in (None, "") else PL.mount_height(self.p, z, hz)[0])
+        lib = R.FLAME_DETECTOR_LIBRARY.get(t.model)
+        if lib:
+            t.range_m, t.hfov, t.vfov, t.edge_factor = lib["range_m"], lib["hfov"], lib["vfov"], lib["edge_factor"]
+        return t
+
     # ------------------------------------------------------------------ coverage / optimiser
     def coverage(self, zid, hz, level=None) -> dict:
+        from ..core import placement as PL
         from ..core.coverage import achieved, compute
         from ..core.ranking import rank_zone
         from ..core.report import verdict
@@ -168,6 +266,7 @@ class Study:
                 "zs": [_r(v, 3) for v in g.zs], "nx": nx, "ny": ny, "cells": cells, "level": level,
                 "cov_1oon": _r(cr.cov_1oon), "cov_2oon": _r(cr.cov_2oon), "f0": _r(cr.f0), "achieved": _r(val),
                 "verdict": vd, "n_points": cr.n_points, "per_detector": {k: _r(v) for k, v in cr.per_detector.items()},
+                "gap": PL.gap(cr, 2 if p.philosophy.two_oo_n() else 1) if cr.n_points else None,
                 "grade": r.grade, "target": r.target, "min_acc": r.min_acceptable, "ms": int((time.time() - t) * 1000),
                 "voting": p.philosophy.target_voting()}
 
@@ -176,21 +275,14 @@ class Study:
         p = self.p
         z = p.zone(d["zone"])
         hz = d["hazard"]
-        kind = {"fire": "flame", "gas": "point_gas", "toxic": "toxic"}[hz]
-        tmpl = Detector(kind=kind, model=d.get("model") or ("Multi-spectrum IR (IR3)" if kind == "flame" else
-                                                             "Point IR (catalytic-free)" if kind == "point_gas" else
-                                                             "Electrochemical H2S"),
-                        z=float(d.get("height", 3.0)), zone_id=z.id)
-        lib = R.FLAME_DETECTOR_LIBRARY.get(tmpl.model)
-        if lib:
-            tmpl.range_m, tmpl.hfov, tmpl.vfov, tmpl.edge_factor = lib["range_m"], lib["hfov"], lib["vfov"], lib["edge_factor"]
+        tmpl = self._template(z, hz, d.get("model") or "", d.get("height"))
         key = "optimise"
         self.progress[key] = 0
 
         def prog(v):
             self.progress[key] = v
         new, hist = optimise(p, z, hz, tmpl, float(d.get("target", 0.9)), int(d.get("k", 2)), int(d.get("n", 10)),
-                             float(d.get("spacing", 3.0)), progress=prog)
+                             float(d.get("spacing") or self._spacing(z, hz)), progress=prog, beams=bool(d.get("beams")))
         self.progress[key] = 100
         return {"new": [asdict(x) for x in new], "history": [[n, _r(c)] for n, c in hist]}
 
@@ -483,7 +575,6 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
         if path == "/study/project":  # whole project from the page
             st.p = Project.from_dict(d["project"])
             st.dirty = True
-            st.cov_cache = {}
             st.autosave()
             return st.state()
         if path == "/study/new":
@@ -523,6 +614,16 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             return st.state(with_refs=True)
         if path == "/study/coverage":
             return st.coverage(d["zone"], d["hazard"], d.get("level"))
+        if path == "/study/overview":  # coverage of all zones + the checks that need it
+            st.coverage_all()
+            return {"derived": st.derived()}
+        if path == "/study/auto_layout":
+            return st.auto_layout(d)
+        if path == "/study/application":
+            from ..core import applications as APP
+            st.set_project(APP.build(d["key"], d.get("options")), dirty=True)
+            st.autosave()
+            return st.state(with_refs=True)
         if path == "/study/optimise":
             return st.optimise(d)
         if path == "/study/decision":

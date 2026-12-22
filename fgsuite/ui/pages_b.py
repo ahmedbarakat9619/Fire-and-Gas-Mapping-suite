@@ -108,7 +108,7 @@ class RankingPage(Page):
             self.et.setItem(i, 2, _ro(R.EQUIPMENT_AR.get(e.eq_type, e.eq_type)))
             if not z:
                 continue
-            rr = rank_equipment(e, z, ign)
+            rr = rank_equipment(e, z, ign, p)
             for j, hz in enumerate(HAZARDS):
                 x = rr[hz]
                 self.et.setItem(i, 3 + j, _ro(f"{x.rank:g}" if x.applicable else "N/A",
@@ -140,7 +140,7 @@ class RankingPage(Page):
         if not z:
             self.tr.setHtml("<p>Assign the equipment to a zone.</p>")
             return
-        rr = rank_equipment(e, z, p.d3d_settings.get("ignition_for_gas", True))
+        rr = rank_equipment(e, z, p.d3d_settings.get("ignition_for_gas", True), p)
         html = f"<div dir='ltr'><h3 style='color:#1f3864'>{e.tag} — {e.eq_type} (zone {z.name})</h3>"
         for hz in HAZARDS:
             x = rr[hz]

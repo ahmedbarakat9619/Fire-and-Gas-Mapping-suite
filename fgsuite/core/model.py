@@ -83,7 +83,8 @@ class Equipment:
     flash_point_c: Optional[float] = None
     nbp_c: Optional[float] = None
     pressure_psig: float = 100.0
-    h2s_ppm: float = 0.0
+    h2s_ppm: float = 0.0  # concentration of the toxic component ``tox_gas`` in the stream, ppm v/v
+    tox_gas: str = "H2S"  # H2S | NH3 | Cl2 | SO2 | CO | ...: the bands of EGPC step 6 are read at the H2S equivalent
     fluid: str = "Methane"
     # geometry (plan rectangle, metres, plant coordinates)
     x: float = 0.0

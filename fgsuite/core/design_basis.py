@@ -110,13 +110,26 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
             "ISA Table 6; EGPC §8.2.2.1", zn))
     tg = zr["toxic"].grade
     if tg != "N/A":
+        from .placement import toxic_gases
+        tox = toxic_gases(project, zone) or ["H2S"]
         out.append(Decision(
-            "Design-basis toxic cloud", f"{b.toxic_cloud_m:g} m H2S cloud",
+            "Design-basis toxic cloud", f"{b.toxic_cloud_m:g} m {'/'.join(tox)} cloud",
             f"Toxic grade {tg}; geographic toxic cloud per ISA §4.5 (5 m / 8 m H2S cloud), focusing on walkways, "
             "escape routes and entrances (EGPC §8.2.2.2).",
-            f"درجة السمية {tg}: سحابة H2S قطرها {b.toxic_cloud_m:g} م (ISA §4.5)، مع التركيز على الممرات وطرق الهروب "
+            f"درجة السمية {tg}: سحابة {'/'.join(tox)} قطرها {b.toxic_cloud_m:g} م (ISA §4.5)، مع التركيز على الممرات وطرق الهروب "
             "والمداخل (EGPC §8.2.2.2).",
             "ISA §4.5; EGPC §8.2.2.2", zn))
+        other = [g for g in tox if g != "H2S"]
+        if other:
+            lim = ", ".join(f"{g} {R.TOXIC_GASES[g][0]:g} ppm" for g in other)
+            out.append(Decision(
+                "Toxic ranking of " + "/".join(other), "Read in the H2S bands at the same ratio to the IDLH",
+                f"EGPC Annex C step 6 and ISA Annex A give concentration bands for H2S only. The concentration of {'/'.join(other)} "
+                f"is converted to the H2S concentration with the same multiple of its IDLH ({lim}; H2S 100 ppm). Engineering "
+                "extension of the guideline: to be approved with the study.",
+                f"جداول EGPC Annex C (Step 6) و ISA Annex A لغاز H2S فقط. تركيز {'/'.join(other)} بيتحول لتركيز H2S مكافئ بنفس نسبته "
+                f"إلى الـ IDLH ({lim}؛ H2S = 100 ppm). ده امتداد هندسي للدليل ولازم يتعتمد مع الدراسة.",
+                "EGPC Annex C step 6 (extension)", zn))
     # Technology (any fluid: built-in library or project fluids)
     from . import fluids as F
     for fp in F.zone_fluids(project, zone):
@@ -186,15 +199,25 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
                             "تم تحديد مصادر التسريب على الرسمة وتأكيدها من المهندس (وصلات فلانشات، توصيلات صغيرة، "
                             "أغطية، موانع تسريب). الوصلات الملحومة لا تُعتبر مصادر تسريب.", "ISA 4.6.2; EGPC Annex C(a)", zn))
     if fg != "N/A":
-        tech = "Multi-spectrum IR (IR3)" if not zone.indoor else "UV/IR or IR3"
-        out.append(Decision(
-            "Flame detector technology", tech,
-            "Hydrocarbon fires: IR3 gives the longest range and best false-alarm immunity outdoors (sunlight, "
-            "hot work, flare). Indoors UV/IR is acceptable. Heat/smoke detectors are mapped prescriptively "
-            "(EGPC Annex A.2).",
-            "حرائق هيدروكربونية: كاشف IR3 يعطي أطول مدى وأفضل مناعة ضد الإنذارات الكاذبة في الخارج (الشمس، "
-            "اللحام، الشعلة). داخل المباني يمكن استخدام UV/IR. كواشف الحرارة والدخان تُصمم بالطريقة الإرشادية (EGPC A.2).",
-            "EGPC Annex A.2; ISA B.5.1-14", zn))
+        h2 = [f.name for f in F.zone_fluids(project, zone) if F.hydrogen_like(f)]
+        liquid = [f.name for f in F.zone_fluids(project, zone) if f.name in ("Methanol",)]
+        if h2:
+            out.append(Decision(
+                "Flame detector technology", "Hydrogen-type multi-spectrum IR or UV/IR",
+                f"{', '.join(h2)} burns with little or no CO2 emission and a nearly invisible flame: hydrocarbon IR3 heads do not "
+                "respond. A head approved on this fuel is needed, with its own range (EGPC A.1: unique fuels).",
+                f"لهب {', '.join(h2)} شبه غير مرئي ومفيهوش إشعاع CO2 كفاية، فكواشف IR3 العادية مش بتستجيب له. لازم كاشف معتمد على نفس "
+                "الوقود وبمداه الخاص (EGPC A.1).", "EGPC Annex A.1, A.2; ISA B.5.1", zn))
+        else:
+            out.append(Decision(
+                "Flame detector technology", "Multi-spectrum IR (IR3)" if not zone.indoor else "UV/IR or IR3",
+                "Hydrocarbon fires: IR3 gives the longest range and best false-alarm immunity outdoors (sunlight, "
+                "hot work, flare). Indoors UV/IR is acceptable. Heat/smoke detectors are mapped prescriptively "
+                "(EGPC Annex A.2)." + (" The range on alcohol fires is shorter than on n-heptane: use the vendor value." if liquid else ""),
+                "حرائق هيدروكربونية: كاشف IR3 يعطي أطول مدى وأفضل مناعة ضد الإنذارات الكاذبة في الخارج (الشمس، "
+                "اللحام، الشعلة). داخل المباني يمكن استخدام UV/IR. كواشف الحرارة والدخان تُصمم بالطريقة الإرشادية (EGPC A.2)."
+                + (" مدى الكاشف على حرائق الكحول أقل من n-Heptane: استخدم قيمة المصنّع." if liquid else ""),
+                "EGPC Annex A.2; ISA B.5.1-14", zn))
     return out
 
 

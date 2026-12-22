@@ -14,13 +14,48 @@ from dataclasses import replace
 
 import numpy as np
 
+from . import fluids as F
 from . import refdata as R
 from .coverage import build_grid, detector_mask, zone_detectors_for
 from .occlusion import project_solids
 from .model import Detector, Project, Zone
 
 
-def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, spacing: float) -> list:
+BEAM = "Open path IR (OPGD)"
+BEAM_COST = 2.5  # an open-path pair is worth it when it does the work of this many point detectors
+
+
+def _beams(project: Project, zone: Zone, template: Detector, spacing: float, zs: list) -> list:
+    """Free lines of sight across the zone, both ways and at every level; where equipment stands in the way, the free
+    halves / thirds of the line (at least 6 m)."""
+    solids, out = project_solids(project), []
+    fl = F.zone_fluids(project, zone)
+    if any(not f.ir_detectable for f in fl if F.flammable(f)):
+        return out
+    mx = R.GAS_DETECTOR_LIBRARY[BEAM]["max_path_m"]
+    for along in ("x", "y"):
+        a0, a1, b0, b1 = (zone.x0, zone.x1, zone.y0, zone.y1) if along == "x" else (zone.y0, zone.y1, zone.x0, zone.x1)
+        for b in np.arange(b0 + spacing / 4, b1, spacing / 2):
+            for z in zs:
+                for parts in (1, 2, 3):
+                    ln, hit = (a1 - a0) / parts, False
+                    if ln < 6 or ln > mx:
+                        continue
+                    for i in range(parts):
+                        p, q = a0 + i * ln, a0 + (i + 1) * ln
+                        e = [(p, b, z), (q, b, z)] if along == "x" else [(b, p, z), (b, q, z)]
+                        if solids.blocked(np.array(e[0], float), np.array([e[1]], float))[0]:
+                            continue
+                        hit = True
+                        (x1, y1, _), (x2, y2, _) = e
+                        out.append(replace(template, kind="opgd", model=BEAM, x=round(float(x1), 2), y=round(float(y1), 2), z=z,
+                                           x2=round(float(x2), 2), y2=round(float(y2), 2), z2=z))
+                    if hit:
+                        break
+    return out
+
+
+def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, spacing: float, beams: bool = False) -> list:
     cands = []
     cx, cy = (zone.x0 + zone.x1) / 2, (zone.y0 + zone.y1) / 2
     if hazard == "fire":
@@ -41,20 +76,35 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
                 for tilt in (-15, -30, -45):
                     cands.append(replace(template, x=x, y=y, z=z, pan_deg=base + dp, tilt_deg=tilt))
     else:
-        eqs = project.zone_equipment(zone.id)
-        heavy = any(R.GASES.get(e.fluid, (0, 1.0))[1] > 1.1 for e in eqs)
-        z = 0.5 if heavy else template.z
+        from .placement import mount_height
+        heavy = "heavier" in mount_height(project, zone, hazard)[1]
+        z = min(template.z, zone.floor_z + 0.5) if heavy else template.z  # heavy gas: low (EGPC §8.2)
         xs = np.arange(zone.x0 + spacing / 2, zone.x1, spacing)
         ys = np.arange(zone.y0 + spacing / 2, zone.y1, spacing)
-        for x in xs:
-            for y in ys:
-                cands.append(replace(template, x=float(x), y=float(y), z=z))
+        zs = [z]
+        if not heavy:  # a tall gas zone needs more than one level: add levels one cloud apart
+            from .design_basis import zone_basis
+            b = zone_basis(project, zone)
+            step = max((b.toxic_cloud_m if hazard == "toxic" else b.gas_cloud_m) * 0.7, 1.0)
+            v = zone.floor_z + step / 2
+            while v < zone.ceiling_z:
+                if min(abs(v - q) for q in zs) > step / 3:
+                    zs.append(round(v, 1))
+                v += step
+        for zz in zs:
+            for x in xs:
+                for y in ys:
+                    cands.append(replace(template, x=float(x), y=float(y), z=zz))
+        if hazard == "gas" and beams:
+            # points stay low for a heavy gas; a beam may also run at chest height, where it is clear of kerbs and vehicles
+            up = [round(min(zone.floor_z + 1.5, zone.ceiling_z), 2)] if heavy and zone.ceiling_z - zone.floor_z > 2 else []
+            cands += _beams(project, zone, template, spacing, zs + up)
     return cands
 
 
 def optimise(project: Project, zone: Zone, hazard: str, template: Detector, target: float,
              voting_k: int = 2, max_new: int = 20, spacing: float = 3.0, res: float | None = None,
-             progress=None) -> tuple[list, list]:
+             progress=None, beams: bool = False) -> tuple[list, list]:
     """Return (new_detectors, history[(n_added, coverage)])."""
     grid = build_grid(project, zone, res)
     g = grid.graded
@@ -66,7 +116,8 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     counts = np.zeros(n, np.int16)
     for d in zone_detectors_for(project, zone, hazard):
         counts += detector_mask(project, zone, d, hazard, pts, solids)
-    cands = _candidates(project, zone, hazard, template, spacing)
+    cands = _candidates(project, zone, hazard, template, spacing, beams)
+    cost = np.array([BEAM_COST if c.kind == "opgd" else 1.0 for c in cands])
     masks = []
     for i, c in enumerate(cands):
         masks.append(detector_mask(project, zone, c, hazard, pts, solids))
@@ -84,6 +135,8 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
             break
         need = counts < voting_k  # points that still gain from another detector
         gains = (masks & need[None, :]).sum(axis=1).astype(float)
+        left = voting_k * n * max(target - cov(counts), 0) + 1  # gain that still counts: near the target a point is enough
+        gains = np.minimum(gains, left) / cost
         gains[used] = -1
         best = int(np.argmax(gains))
         if gains[best] <= 0:
@@ -96,11 +149,11 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
             progress(60 + int(40 * (step + 1) / max_new))
     prefix = {"fire": "FD", "gas": "GD", "toxic": "TD"}[hazard]
     existing = {d.tag for d in project.detectors}
-    k = 1
     for c in chosen:
-        while f"{prefix}-{zone.name}-{k:02d}" in existing:
+        k, pre = 1, "OP" if c.kind == "opgd" else prefix
+        while f"{pre}-{zone.name}-{k:02d}" in existing:
             k += 1
-        c.tag = f"{prefix}-{zone.name}-{k:02d}"
+        c.tag = f"{pre}-{zone.name}-{k:02d}"
         c.id = Detector().id
         c.zone_id = zone.id
         existing.add(c.tag)

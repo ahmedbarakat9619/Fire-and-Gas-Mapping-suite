@@ -49,6 +49,16 @@ def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGI
     kinds = {f.buoyancy for f in fl}
     names = ", ".join(f"{f.name} (MW {f.mw:g}, RD {f.rel_density:.2f})" for f in fl)
     if kinds == {"heavy"}:
+        if not project.zone_leak_sources(zone.id) and max(hs) > zone.floor_z + 3.0:
+            # no leak source marked and tall equipment: the top of a column says nothing about where heavy gas lies
+            top = zone.floor_z + 3.0
+            return VerticalRule(zone.floor_z, top, "heavy",
+                                f"{names}: heavier than air - a release slumps and spreads at grade. No leak source is marked "
+                                f"yet, so the gas zone is taken from {zone.floor_z:g} m to {top:g} m; mark the leak sources to "
+                                "set it from their height (ISA B.5.2-12).",
+                                f"{names}: أثقل من الهواء — التسريب ينزل وينتشر على مستوى الأرض. لسه مفيش مصادر تسريب محددة، "
+                                f"فمنطقة الغاز من {zone.floor_z:g} م حتى {top:g} م؛ حدد مصادر التسريب عشان الارتفاع يتحسب منها "
+                                "(ISA B.5.2-12).")
         top = _ceil_to(max(hs) + margin)
         return VerticalRule(zone.floor_z, top, "heavy",
                             f"{names}: heavier than air - a release slumps and spreads at grade. Gas zone from "
@@ -58,7 +68,8 @@ def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGI
                             f"{zone.floor_z:g} م حتى أعلى مصدر تسريب ({max(hs):g} م) + {margin:g} م = {top:g} م، "
                             "والكواشف تُركّب منخفضة (ISA B.5.2-12).")
     if kinds == {"light"}:
-        bot = max(zone.floor_z, math.floor(min(hs) * 10) / 10)
+        low = hs if project.zone_leak_sources(zone.id) else [e.elevation for e in project.zone_equipment(zone.id)]
+        bot = max(zone.floor_z, math.floor(min(low) * 10) / 10)
         if not zone.indoor:  # open air: no roof to trap the gas - top of the highest item + 2 m
             tops = [e.elevation + e.height for e in project.zone_equipment(zone.id)] + hs
             top = _ceil_to(max(tops) + 2.0, 0.5)

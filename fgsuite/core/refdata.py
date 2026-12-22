@@ -185,6 +185,9 @@ TOXIC_GASES = {
     # name: (IDLH ppm, STEL ppm, TWA ppm, relative density)
     "H2S": (100.0, 15.0, 10.0, 1.19),
     "SO2": (100.0, 5.0, 2.0, 2.26),
+    "Benzene": (500.0, 2.5, 0.5, 2.70),
+    "HCl": (50.0, 5.0, 2.0, 1.26),
+    "CO2": (40000.0, 30000.0, 5000.0, 1.52),
     "NH3": (300.0, 35.0, 25.0, 0.59),
     "Cl2": (10.0, 1.0, 0.5, 2.49),
     "CO": (1200.0, 200.0, 25.0, 0.97),
@@ -200,14 +203,25 @@ FLAME_DETECTOR_LIBRARY = {
     "UV": {"range_m": 15.0, "hfov": 120.0, "vfov": 120.0, "edge_factor": 0.50},
     "Single IR": {"range_m": 30.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50},
     "Visual/CCTV flame": {"range_m": 40.0, "hfov": 65.0, "vfov": 50.0, "edge_factor": 0.60},
+    # hydrogen burns with no CO2 band: hydrocarbon IR3 heads do not answer to it (EGPC A.1 "unique fuel")
+    "Multi-spectrum IR (hydrogen)": {"range_m": 30.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50, "h2": True},
+    "UV/IR (hydrogen)": {"range_m": 15.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50, "h2": True},
 }
 GAS_DETECTOR_LIBRARY = {
     "Point IR (catalytic-free)": {"kind": "point_gas"},
     "Catalytic bead (pellistor)": {"kind": "point_gas"},
     "Open path IR (OPGD)": {"kind": "opgd", "max_path_m": 120.0},
     "Open path laser": {"kind": "opgd", "max_path_m": 200.0},
-    "Electrochemical H2S": {"kind": "toxic"},
-    "MOS H2S": {"kind": "toxic"},
+    "Electrochemical H2S": {"kind": "toxic", "gas": "H2S"},
+    "MOS H2S": {"kind": "toxic", "gas": "H2S"},
+    "Electrochemical H2": {"kind": "point_gas", "gas": "Hydrogen"},
+    "Electrochemical NH3": {"kind": "toxic", "gas": "NH3"},
+    "Electrochemical Cl2": {"kind": "toxic", "gas": "Cl2"},
+    "Electrochemical SO2": {"kind": "toxic", "gas": "SO2"},
+    "Electrochemical CO": {"kind": "toxic", "gas": "CO"},
+    "Electrochemical HCl": {"kind": "toxic", "gas": "HCl"},
+    "PID (benzene / VOC)": {"kind": "toxic", "gas": "Benzene"},
+    "NDIR CO2": {"kind": "toxic", "gas": "CO2"},
 }
 
 DETECTOR_KINDS = {
@@ -241,6 +255,22 @@ REQUIRED_INPUTS = [
     ("phil", "Fire and gas philosophy", "فلسفة الحريق والغاز"),
     ("model3d", "3D model (.nwd / DWG)", "نموذج ثلاثي الأبعاد (nwd / DWG)"),
     ("env", "Environmental conditions (wind rose, temperature)", "الظروف البيئية (وردة الرياح، الحرارة)"),
+]
+
+# EGPC §9.2: what the report must hold, and the workspace each part comes from
+DELIVERABLES = [
+    ("philosophy", "General fire and gas detection philosophy", "فلسفة كشف الحريق والغاز العامة", "project"),
+    ("areas", "Detection areas", "مناطق الكشف", "plant"),
+    ("method", "Mapping methodology", "منهجية الـ Mapping", "just"),
+    ("targets", "F&G performance targets", "أهداف أداء الكشف", "ranking"),
+    ("maps", "Coverage maps and levels", "خرائط التغطية ومستوياتها", "layout"),
+    ("zones", "Hazard zone layouts", "مخططات مناطق الخطر", "ranking"),
+    ("layout", "Detection layout drawings", "رسومات توزيع الكواشف", "layout"),
+    ("table", "Detector tables (type, number, location, orientation, elevation)",
+     "جداول الكواشف (النوع، العدد، المكان، الاتجاه، الارتفاع)", "layout"),
+    ("assumptions", "List of approved assumptions", "قائمة الافتراضات المعتمدة", "just"),
+    ("software", "Software / calculations used", "البرامج والحسابات المستخدمة", "report"),
+    ("references", "References", "المراجع", "report"),
 ]
 
 REFERENCES = [

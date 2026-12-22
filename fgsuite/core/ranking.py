@@ -13,12 +13,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import fluids as FL
 from . import refdata as R
 from .model import Equipment, Project, Zone
 
 HAZARDS = ("fire", "gas", "toxic")
-HAZARD_EN = {"fire": "Fire", "gas": "Flammable gas", "toxic": "Toxic gas (H2S)"}
-HAZARD_AR = {"fire": "الحريق", "gas": "الغاز القابل للاشتعال", "toxic": "الغاز السام (H2S)"}
+HAZARD_EN = {"fire": "Fire", "gas": "Flammable gas", "toxic": "Toxic gas"}
+HAZARD_AR = {"fire": "الحريق", "gas": "الغاز القابل للاشتعال", "toxic": "الغاز السام"}
 
 
 def determine_phase(eq: Equipment) -> tuple[str, str]:
@@ -52,6 +53,16 @@ def h2s_adjustment(ppm: float) -> tuple[Optional[float], str]:
     return 3.0, "> 10%"
 
 
+def h2s_equivalent(ppm: float, gas: str = "H2S") -> tuple[float, str]:
+    """EGPC step 6 / ISA Fig A.6 give bands for H2S only. Another toxic gas is read in the same bands at the H2S
+    concentration with the same ratio to its IDLH (engineering extension, recorded as a design decision)."""
+    idlh = (R.TOXIC_GASES.get(gas) or R.TOXIC_GASES["H2S"])[0]
+    if gas in ("H2S", "", None) or gas not in R.TOXIC_GASES:
+        return ppm, ""
+    eq = min(ppm * R.TOXIC_GASES["H2S"][0] / idlh, 1e6)
+    return eq, f"{ppm:g} ppm {gas} / IDLH {idlh:g} ppm = {eq:.4g} ppm H2S equivalent"
+
+
 def grade_for(hazard: str, rank: float) -> tuple[str, Optional[float]]:
     table = {"fire": R.FIRE_GRADES, "gas": R.FLAM_GRADES, "toxic": R.TOXIC_GRADES}[hazard]
     for lb, grade, cov in table:
@@ -70,9 +81,10 @@ class RankResult:
     grade: str = "N/A"
     target: Optional[float] = None
     trace: list = field(default_factory=list)
+    parts: list = field(default_factory=list)  # [factor, side "L" | "C", value, label] - what the rank is made of
 
 
-def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True) -> dict:
+def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True, project: Project | None = None) -> dict:
     base_f = R.EQUIPMENT_BASE_FREQUENCY.get(eq.eq_type, 1.0)
     occ_adj, occ_lbl = R.OCCUPANCY[zone.occupancy]
     ign_adj, ign_lbl = R.IGNITION[zone.ignition]
@@ -80,7 +92,10 @@ def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True) -> 
     base_c = R.PHASE_CONSEQUENCE[phase]
     p_adj, p_lbl = pressure_adjustment(eq.pressure_psig)
     cong_adj, cong_lbl = R.CONGESTION[zone.congestion]
-    h2s_adj, h2s_lbl = h2s_adjustment(eq.h2s_ppm)
+    tox = getattr(eq, "tox_gas", "H2S") or "H2S"
+    ppm, tox_note = h2s_equivalent(eq.h2s_ppm, tox)
+    h2s_adj, h2s_lbl = h2s_adjustment(ppm)
+    burns = FL.flammable(FL.get(project, eq.fluid))
 
     out = {}
     common = [
@@ -91,18 +106,22 @@ def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True) -> 
         f"Step 4 base consequence ({phase}; {phase_reason}) = {base_c:+g}",
         f"Step 4 pressure adjustment ({eq.pressure_psig:g} psig: {p_lbl}) = {p_adj:+g}",
     ]
+    pl = [["equipment", "L", base_f, eq.eq_type], ["occupancy", "L", occ_adj, occ_lbl]]
+    pc = [["phase", "C", base_c, phase], ["pressure", "C", p_adj, p_lbl]]
+    no_burn = [f"{eq.fluid} does not burn (no LEL): no fire / flammable gas hazard -> N/A"]
     # Fire
     lf = base_f + occ_adj + ign_adj
     cf = base_c + p_adj
     r = lf + cf
-    g, t = grade_for("fire", r)
-    out["fire"] = RankResult("fire", True, lf, cf, r, g, t, common + [
+    g, t = grade_for("fire", r) if burns else ("N/A", None)
+    out["fire"] = RankResult("fire", burns, lf, cf, r, g, t, common + [
         f"Step 3 ignition adjustment ({ign_lbl}) = {ign_adj:+g}",
         f"Adjusted fire likelihood = {lf:g}", *cons_common,
         f"Adjusted fire consequence = {cf:g}",
-        f"Fire hazard rank = {lf:g} + {cf:g} = {r:g} -> Grade {g}"])
+        f"Fire hazard rank = {lf:g} + {cf:g} = {r:g} -> Grade {g}"] if burns else no_burn,
+        pl + [["ignition", "L", ign_adj, ign_lbl]] + pc)
     # Flammable gas
-    gas_applicable = phase in ("gas", "volatile_liquid")
+    gas_applicable = burns and phase in ("gas", "volatile_liquid")
     lg = base_f + occ_adj + (ign_adj if ignition_for_gas else 0.0)
     cg = base_c + p_adj + cong_adj
     r = lg + cg
@@ -114,13 +133,17 @@ def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True) -> 
               f"Step 5 flammability environment ({cong_lbl}) = {cong_adj:+g}",
               f"Adjusted gas consequence = {cg:g}",
               f"Flammable gas hazard rank = {lg:g} + {cg:g} = {r:g} -> Grade {g}"]
-    if not gas_applicable:
+    if not burns:
+        trace = no_burn
+    elif not gas_applicable:
         trace.append("Stable liquid (below flash point): no flammable vapour cloud credible -> N/A")
-    out["gas"] = RankResult("gas", gas_applicable, lg, cg, r, g, t, trace)
+    out["gas"] = RankResult("gas", gas_applicable, lg, cg, r, g, t, trace,
+                            pl + [["ignition", "L", ign_adj if ignition_for_gas else 0.0, ign_lbl]] + pc
+                            + [["congestion", "C", cong_adj, cong_lbl]])
     # Toxic
     if h2s_adj is None:
         out["toxic"] = RankResult("toxic", False, 0, 0, 0, "N/A", None,
-                                  [f"H2S = {eq.h2s_ppm:g} ppm ({h2s_lbl}) -> toxic gas detection not required "
+                                  [f"{tox} = {eq.h2s_ppm:g} ppm ({h2s_lbl}) -> toxic gas detection not required "
                                    "(EGPC Fig.2 / Annex C Step 6)."])
     else:
         lt = base_f + occ_adj
@@ -129,9 +152,11 @@ def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True) -> 
         g, t = grade_for("toxic", r)
         out["toxic"] = RankResult("toxic", True, lt, ct, r, g, t, common + [
             f"Adjusted toxic likelihood (no ignition adj.) = {lt:g}", *cons_common,
-            f"Step 6 H2S concentration ({eq.h2s_ppm:g} ppm: {h2s_lbl}) = {h2s_adj:+g}",
+            *([tox_note] if tox_note else []),
+            f"Step 6 {'H2S concentration' if not tox_note else 'H2S-equivalent concentration'} ({ppm:g} ppm: {h2s_lbl}) = {h2s_adj:+g}",
             f"Adjusted toxic consequence = {ct:g}",
-            f"Toxic hazard rank = {lt:g} + {ct:g} = {r:g} -> Grade {g}"])
+            f"Toxic hazard rank = {lt:g} + {ct:g} = {r:g} -> Grade {g}"],
+            pl + pc + [["toxic", "C", h2s_adj, h2s_lbl]])
     return out
 
 
@@ -158,7 +183,7 @@ def rank_zone(project: Project, zone: Zone) -> dict:
             continue
         best, tag = None, ""
         for eq in eqs:
-            rr = rank_equipment(eq, zone, ign_gas)[hz]
+            rr = rank_equipment(eq, zone, ign_gas, project)[hz]
             if rr.applicable and (best is None or rr.rank > best.rank):
                 best, tag = rr, eq.tag
         if best is None:

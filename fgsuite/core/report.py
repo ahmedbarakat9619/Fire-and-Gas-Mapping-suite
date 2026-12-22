@@ -241,7 +241,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         z = project.zone(e.zone_id)
         if not z:
             continue
-        rr = rank_equipment(e, z, ign)
+        rr = rank_equipment(e, z, ign, project)
         key = (z.id, e.eq_type, tuple(tuple(rr[hz].trace) for hz in HAZARDS))
         groups.setdefault(key, (z, e.eq_type, rr, []))[3].append(e.tag)
     for (z, eq_type, rr, tags) in groups.values():

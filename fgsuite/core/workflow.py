@@ -1,0 +1,233 @@
+"""The study as a guided path: the steps of EGPC-PSM-GL-017 §8.5 / Figure 1 and ISA-TR84.00.07 Figure 2, what each step still
+misses, and the parts of the report asked for in EGPC §9.2. The pages only show what comes from here.
+
+Check levels: ``ok`` done, ``todo`` the step is not complete without it, ``warn`` allowed but needs a look, ``info`` advice.
+"""
+from __future__ import annotations
+
+from . import fluids as F
+from . import placement as PL
+from . import refdata as R
+from .model import Project
+from .ranking import HAZARDS, HAZARD_AR, HAZARD_EN, rank_zone
+
+STEPS = [  # id = workspace, title, sub-title, reference
+    ("project", "Basis of the study", "أساس الدراسة", "Philosophy, voting, set points, input documents", "الفلسفة والتصويت ونقاط الضبط والمدخلات", "EGPC §7.1, §9.1 · ISA Fig 2-1"),
+    ("plant", "Areas and equipment", "المناطق والمعدات", "Zones, equipment, leak sources", "المناطق والمعدات ومصادر التسريب", "EGPC §8.5-1,3,4 · ISA Fig 2-1,2"),
+    ("ranking", "Risk and targets", "الخطورة والأهداف", "Hazard rank, grade, target coverage", "رتبة الخطر والدرجة وهدف التغطية", "EGPC §8.5-2, Annex C · ISA Fig 2-3…6"),
+    ("layout", "Detectors and coverage", "الكواشف والتغطية", "Place, optimise, verify", "وزّع وحسّن وتحقق", "EGPC §8.5-5…8 · ISA Fig 2-7,8"),
+    ("d3d", "Detect3D verification", "التحقق في Detect3D", "Hand-over and results", "ملفات التسليم والنتائج", "EGPC §8.1, §8.5-3…7"),
+    ("eff", "Effectiveness", "الفعالية", "Coverage × availability × mitigation", "التغطية × الإتاحة × التخفيف", "ISA Fig 2-9…11"),
+    ("just", "Justification", "المبررات", "Decisions and assumptions", "القرارات والافتراضات", "EGPC §9.2-3,9"),
+    ("report", "Report", "التقرير", "The 11 deliverables", "الـ 11 مخرج", "EGPC §8.5-9, §9.2"),
+]
+
+
+def _basis(p: Project, add):
+    i, ph = p.info, p.philosophy
+    add("ok" if i.name and i.name != "New F&G Mapping Study" else "todo", "Study name", "اسم الدراسة", "name")
+    have = [k for k, _, _ in R.REQUIRED_INPUTS if i.inputs_available.get(k)]
+    n = len(R.REQUIRED_INPUTS)
+    add("ok" if len(have) == n else "warn", f"Input documents: {len(have)} of {n} available (each missing one is an assumption)",
+        f"المدخلات: {len(have)} من {n} متوفرة (كل ناقص يبقى افتراض)", "inputs")
+    if ph.point_alarm_pct > 25 or ph.point_action_pct > 60 or ph.opgd_alarm_lelm > 1.25 or ph.opgd_action_lelm > 3:
+        add("warn", "A gas set point is above the EGPC limit (25 / 60 %LEL, 1.25 / 3 LEL.m)", "نقطة ضبط غاز أعلى من حد EGPC (25 / 60 %LEL و 1.25 / 3 LEL.m)", "setpoints")
+    if ph.point_alarm_pct >= ph.point_action_pct or ph.toxic_alarm_ppm >= ph.toxic_action_ppm:
+        add("todo", "The alarm set point must be below the action set point", "نقطة الإنذار لازم تكون أقل من نقطة الإجراء", "setpoints")
+    low = {"Methane": 5, "Natural gas": 5, "Propane": 10, "LPG": 10, "Gasoline vapour": 20}
+    bad = sorted({f for f in (e.fluid for e in p.equipment) if low.get(f, 0) > ph.point_alarm_pct})
+    if bad:
+        add("warn", f"The gas alarm is under the false-alarm limit for {', '.join(bad)}", f"إنذار الغاز أقل من حد الإنذارات الكاذبة لـ {', '.join(bad)}", "setpoints")
+    tox = {e.tox_gas for e in p.equipment if e.h2s_ppm > 0 and e.tox_gas in R.TOXIC_GASES}
+    for g in sorted(tox):
+        if ph.toxic_action_ppm > R.TOXIC_GASES[g][0]:
+            add("warn", f"The toxic action set point is above the IDLH of {g} ({R.TOXIC_GASES[g][0]:g} ppm)", f"نقطة إجراء السام أعلى من IDLH لغاز {g} ({R.TOXIC_GASES[g][0]:g} ppm)", "setpoints")
+    if ph.gas_method == "prescriptive" and i.phase != "feed" and any(z.covers("gas") and not _receptor(p) for z in p.zones):
+        add("warn", "Prescriptive gas mapping is for the initial design only (EGPC §8.2.1)", "الطريقة الإرشادية للتصميم المبدئي بس (EGPC §8.2.1)", "method")
+    if ph.fire_philosophy == "developed" and i.manned == "manned":
+        add("info", "A manned site normally asks for detection of the incipient fire (Table B1)", "الموقع المأهول عادة بيحتاج كشف الحريق المبكر (Table B1)", "philosophy")
+
+
+def _receptor(p):
+    return (p.d3d_settings.get("application") or {}).get("key") == "air_intake"
+
+
+def _model(p: Project, add):
+    from . import zone_rules as ZR
+    add("ok" if p.zones else "todo", f"Mapping zones: {len(p.zones)}", f"مناطق الـ Mapping: {len(p.zones)}", "zones")
+    add("ok" if p.equipment else "todo", f"Equipment: {len(p.equipment)}", f"المعدات: {len(p.equipment)}", "equipment")
+    out = [e.tag for e in p.equipment if not p.zone(e.zone_id)]
+    if out and p.zones:
+        add("todo", f"Not in any zone: {_few(out)}", f"مش مربوطة بمنطقة: {_few(out)}", "equipment")
+    for e in p.equipment:
+        z = p.zone(e.zone_id)
+        cx, cy = e.x + e.length / 2, e.y + e.width / 2
+        if z and not (z.x0 <= cx <= z.x1 and z.y0 <= cy <= z.y1):
+            add("warn", f"{e.tag} is assigned to {z.name} but stands outside it", f"{e.tag} تابعة لـ {z.name} لكن مكانها بره المنطقة", "equipment")
+    liq = [e.tag for e in p.equipment if e.phase == "auto" and (e.nbp_c is None and e.flash_point_c is None)]
+    if liq:
+        add("warn", f"No flash / boiling point, taken as gas: {_few(liq)} (MSDS, §9.1-7)", f"من غير نقطة وميض/غليان، فاتحسبت غاز: {_few(liq)} (MSDS)", "equipment")
+    for e in p.equipment:
+        fp = F.get(p, e.fluid)
+        if fp and fp.toxic and e.h2s_ppm <= 0:
+            add("warn", f"{e.tag}: {fp.name} is toxic but its concentration is 0 ppm, so no toxic grade", f"{e.tag}: {fp.name} سام لكن تركيزه 0 ppm، فمفيش درجة سمية", "equipment")
+        if e.h2s_ppm >= 100 and p.zones and not any(z.covers("toxic") for z in p.zones):
+            add("todo", f"{e.tag} holds {e.tox_gas} but no zone maps the toxic hazard", f"{e.tag} فيها {e.tox_gas} ومفيش منطقة للغاز السام", "zones")
+            break
+    if any(e.notes == "typical item of the template: check" for e in p.equipment):
+        add("info", "Equipment data still comes from the template: replace it with project data", "بيانات المعدات لسه من القالب: بدّلها ببيانات المشروع", "equipment")
+    nl = [s for s in p.leak_sources if s.confirmed]
+    if p.equipment:
+        add("ok" if nl else "info", f"Confirmed leak sources: {len(nl)}" + ("" if nl else " (recommended, Annex C-a)"),
+            f"مصادر التسريب المؤكدة: {len(nl)}" + ("" if nl else " (يُنصح بها، Annex C-a)"), "leak_sources")
+    wait = len(p.leak_sources) - len(nl)
+    if wait:
+        add("warn", f"{wait} proposed leak sources wait for your confirmation", f"{wait} مصدر تسريب مقترح مستني تأكيدك", "leak_sources")
+    for x in ZR.null_zone_issues(p):
+        x = x if isinstance(x, (list, tuple)) else (x, x)
+        add("warn", x[0], x[1] if len(x) > 1 else x[0], "null_zones")
+
+
+def _risk(p: Project, add, ranks):
+    if not p.zones or not p.equipment:
+        return add("todo", "Needs zones and equipment first", "محتاج مناطق ومعدات الأول", "")
+    seen = {}
+    for z in p.zones:
+        for h in HAZARDS:
+            r = ranks[z.id][h]
+            if r.grade != "N/A":
+                seen[(z.name, h)] = r
+            if r.overridden and not any(d.topic.startswith("Grade override") and h in d.topic and d.zone in (z.name, "") for d in p.decisions):
+                add("todo", f"{z.name} / {HAZARD_EN[h]}: grade set by hand without a written reason", f"{z.name} / {HAZARD_AR[h]}: الدرجة معدلة يدوي من غير سبب مكتوب", "override")
+            if r.grade == "A*":
+                add("info", f"{z.name} / {HAZARD_EN[h]}: A* - consider a QRA or prevention (Table 1, Annex C)", f"{z.name} / {HAZARD_AR[h]}: ‏A* — فكّر في QRA أو إجراء مانع", "")
+    if seen:
+        add("ok", f"{len(seen)} zone hazards graded", f"{len(seen)} خطر متصنف في المناطق", "")
+    else:
+        add("warn", "Every hazard is N/A: tolerable without an F&G system (EGPC Table 1) - set a grade by hand if the company asks for detection",
+            "كل المخاطر N/A: الخطر مقبول من غير نظام F&G (EGPC Table 1) — حدد درجة يدوي لو الشركة طالبة كشف", "override")
+
+
+def _coverage(p: Project, add, ranks, cov):
+    graded = [(z, h) for z in p.zones for h in HAZARDS if ranks[z.id][h].grade != "N/A"]
+    if not graded:
+        return add("info", "No graded hazard, so no coverage target", "مفيش خطر متصنف، فمفيش هدف تغطية", "")
+    from .coverage import zone_detectors_for
+    k2 = p.philosophy.two_oo_n()
+    if p.philosophy.gas_method == "prescriptive":
+        add("info", "Gas detectors are placed by rule (EGPC §8.2.1): the coverage figure is for information", "كواشف الغاز بتتوزع بقاعدة (EGPC §8.2.1): نسبة التغطية للعلم", "")
+    for z, h in graded:
+        ds = zone_detectors_for(p, z, h)
+        nm_e, nm_a = f"{z.name} / {HAZARD_EN[h]}", f"{z.name} / {HAZARD_AR[h]}"
+        ref = f"{z.id}|{h}"
+        if not ds:
+            add("todo", f"{nm_e}: no detector", f"{nm_a}: مفيش كاشف", ref)
+            continue
+        c = (cov or {}).get(ref)
+        if h != "fire" and p.philosophy.gas_method == "prescriptive":
+            add("ok", f"{nm_e}: {len(ds)} detectors by rule", f"{nm_a}: {len(ds)} كاشف بالقاعدة", ref)
+        elif c is None:
+            add("todo", f"{nm_e}: coverage not calculated", f"{nm_a}: التغطية لسه ما اتحسبتش", ref)
+        elif c.get("achieved") is None:
+            add("warn", f"{nm_e}: the graded volume is empty", f"{nm_a}: الحجم المصنّف فاضي", ref)
+        else:
+            lv = {"PASS": "ok", "MARGINAL": "warn"}.get(c["verdict"], "todo")
+            add(lv, f"{nm_e}: {c['achieved']:.0%} of {c['target']:.0%}", f"{nm_a}: ‏{c['achieved']:.0%} من {c['target']:.0%}", ref)
+        for t in (c or {}).get("blocked") or []:
+            add("todo", f"{t}: something solid stands in the beam - move it or raise it", f"{t}: فيه جسم صلب في مسار الشعاع — حرّكه أو ارفعه", ref)
+        if k2 and len(ds) == 1:
+            add("warn", f"{nm_e}: 2ooN needs at least two detectors", f"{nm_a}: التصويت 2ooN محتاج كاشفين على الأقل", ref)
+        for d in ds:
+            u = PL.unsuitable(p, z, d)
+            if u:
+                add("todo", u[0], u[1], ref)
+            if d.kind == "opgd":
+                ln = ((d.x2 - d.x) ** 2 + (d.y2 - d.y) ** 2 + (d.z2 - d.z) ** 2) ** .5
+                mx = R.GAS_DETECTOR_LIBRARY.get(d.model, {}).get("max_path_m", 120)
+                if ln > mx or ln < .5:
+                    add("warn", f"{d.tag}: path {ln:.0f} m (allowed 0.5 - {mx:g} m)", f"{d.tag}: طول المسار {ln:.0f} م (المسموح 0.5–{mx:g} م)", ref)
+    lost = [d.tag for d in p.detectors if not p.zone(d.zone_id) and not any(z.x0 <= d.x <= z.x1 and z.y0 <= d.y <= z.y1 for z in p.zones)]
+    if lost:
+        add("warn", f"Outside every zone: {_few(lost)}", f"بره كل المناطق: {_few(lost)}", "")
+
+
+def _d3d(p: Project, add, ranks, stale):
+    graded = [(z, h) for z in p.zones for h in HAZARDS if ranks[z.id][h].grade != "N/A"]
+    have = [(z, h) for z, h in graded if any(x.zone_id == z.id and x.hazard == h for x in p.d3d_results)]
+    if stale:
+        add("todo", "The 3D model changed after the results were imported: run Detect3D again", "الموديل 3D اتغير بعد استيراد النتائج: شغّل Detect3D تاني", "")
+    if not have:
+        lv = "info" if p.info.phase == "feed" else "warn"
+        return add(lv, "No Detect3D results yet: the built-in engine is a preliminary check", "لسه مفيش نتائج Detect3D: المحرك الداخلي تحقق مبدئي", "import")
+    add("ok" if len(have) == len(graded) else "warn", f"Detect3D results for {len(have)} of {len(graded)} zone hazards",
+        f"نتائج Detect3D لـ {len(have)} من {len(graded)} خطر", "import")
+
+
+def _eff(p: Project, add):
+    if not p.effectiveness:
+        return add("info", "Optional: needed only when a risk reduction is claimed for the F&G system (EGPC §3 leaves it out)",
+                   "اختياري: مطلوب بس لو هتحسب تقليل خطورة لنظام F&G (خارج نطاق EGPC §3)", "")
+    for c in p.effectiveness:
+        z = p.zone(c.zone_id)
+        rrf = c.unmitigated_freq / max(c.tolerable_freq, 1e-30)
+        add("warn" if rrf > 10 else "ok", f"{z.name if z else '-'} / {HAZARD_EN.get(c.hazard, c.hazard)}: needed RRF {rrf:.3g}" + (" - above 10: IEC 61511 applies" if rrf > 10 else ""),
+            f"{z.name if z else '-'} / {HAZARD_AR.get(c.hazard, c.hazard)}: ‏RRF المطلوب {rrf:.3g}" + (" — أعلى من 10: يطبق IEC 61511" if rrf > 10 else ""), "")
+
+
+def _just(p: Project, add):
+    add("ok" if p.assumptions else "todo", f"Assumptions: {len(p.assumptions)}", f"الافتراضات: {len(p.assumptions)}", "assumptions")
+    miss = [k for k, _, _ in R.REQUIRED_INPUTS if not p.info.inputs_available.get(k)]
+    txt = " ".join(p.assumptions).lower()
+    if miss and "input document" not in txt:
+        add("warn", f"{len(miss)} missing input documents are not covered by an assumption", f"{len(miss)} مدخل ناقص مش متغطي بافتراض", "assume_inputs")
+    blank = [d.topic or "?" for d in p.decisions if not d.why]
+    if blank:
+        add("todo", f"Decision without a reason: {_few(blank)}", f"قرار من غير سبب: {_few(blank)}", "decisions")
+
+
+def _report(p: Project, add):
+    i = p.info
+    for k, en, ar in (("prepared_by", "Prepared by", "اسم المُعد"), ("doc_no", "Document number", "رقم المستند")):
+        add("ok" if getattr(i, k) else "warn", en, ar, k)
+    done = sum(1 for d in deliverables(p) if d["ok"])
+    add("ok" if done == len(R.DELIVERABLES) else "todo", f"Report parts ready: {done} of {len(R.DELIVERABLES)}", f"أجزاء التقرير الجاهزة: {done} من {len(R.DELIVERABLES)}", "")
+
+
+def _few(tags, n=4):
+    return ", ".join(tags[:n]) + (f" +{len(tags) - n}" if len(tags) > n else "")
+
+
+def deliverables(p: Project) -> list[dict]:
+    """The report parts of EGPC §9.2 and whether the study already has the content for them."""
+    z, d = bool(p.zones), bool(p.detectors)
+    ok = {"philosophy": True, "areas": z, "method": True, "targets": z and bool(p.equipment), "maps": z and d, "zones": z, "layout": d, "table": d,
+          "assumptions": bool(p.assumptions), "software": True, "references": True}
+    return [{"key": k, "en": en, "ar": ar, "ws": ws, "ok": ok[k]} for k, en, ar, ws in R.DELIVERABLES]
+
+
+def guide(p: Project, cov: dict | None = None, stale: bool = False) -> dict:
+    """Every step with its checks, and the next thing to do. ``cov``: {"zone|hazard": {"achieved", "target", "verdict"}}."""
+    ranks = {z.id: rank_zone(p, z) for z in p.zones}
+    steps, nxt = [], None
+    run = {"project": lambda a: _basis(p, a), "plant": lambda a: _model(p, a), "ranking": lambda a: _risk(p, a, ranks),
+           "layout": lambda a: _coverage(p, a, ranks, cov), "d3d": lambda a: _d3d(p, a, ranks, stale), "eff": lambda a: _eff(p, a),
+           "just": lambda a: _just(p, a), "report": lambda a: _report(p, a)}
+    for sid, en, ar, sen, sar, ref in STEPS:
+        items: list = []
+        run[sid](lambda lv, e, a, at="": items.append({"lv": lv, "en": e, "ar": a, "at": at}))
+        lv = [i["lv"] for i in items]
+        st = "todo" if "todo" in lv else "warn" if "warn" in lv else "ok" if "ok" in lv else "info"
+        real = [x for x in lv if x != "info"]
+        steps.append({"id": sid, "en": en, "ar": ar, "sub_en": sen, "sub_ar": sar, "ref": ref, "state": st, "items": items,
+                      "done": round(sum(1.0 if x == "ok" else .7 if x == "warn" else 0 for x in real) / len(real), 3) if real else None})
+        if nxt is None and "todo" in lv:
+            it = next(i for i in items if i["lv"] == "todo")
+            nxt = {"ws": sid, **it}
+    if nxt is None:
+        for s in steps:
+            it = next((i for i in s["items"] if i["lv"] == "warn"), None)
+            if it:
+                nxt = {"ws": s["id"], **it}
+                break
+    part = [s["done"] for s in steps if s["done"] is not None]
+    return {"steps": steps, "next": nxt, "progress": round(sum(part) / max(len(part), 1), 3), "deliverables": deliverables(p)}
