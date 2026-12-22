@@ -413,6 +413,33 @@ def _orient(d, t):
     return d if d[0] * t[0] + d[1] * t[1] >= 0 else (-d[0], -d[1])
 
 
+def _bend_step(R: _Rays, p, t, od, step):
+    """The next step in a tight elbow, where the pipe turns more than a straight step allows: (point, measure, t).
+    Both edges must turn the same way, keep their distance, and go on doing so."""
+    tol = 0.025 * od + 5e-4
+
+    def turn(d, deg):
+        a = math.radians(deg)
+        return (d[0] * math.cos(a) - d[1] * math.sin(a), d[0] * math.sin(a) + d[1] * math.cos(a))
+
+    def at(q, d):
+        m = _measure(R, q, d, od, max_deg=14.0)
+        return m if m is not None and abs(m[0] + m[1] - od) <= tol and abs(m[0] - m[1]) <= 0.3 * od else None
+    for s in (step, step * 0.5):
+        for deg in (12, -12, 24, -24, 36, -36):
+            t2, th = turn(t, deg), turn(t, deg / 2)
+            q = (p[0] + th[0] * s, p[1] + th[1] * s)
+            m = at(q, t2)
+            if m is None:
+                continue
+            side = [math.copysign(1, deg) * (t[0] * e[1] - t[1] * e[0]) for e in (_orient(m[2], t2), _orient(m[3], t2))]
+            if min(side) < math.sin(math.radians(3)) or at((p[0] + th[0] * s / 2, p[1] + th[1] * s / 2), th) is None:
+                continue
+            if any(at((q[0] + d[0] * s * 0.6, q[1] + d[1] * s * 0.6), d) for d in (t2, turn(t2, deg / 2), turn(t2, deg))):
+                return q, m, t2
+    return (p[0] + t[0] * step, p[1] + t[1] * step), None, t
+
+
 def _walk(R: _Rays, start, t, od, max_len=600.0, jump_max=None, start_pt=None):
     """March along the pipe from start in direction t. Returns (points, gaps)."""
     step = min(max(od * 0.4, 0.01), 0.25)
@@ -427,6 +454,8 @@ def _walk(R: _Rays, start, t, od, max_len=600.0, jump_max=None, start_pt=None):
     for _ in range(int(max_len / step) + 10):
         q = (p[0] + t[0] * step, p[1] + t[1] * step)
         m = _measure(R, q, t, od)
+        if m is None:
+            q, m, t = _bend_step(R, p, t, od, step)
         if m is not None:
             dl, dr, da, db = m
             nx, ny = -t[1], t[0]
@@ -535,6 +564,54 @@ def _walk(R: _Rays, start, t, od, max_len=600.0, jump_max=None, start_pt=None):
     return pts, gaps, branches + [dict(t, end_tee=True) for t in tees]
 
 
+def no_steps_back(pts, od):
+    """The walk may run a little into a corner before it turns: such a step forward and back is not part of the pipe."""
+    P = [tuple(p) for p in pts]
+    i = 1
+    while 0 < i < len(P) - 1:
+        a, b, c = P[i - 1], P[i], P[i + 1]
+        u, v = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1])
+        m, n = math.hypot(*u), math.hypot(*v)
+        if m < 1e-9 or n < 1e-9 or min(m, n) < 1.5 * od and u[0] * v[0] + u[1] * v[1] < -0.9 * m * n:
+            del P[i]
+            i = max(i - 1, 1)
+        else:
+            i += 1
+    return P
+
+
+def trim_ends(R: _Rays, pts, od):
+    """A pipe that ends on a reducer or a cone: the walk went a little way into it. Back to where the full width starts."""
+    def full(p, t):
+        m = _measure(R, p, t, od, max_deg=5.0)
+        return m is not None and abs(m[0] + m[1] - od) <= 0.015 * od + 5e-4
+    P = [tuple(p) for p in pts]
+    for _side in (0, 1):
+        P.reverse()
+        a, L = P[-1], 0.0
+        for b in reversed(P[:-1]):                       # the last straight piece
+            if math.hypot(a[0] - b[0], a[1] - b[1]) > 1.2 * od:
+                L = math.hypot(a[0] - b[0], a[1] - b[1])
+                break
+        if not L:
+            continue
+        t = _u2(a[0] - b[0], a[1] - b[1])
+        at = lambda k: (a[0] - t[0] * k, a[1] - t[1] * k)  # noqa: E731
+        if full(at(0.01 * od), t) or _measure(R, at(0.03 * od), t, od) is None:      # good, or it ends on a header's centre line
+            continue
+        k = next((k * 0.1 * od for k in range(1, 11) if full(at(k * 0.1 * od), t) and full(at((k + 0.5) * 0.1 * od), t)), None)
+        if k is None:
+            continue
+        lo, hi = k, max(k - 0.1 * od, 0.0)
+        for _ in range(6):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if full(at(mid), t) else (lo, mid)
+        while len(P) > 2 and (P[-2][0] - at(lo)[0]) * t[0] + (P[-2][1] - at(lo)[1]) * t[1] > -1e-6:
+            del P[-2]
+        P[-1] = at(lo)
+    return P
+
+
 def _on_parallel_line(R, x, y, t, tol):
     c = R.grid.query(x - tol, y - tol, x + tol, y + tol)
     for k in c.tolist():
@@ -614,14 +691,16 @@ def path_quality(R: _Rays, pts, od) -> float:
     return ok / tot if tot > 0 else 0.0
 
 
-def trace_pipe(g, x: float, y: float, r: float, max_od: float = 1.25, simplify: bool = True) -> dict:
+def trace_pipe(g, x: float, y: float, r: float, max_od: float = 1.25, simplify: bool = True, od: float = 0.0) -> dict:
     """Follow a pipe drawn with two edge lines (optionally a centre line), starting from a click on any of its
     lines. Goes through bends (arcs or mitred), across fittings (valves, flanges, reducers drawn as other shapes)
     and straight on through tees; stops at the pipe's ends or where a branch meets a header.
 
     Only widths that match a standard pipe size are taken (actual OD or nominal inches), and every candidate is
     checked after the walk: the edges must really be there along the centre line. That keeps walls, valve
-    hand-wheels, equipment outlines and text boxes from being read as (oversized, odd-shaped) pipes."""
+    hand-wheels, equipment outlines and text boxes from being read as (oversized, odd-shaped) pipes.
+    ``od`` > 0: only a pipe of this diameter (it was measured before)."""
+    want = od
     if g is None or g._seg_grid is None or not len(g.segs):
         return {"error": "No lines in the drawing window."}
     R = _Rays(g)
@@ -647,7 +726,7 @@ def trace_pipe(g, x: float, y: float, r: float, max_od: float = 1.25, simplify: 
     for rank, i in enumerate(order):
         t, cands = _start_candidates(R, Sg[i].tolist(), x, y, max_od)
         for cx, cy, od in cands:
-            if od < 0.015 or od > max_od:
+            if od < 0.015 or od > max_od or want and abs(od - want) > 0.03 * want + 1e-3:
                 continue
             m = _measure(R, (cx, cy), t, od)
             if m is None or abs(m[0] - m[1]) > 0.2 * od:
@@ -668,11 +747,12 @@ def trace_pipe(g, x: float, y: float, r: float, max_od: float = 1.25, simplify: 
         length = sum(math.hypot(pts[j + 1][0] - pts[j][0], pts[j + 1][1] - pts[j][1]) for j in range(len(pts) - 1))
         if length < od * (0.5 if _c == 0 else 1.5):
             continue  # a symbol (valve diamond, flange) is not a pipe
+        pts = trim_ends(R, no_steps_back(pts, od), od)
         sp = rdp(pts, max(od * 0.06, 0.004)) if simplify else pts
         q = path_quality(R, sp, od)
         # score: real edges along the run, a standard size, and some length (a 1-step "pipe" is a guess)
         score = q + (0.25 if std else 0.0) + min(length / (6 * od), 1.0) * 0.15
-        if od > 0.5 and not _c == 0 and q < 0.95:
+        if od > 0.5 and not _c == 0 and q < (0.8 if want else 0.95):
             continue  # big "pipes" without a centre line are nearly always walls / symbol rows: be strict
         cand = (score, q, sp, od, gb[::-1] + gf, bb + bf, length, std)
         if best is None or score > best[0]:

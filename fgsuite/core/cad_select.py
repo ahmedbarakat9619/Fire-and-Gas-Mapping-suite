@@ -182,14 +182,23 @@ def _cross(q, P) -> bool:
     return bool((m & (o(A, B, C_) * o(A, B, D) <= 0) & (o(C_, D, A) * o(C_, D, B) <= 0)).any())
 
 
-def connected_items(items, ids, tol=0.02) -> list:
+def connected_items(items, ids, tol=0.02, plan=False) -> list:
     """Ids of the pipes, valves and in-line parts that make one connected run with the given items: an end (or the centre
-    of an in-line part) lies on the axis of the next one within its radius. Members of one group belong together too."""
+    of an in-line part) lies on the axis of the next one within its radius. Members of one group belong together too.
+    ``plan``: seen from above, whatever the levels are (to find the parts that should get the level of a pipe)."""
     def axis(it):
+        return [(p[0], p[1], 0.0) for p in line(it)] if plan else line(it)
+
+    def line(it):
         if it.kind == "run" or (it.kind == "asset" and it.path):
             return [tuple(map(float, (*p, it.z)[:3] if len(p) < 3 else p[:3])) for p in it.path]
         if it.kind == "pipe":
             return [(it.x1, it.y1, it.z), (it.x2, it.y2, it.z)]
+        if it.kind == "asset" and it.cls in ("pipe", "valve"):          # a fitting reaches from end to end
+            c, s = math.cos(math.radians(it.rot)), math.sin(math.radians(it.rot))
+            u = [(p[0] - it.x) * c + (p[1] - it.y) * s for p in it.footprint()]
+            if u and max(u) - min(u) > 1e-6:
+                return [(it.x + k * c, it.y + k * s, it.z) for k in (min(u), max(u))]
         return [(it.x, it.y, it.z)] if it.kind in ("valve", "asset") else []
 
     def dist(p, A):

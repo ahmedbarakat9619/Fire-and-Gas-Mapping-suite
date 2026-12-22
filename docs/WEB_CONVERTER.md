@@ -77,6 +77,21 @@
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
 
+### الجديد في الإصدار 6.6: رسم أذكى بالماوس
+
+- **Smart pick:** حرّك الماوس واللي هيتعمل بيظهر برتقالي، وكليك بيعمله. الماسورة بتتبع كلها بكيعانها، والبلف والفلانشة والريديوسر بياخدوا مقاسهم من الرسمة، والدايرة خزان، ولودنج أرم لو اسم الطبقة بيقول كده.
+- **النوع `auto`** بدل «equipment» دايماً: بيتحدد من اسم الطبقة ودورها والشكل، والرسالة بتقول ليه. لو غلط، غيّره من الشريط اللي تحت العنصر (أول زرار فيه)، والبرنامج بيعرض يغيّر اللي زيه كمان ويمشي على اختيارك في الجديد.
+- **المقابض** على العنصر المحدد:
+  - الماسورة: معيّن القطر (أو اسحب من أي حتة في حافتها) بيقف على المقاسات القياسية، و`Alt` = أي مقاس. الأطراف والأكواع بتتسحب، وعلامة `+` بتكمّل الماسورة من نفس الطرف. `Alt` + سحب نص الضلع = ينقل الضلع.
+  - البلف والريديوسر وباقي القطع: كل طرف بيروح مكان ما تسحبه بأي زاوية والطرف التاني ثابت، وكل قطر في الريديوسر لوحده.
+  - المعدات والأسطح: الطول والعرض من الجوانب، ونصف القطر للدواير، والدوران والنقل للكل.
+- **تحط قطعة من المكتبة:** كليك على شكلها المرسوم = بتاخد مقاسه، أو اسحب من طرف لطرف.
+- **الارتفاع التلقائي:** الماسورة الجديدة بتاخد ارتفاع الماسورة أو البلف اللي بتلمسه، وإلا آخر `CL Z` كتبته. المعدة اللي فوق سطح بتقف عليه. لو كتبت رقم، رقمك هو اللي بيتاخد. لإلغاء ده شيل علامة `auto level`.
+  - زرار **Take the level from another item** بياخد الارتفاع من عنصر تاني (نفس المحور، نفس القاع، أو فوقه).
+  - لما تغيّر ارتفاع ماسورة، البرنامج بيعرض يظبط البلوف والقطع المتصلة بيها معاها.
+- **النسخ:** زرار Copy تحت العنصر، أو `Ctrl+C` / `Ctrl+X` / `Ctrl+V`، أو `Ctrl` + سحب.
+- **واجهة أهدى:** الاختيارات اللي نادراً ما تحتاجها بقت ورا زرار `⋯ options`.
+
 ### الجديد في الإصدار 6.5: ارتفاع المواسير من الرسمة
 
 - **المواسير المرسومة 3D** بتاخد ارتفاعها وميلها والأجزاء الرأسية من الرسمة لوحدها، في Centreline وTrace pipe وPipe by two edges وConvert والتعرّف التلقائي. الاختيار `Z from drawing` في الشريط اللي فوق، وشغال من الأول. الخط المرسوم على Z = 0 بياخد الـ CL اللي انت كاتبه.
@@ -262,6 +277,22 @@
 `python -m fgsuite.web` (or `FG_Mapping_Suite.exe --web`) starts a local web tool (127.0.0.1 only, standard library
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
+
+### New in v6.6: smarter drawing with the mouse
+
+- **Smart pick**: what the click will make is shown in orange. A pipe is followed as a whole through its elbows and fittings; valves, flanges and reducers take the size, length and angle that are drawn; a circle is a vessel; a layer named after a loading arm gives a loading arm. Clicking something that is already modelled selects it.
+- **Class `auto`** replaces the fixed "equipment": read from the layer name, the layer role and the shape, and the message says why. Correct it in the bar under the item (first button); the same shapes can follow with one click, and later ones follow your correction.
+- **Size grips on every item**
+  - Pipes: the diameter diamond, or any point of the edge line, stops at the standard sizes (`Alt` = any size). Ends and bends are dragged, `+` continues the pipe from that end, `Alt` + the middle of a leg moves the leg.
+  - Valves, reducers and other in-line parts: each end goes where it is dragged, at any angle, while the other end stays. A reducer has a diameter grip at both ends.
+  - Equipment and surfaces: length and width from the sides, radius for round ones, turn and move for all.
+- **Library parts on the drawing**: click the drawn symbol to take its size, or drag from one end to the other.
+- **Automatic levels**: a new pipe takes the level of the pipe, valve or equipment it touches, else the last typed `CL Z`; equipment drawn on a surface stands on it. A typed value wins, and `auto level` in the strip switches this off.
+  - **Take the level from another item** (bar under the item): same centre line, same bottom, or on its top.
+  - After a pipe gets another level, the connected valves, fittings and pipes can follow with one click.
+- **Copy**: the Copy button, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`, or `Ctrl` + drag.
+- Rarely needed settings are behind `⋯ options`.
+- Known limits: symbols are recognised by their shape, so check the class of anything unusual. A valve between a pipe and a reducer may not be recognised; drag it from one end to the other instead.
 
 ### New in v6.5: pipe heights from the drawing
 

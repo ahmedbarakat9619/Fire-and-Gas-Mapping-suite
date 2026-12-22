@@ -61,7 +61,7 @@ function syncStrip(its){ const sf=its.find(isSurf), pp=its.find(isPipe), act=doc
   const setv=(id,v)=>{ const e=$(id); if(e&&e!==act&&v!==undefined&&v!==null&&!(typeof v==='number'&&isNaN(v))) e.value=v};
   if(sf){ const [a,b]=zr(sf); setv('newshape',shapeOf(sf)==='run'?'hcyl':shapeOf(sf)); setv('newcls',sf.cls); setv('newz0',a.toFixed(2)); setv('newh',(b-a).toFixed(2)) }
   if(pp){ if(NPS[pp.nps]) setv('newnps',pp.nps); setv('newcl',(pp.kind==='run'&&pp.path.length?pp.path[0][2]:pp.z).toFixed(2)); if(pp.kind==='run'){ const d=pp.bend>0?+(pp.bend/pp.od).toFixed(1):0; if([...$('newbend').options].some(o=>+o.value===d)) setv('newbend',String(d)) } } }
-async function stripEdit(f){ const armed=!IDLE_M.includes(mode); const its=selItems(); if(armed||!its.length) toolVals(false); if(!its.length||armed&&its.length>1) return; const v=$({shape:'newshape',cls:'newcls',z0:'newz0',h:'newh',nps:'newnps',cl:'newcl',bendD:'newbend'}[f]).value;
+async function stripEdit(f){ const armed=!IDLE_M.includes(mode); const its=selItems(); if(armed||!its.length) toolVals(false); if(!its.length||armed&&its.length>1||f==='cls'&&autoCls()) return; const v=$({shape:'newshape',cls:'newcls',z0:'newz0',h:'newh',nps:'newnps',cl:'newcl',bendD:'newbend'}[f]).value;
   if(f==='shape') return convertTo(its.map(i=>i.id),v);
   const tgt=its.filter(i=>['nps','cl','bendD'].includes(f)?isPipe(i):isSurf(i)); if(!tgt.length) return;
   if((f==='z0'||f==='h'||f==='cl')&&(v===''||isNaN(+v))) return;

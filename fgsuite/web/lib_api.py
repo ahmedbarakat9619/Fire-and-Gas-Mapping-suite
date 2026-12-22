@@ -14,6 +14,7 @@ from ..core import cad_convert as K
 from ..core import pipe_data as PD
 from ..core import presets as PR
 from ..core import recognise_map as RM
+from ..core import smart as SM
 from ..core.type_registry import REGISTRY
 
 # id prefix by library category, then by class
@@ -131,12 +132,31 @@ def _place(st, d):
         k[0].note = f"on {d['on']}" if on else "placed from the library"
         return [], k, [], f"{k[0].tag} added"
     msg = ""
-    if d.get("on") and t is not None:
-        x, y, z, rot, dn = _on_pipe(s, d["on"], x, y)
+    on = _on_pipe(s, d["on"], x, y) if d.get("on") and t is not None else None
+    if on:
+        x, y, z, rot, dn = on
         rot += float(d.get("rot") or 0) if d.get("turn") else 0
         if any(q["k"] == "dn" for q in t.params):
             p["dn"] = dn
         msg = f" on {d['on']} (DN{dn}, CL {z:.2f} m)"
+    if d.get("axis") and t is not None and t.place == "point":      # dragged from one end to the other
+        a, b = d["axis"][:2]
+        L = math.dist(a[:2], b[:2])
+        if L < .02:
+            raise ValueError("The two ends are the same point.")
+        x, y, rot = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+        if t.category in ("Piping", "Valves"):
+            p = SM.sizes_along(st.trace_graph(purpose="snap"), key, p, a[:2], b[:2], s.items)
+        p = SM.fit_length(key, p, L)
+        msg += f" · {L:.3f} m long"
+    elif d.get("fit") and t is not None and t.category in ("Piping", "Valves") and not d.get("turn"):
+        q = SM.fitting_at(st.trace_graph(purpose="snap"), float(d["x"]), float(d["y"]), key, s.items, d.get("on"))
+        if q:
+            x, y, rot = q["x"], q["y"], q["rot"]
+            p.update(q["params"])
+            msg += " · fitted to the drawing: " + q["why"]
+        elif d.get("need") and not on:
+            raise ValueError("No pipe here. Click on a pipe, on the gap a valve leaves in it, or drag from one end to the other.")
     if d.get("axis") and t is not None and t.place == "axis":       # two clicks: the ends of its axis
         a, b = d["axis"][:2]
         if math.dist(a[:2], b[:2]) < .02:
@@ -147,6 +167,11 @@ def _place(st, d):
         made, lk = PR.make(pre, x=x, y=y, z=z, rot=rot)
     else:
         made, lk = AS.create(key, p, x=x, y=y, z=z, rot=rot, **geo), []
+    if on is None and t is not None and t.category in ("Piping", "Valves") and len(made) == 1 and made[0].kind == "asset" and not d.get("fixed_z"):
+        z1, near, why = SM.pipe_level(s.items, [tuple(q[:2]) for q in d["axis"][:2]] if d.get("axis") else [(x, y)], PD.od(p.get("dn") or 100), made[0].z)
+        if near:
+            K.move_item(made[0], 0, 0, z1 - made[0].z)
+            msg += f" · CL {z1:.2f} m ({why} {near})"
     ids = adopt(s, made, label)
     if lk:
         named = new_leaks(s, [(k.x, k.y, k.z, k.kind, k.anchor or k.note) for k in lk])
@@ -268,6 +293,25 @@ def _update(st, d):
     return _answer(st, out, message="", select=[], leaks=not d.get("preview"))
 
 
+def _fit(st, d):
+    """A grip of a library part was dragged: new ends, width or diameters."""
+    s = st.s
+    it = next((i for i in s.items if i.id == d["id"] and i.kind == "asset"), None)
+    if it is None:
+        raise ValueError("This item is not a library part.")
+    if it.lock:
+        raise ValueError(f"{it.name} is locked.")
+    n = copy.deepcopy(SM.resize_part(it, d.get("a"), d.get("b"), d.get("w"), d.get("params")))
+    AS.refresh(n, strict=True)
+    (u0, u1), (v0, v1) = SM._local(n)
+    msg = f"{it.name}: {u1 - u0:.3f} x {v1 - v0:.3f} m"
+    if d.get("preview"):
+        return _answer(st, [n], message=msg, select=[])
+    _swap(s, [n])
+    K.resolve_relations(s)
+    return _answer(st, [n], message=msg, leaks=True)
+
+
 def _assign(st, d):
     """The items as another library type (also: accept a recognised candidate as what it was recognised as)."""
     s, out, bad = st.s, [], []
@@ -384,8 +428,8 @@ def _options(st, d):
     return {"export": st.s.options()}
 
 
-ROUTES = {"/api/asset/create": _create, "/api/asset/update": _update, "/api/asset/assign": _assign, "/api/asset/leaks": _leaks,
+ROUTES = {"/api/asset/create": _create, "/api/asset/fit": _fit, "/api/asset/update": _update, "/api/asset/assign": _assign, "/api/asset/leaks": _leaks,
           "/api/asset/info": _info, "/api/presets": _presets, "/api/presets/save": _preset_save, "/api/presets/delete": _preset_delete,
           "/api/presets/import": _preset_import, "/api/presets/export": _preset_export, "/api/export/options": _options}
-CHANGES = {"/api/asset/create", "/api/asset/update", "/api/asset/assign", "/api/asset/leaks", "/api/export/options"}
+CHANGES = {"/api/asset/create", "/api/asset/fit", "/api/asset/update", "/api/asset/assign", "/api/asset/leaks", "/api/export/options"}
 NO_DRAWING = {"/api/presets", "/api/presets/save", "/api/presets/delete", "/api/presets/import", "/api/presets/export"}

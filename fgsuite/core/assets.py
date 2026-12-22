@@ -65,6 +65,9 @@ def shape_of(it, tess: int = 24) -> SO.Shape:
             g["path"] = _tidy(g["path"], g["closed"])
         t.solid(k, p, g)
         s = k.done()
+        if "kx" in p or "ky" in p:
+            round_x = t.category in ("Piping", "Valves", "Piping specials")
+            s = SO.stretch(s, p.get("kx", 1.0), p.get("ky", 1.0), round_x, p.get("ax") == "v")
         if not s.parts:
             raise ValueError(f"'{t.label}' has no volume with these sizes.")
         _CACHE[key] = s

@@ -53,8 +53,9 @@ async function clearWindow(){ await flushSave(); invalidateGraph(); setState(awa
 async function loadSession(){ undoReset(); invalidateGraph(); setState(await api('/api/session/load',{path:$('sesspath').value})); await loadGeo(true); openStep(4)}
 async function saveTol(){ await flushSave(); const sn=+$('tsnap').value/1000, gp=+$('tgap').value/1000; if(!(sn>0)) return toast('Snap must be > 0',true);
   invalidateGraph(); setState(await api('/api/settings',{defaults:{trace_snap:sn,trace_gap:gp,trace_ignore_piping:$('tpipe').checked?1:0}})); await ensureGraph(); toast('Trace graph rebuilt')}
+const clsH=c=>{ const d=S&&S.defaults||{}; return {equipment:d.equipment_h,building:d.building_h,structure:d.structure_h,slab:d.slab_h,vessel:d.vessel_h,pit:d.pit_depth,roof:d.roof_h,custom:d.custom_h}[c]};
 function clsDefaults(){ if(IDLE_M.includes(mode)&&sel.size) return;   // the strip shows a selected item: only its class changes
-  const c=$('newcls').value.trim(), d=S?S.defaults:{}; const h={equipment:d.equipment_h,building:d.building_h,structure:d.structure_h,slab:d.slab_h,pit:d.pit_depth,roof:d.roof_h,custom:d.custom_h}[c];
+  const c=$('newcls').value.trim(), d=S?S.defaults:{}; if(c==='auto'){ $('newz0').value=$('newh').value=''; $('newz0').placeholder=$('newh').placeholder='auto'; return toolVals(false)} const h=clsH(c);
   if(h!==undefined){$('newh').value=(+h).toFixed(2)} $('newz0').value=c==='pit'?(-(+h||1)).toFixed(2):'0'; toolVals(false)}
 function refreshSide(){
   if(!S||!S.open){ $('info').innerHTML='Work folder: <b>'+(S?S.workdir:'')+'</b>'; return}
@@ -64,7 +65,7 @@ function refreshSide(){
   $('rot').value=S.settings.rot_deg||0; $('unitsWhy').textContent=i.units_reason;
   const w=S.settings.window; $('frame').innerHTML=`Origin (drawing units): <b>${(+S.settings.origin_x).toFixed(1)}, ${(+S.settings.origin_y).toFixed(1)}</b><br>Window: <b>${w&&w.length?w.map(v=>(+v).toFixed(0)).join(', '):'whole drawing'}</b>`;
   renderLayers();
-  { const all=[...new Set([...(S.classes||[]),'vessel','pipe',...S.items.map(i=>i.cls)])]; $('clslist').innerHTML=all.map(c=>`<option value="${esc(c)}">`).join(''); if(!$('newcls').value){$('newcls').value='equipment';clsDefaults()} }
+  { const all=[...new Set([...(S.classes||[]),'vessel','pipe',...S.items.map(i=>i.cls)])]; $('clslist').innerHTML=all.map(c=>`<option value="${esc(c)}">`).join('')+'<option value="auto">'; if(!$('newcls').value){$('newcls').value='auto';clsDefaults()} }
   for(const k of ['pipe_cl_z','min_vessel_r']){const e=$('df_'+k); if(e&&document.activeElement!==e) e.value=S.defaults[k]}
   if(document.activeElement!==$('tsnap')) $('tsnap').value=(S.defaults.trace_snap*1000).toFixed(1);
   if(document.activeElement!==$('tgap')) $('tgap').value=(S.defaults.trace_gap*1000).toFixed(0);
@@ -224,9 +225,9 @@ function applyGrip(g,c,straight){ const it=g.it; c=[r4(c[0]),r4(c[1])];
 function delVertex(g){ const it=g.it; if(it.kind==='prism'){ if(it.pts.length<=3) return toast('A surface needs at least 3 corners',true); snapshot(); it.pts.splice(g.i,1); it.outline=[]; changed(); toast('Corner deleted')}
   else if(it.kind==='run'){ if(it.path.length<=2) return; snapshot(); const x0=it.path[g.i][0],y0=it.path[g.i][1]; it.path=it.path.filter(p=>!(Math.abs(p[0]-x0)<1e-6&&Math.abs(p[1]-y0)<1e-6)); if(it.path.length<2){ undo(); return} changed(); toast('Bend deleted')} }
 function drawGrips(){ const it=gripItem(); if(!it||!['select','pan','move','copy','rotate'].includes(mode)) return; const d=DPR(), s=4.5*d;
-  for(const g of gripsOf(it)){ const x=sx(g.p[0]),y=sy(g.p[1]); ctx.beginPath(); if(g.t==='rot'){ if(drag&&drag.grip&&drag.grip.t!=='rot') continue; ctx.strokeStyle='#0284c7'; ctx.lineWidth=1.3*d; ctx.moveTo(sx(g.top[0]),sy(g.top[1])); ctx.lineTo(x,y+6*d); ctx.stroke(); ctx.beginPath(); ctx.arc(x,y,6*d,0,7); ctx.fillStyle=THM.cv; ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(x,y,2*d,0,7); ctx.fillStyle='#0284c7'; ctx.fill(); continue} if(g.t==='cm'||g.t==='hc'){ ctx.strokeStyle='#0284c7'; ctx.lineWidth=2*d; ctx.moveTo(x-6*d,y);ctx.lineTo(x+6*d,y);ctx.moveTo(x,y-6*d);ctx.lineTo(x,y+6*d); ctx.stroke(); continue}
+  for(const g of gripsOf(it)){ const x=sx(g.p[0]),y=sy(g.p[1]); ctx.beginPath(); if(g.t==='rot'){ if(drag&&drag.grip&&drag.grip.t!=='rot') continue; ctx.strokeStyle='#0284c7'; ctx.lineWidth=1.3*d; ctx.moveTo(sx(g.top[0]),sy(g.top[1])); ctx.lineTo(x,y+6*d); ctx.stroke(); ctx.beginPath(); ctx.arc(x,y,6*d,0,7); ctx.fillStyle=THM.cv; ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(x,y,2*d,0,7); ctx.fillStyle='#0284c7'; ctx.fill(); continue} if(g.t==='pext'){ ctx.arc(x,y,6*d,0,7); ctx.fillStyle='#0284c7'; ctx.fill(); ctx.beginPath(); ctx.strokeStyle='#fff'; ctx.lineWidth=1.6*d; ctx.moveTo(x-3.2*d,y);ctx.lineTo(x+3.2*d,y);ctx.moveTo(x,y-3.2*d);ctx.lineTo(x,y+3.2*d); ctx.stroke(); continue} if(g.t==='cm'||g.t==='hc'){ ctx.strokeStyle='#0284c7'; ctx.lineWidth=2*d; ctx.moveTo(x-6*d,y);ctx.lineTo(x+6*d,y);ctx.moveTo(x,y-6*d);ctx.lineTo(x,y+6*d); ctx.stroke(); continue}
     if(g.t==='mid'||g.t==='pmid'){ ctx.arc(x,y,s*0.75,0,7); ctx.fillStyle=THM.cv; ctx.fill(); ctx.strokeStyle='#0284c7'; ctx.lineWidth=1.4*d; ctx.stroke() }
-    else if(g.t==='r'||g.t==='bul'){ ctx.moveTo(x,y-s*1.2);ctx.lineTo(x+s*1.2,y);ctx.lineTo(x,y+s*1.2);ctx.lineTo(x-s*1.2,y);ctx.closePath(); ctx.fillStyle='#0284c7'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=1*d; ctx.stroke() }
+    else if(g.t==='r'||g.t==='bul'||g.di){ ctx.moveTo(x,y-s*1.2);ctx.lineTo(x+s*1.2,y);ctx.lineTo(x,y+s*1.2);ctx.lineTo(x-s*1.2,y);ctx.closePath(); ctx.fillStyle='#0284c7'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=1*d; ctx.stroke() }
     else { ctx.rect(x-s,y-s,2*s,2*s); ctx.fillStyle='#0284c7'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=1.2*d; ctx.stroke() } } }
 
 // ---------------------------------------------------------------- tools
@@ -307,7 +308,8 @@ async function entityClick(w){ const j=await api('/api/trace/entity',{x:w[0],y:w
   if(!en) return toast('No closed polyline / circle under the cursor',true);
   const shp=$('newshape').value;
   if(en.circle&&shp!=='prism'&&shp!=='vcyl'){ const [x,y,r]=en.circle; const o=[];for(let t=0;t<24;t++)o.push([x+r*Math.cos(t*Math.PI/12),y+r*Math.sin(t*Math.PI/12)]); return addShaped(o,shp,{src:'entity',layer:en.layer})}
-  if(en.circle){ snapshot(); const [x,y,r]=en.circle; const cls=$('newcls').value; const it=blank('vcyl',cls==='equipment'?'vessel':cls); it.x=x;it.y=y;it.r=r;it.z0=+$('newz0').value;it.z1=it.z0+(+$('newh').value);it.layer=en.layer;it.src='entity';
+  if(en.circle&&autoCls()) return smartPut({circle:en.circle,layer:en.layer,src:'entity'});
+  if(en.circle){ snapshot(); const [x,y,r]=en.circle; const cls=clsNow(); const it=blank('vcyl',cls==='equipment'?'vessel':cls); it.x=x;it.y=y;it.r=r;it.z0=pz0();it.z1=it.z0+ph();it.layer=en.layer;it.src='entity';
     it.id=nextId(PRE[it.cls]||'CY');it.name=it.id;autoParent(it);S.items.push(it);sel=new Set([it.id]);changed();toast(`${it.id} added: vertical cylinder r=${r.toFixed(3)} m`);return}
   addSurface(en.pts,{src:'entity',layer:en.layer})}
 async function splitClick(raw,w){ if(!splitT){ const it=itemAt(raw,i=>i.kind==='prism'&&!i.candidate); if(!it) return toast('Click inside a traced surface',true); splitT=it.id; sel=new Set([it.id]); setGuide(); renderTable(); draw(); return}
@@ -315,7 +317,7 @@ async function splitClick(raw,w){ if(!splitT){ const it=itemAt(raw,i=>i.kind==='
 async function pipe2eClick(raw){ if(!pipeP1){pipeP1=raw;setGuide();draw();return} const p1=pipeP1; pipeP1=null; setGuide();
   const j=await api('/api/trace/pipe_edges',{p1,p2:raw,r:tolW(10),levels:$('zdwg').checked}); const r=j.pipe; draw(); if(r.error) return toast(r.error,true);
   if(r.path){ const it=addRun(r.path,r.od_nps,r.nps,'edges',`edges ${(r.od*1000).toFixed(0)} mm apart -> ${r.nps} · height from the drawing`); return toast(`${it.id}: ${r.nps} (measured ${(r.od*1000).toFixed(0)} mm)${zSays(r)}`)}
-  snapshot(); const it=blank('pipe','pipe'); Object.assign(it,{x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2,od:r.od_nps,nps:r.nps,z:+$('newcl').value,src:'edges'});
+  const lv=await levelOf([[r.x1,r.y1],[r.x2,r.y2]],r.od_nps); snapshot(); const it=blank('pipe','pipe'); Object.assign(it,{x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2,od:r.od_nps,nps:r.nps,z:lv.z,src:'edges'});
   it.id=nextId('P');it.name=it.id+' '+r.nps;it.note=`edges ${(r.od*1000).toFixed(0)} mm apart -> ${r.nps}`;S.items.push(it);sel=new Set([it.id]);changed();tab('pipe');toast(`${it.id}: ${r.nps} (measured ${(r.od*1000).toFixed(0)} mm), length ${r.length} m`)}
 async function levelClick(raw,e){ const j=await api('/api/text_at',{x:raw[0],y:raw[1],r:tolW(6)}); const h=j.hit; if(!h) return toast('Click on a text',true);
   const lv=h.level; const items=selItems(); const surf=items.filter(isSurf), pipes=items.filter(isPipe);
@@ -373,11 +375,11 @@ function onEdge(p,poly,t){for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[
 function containing(fp,self){ let best=null,ba=1e18; for(const s of S.items){ if(s===self||s.kind!=='prism'||s.candidate||!s.include) continue; const a=Math.abs(areaOf(s.pts)); if(a<=Math.abs(areaOf(fp))+1e-9) continue; if(a<ba&&insidePoly(fp,s.pts)){ba=a;best=s}} return best}
 function autoParent(it){ if(!$('autorel').checked) return; const p=containing(it.kind==='prism'?it.pts:fpOf(it),it); if(!p) return; it.parent=p.id; it.mode=(it.cls==='pit'&&it.kind==='prism')?'hole':'stack'}
 function addSurface(pts,ex){ ex=ex||{}; pts=pts.map(p=>[+(+p[0]).toFixed(4),+(+p[1]).toFixed(4)]); const a=Math.abs(areaOf(pts)); if(a<1e-6) return toast('Area too small',true);
-  const shp=$('newshape').value; if(shp!=='prism') return addShaped(pts,shp,ex);
+  const shp=$('newshape').value; if(shp!=='prism') return addShaped(pts,shp,ex); if(autoCls()) return smartPut({pts,holes:ex.holes,closures:ex.closures,ctrl:ex.ctrl,layer:ex.layer,src:ex.src});
   const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
   const dup=S.items.find(s=>s.kind==='prism'&&!s.candidate&&Math.abs(Math.abs(areaOf(s.pts))-a)<=a*0.002+1e-6&&Math.abs(Math.min(...s.pts.map(p=>p[0]))-Math.min(...xs))<1e-3&&Math.abs(Math.min(...s.pts.map(p=>p[1]))-Math.min(...ys))<1e-3);
   if(dup){ sel=new Set([dup.id]); showRow(dup); draw(); return toast(`Already traced as ${dup.id}`,true)}
-  snapshot(); const cls=$('newcls').value; const it=blank('prism',cls); it.pts=pts; it.holes=(ex.holes||[]).map(h=>h.map(p=>[r4(p[0]),r4(p[1])])); it.ctrl=ex.ctrl||[]; it.z0=+$('newz0').value; it.z1=it.z0+(+$('newh').value||0.1);
+  snapshot(); const cls=clsNow(); const it=blank('prism',cls); it.pts=pts; it.holes=(ex.holes||[]).map(h=>h.map(p=>[r4(p[0]),r4(p[1])])); it.ctrl=ex.ctrl||[]; it.z0=pz0(); it.z1=it.z0+ph();
   it.src=ex.src||''; it.closures=ex.closures||[]; it.layer=ex.layer||'(traced)'; it.id=nextId(PRE[cls]||'SF'); it.name=it.id;
   it.note=(ex.closures&&ex.closures.length?ex.closures.length+' gap(s) closed; ':'')+ex.src;
   autoParent(it); S.items.push(it); sel=new Set([it.id]); changed(); tab('surf'); const r=S.items.find(i=>i.id===it.id);
@@ -397,8 +399,9 @@ function addValve(w){ const best=nearestPipe(w,1.0); if(!best) return toast('Cli
   Object.assign(it,{x:+x.toFixed(4),y:+y.toFixed(4),z:+best[3].toFixed(4),lx:along?L:Wd,ly:along?Wd:L,lz:Wd,src:'click',note:'on '+p.name}); it.id=nextId('V'); it.name=it.id; S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); toast(it.id+' added on '+p.name)}
 
 // ---------------------------------------------------------------- shapes, pipe runs, move / copy / rotate
-function clsNow(){ return ($('newcls').value||'custom').trim()||'custom'}
-async function addShaped(pts,shp,ex){ ex=ex||{}; const z0=+$('newz0').value, h=+$('newh').value||0.1; let cls=clsNow();
+const autoCls=()=>$('newcls').value.trim().toLowerCase()==='auto';
+function clsNow(){ return autoCls()?'equipment':($('newcls').value||'custom').trim()||'custom'}
+async function addShaped(pts,shp,ex){ ex=ex||{}; const z0=pz0(), h=ph(); let cls=clsNow();
   if(shp==='riser'){ const j=await api('/api/fit',{pts,shape:'vcyl',z0,h}); const f=j.item; snapshot(); const it=blank('run','pipe');
     const od=2*f.r; let nps=''; for(const [k,v] of Object.entries(NPS)) if(Math.abs(v-od)<0.004) nps=k;
     Object.assign(it,{path:[[f.x,f.y,z0],[f.x,f.y,z0+h]],od:+(NPS[nps]||od).toFixed(4),nps:nps||('OD '+(od*1000).toFixed(0)+' mm'),z:z0,src:ex.src||'riser',layer:ex.layer||'(traced)'});
@@ -414,6 +417,7 @@ function addRun(path2d,od,nps,src,note){ const z=+$('newcl').value; snapshot(); 
   S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); return it}
 async function tracePipeClick(raw){ if(!graph) await ensureGraph(); guide('Following the pipe ...');
   const j=await api('/api/trace/pipe',{x:raw[0],y:raw[1],r:tolW(8),levels:$('zdwg').checked}); const r=j.pipe; setGuide(); if(r.error) return toast(r.error,true);
+  if(r.same) return pickOld(r.same); await levelTo(r,r.od_nps);
   const it=addRun(r.path,+(+r.od_nps).toFixed(4),r.nps,'trace',`traced: edges ${(r.od*1000).toFixed(0)} mm apart, ${r.gaps.length} fitting gap(s)${r.levels?' · height from the drawing':''}`);
   let msg=`${it.id}: ${r.nps} · ${r.length.toFixed(2)} m · ${r.path.length-1} legs/bends${zSays(r)}`;
   if(r.gaps.length&&$('gapleaks').checked){ const tags=new Set(S.leaks.map(l=>l.tag)); let n=1;
@@ -422,15 +426,15 @@ async function tracePipeClick(raw){ if(!graph) await ensureGraph(); guide('Follo
     changedLeaks(); msg+=` · ${r.gaps.length} leak proposals (valves/flanges) in the Leak sources tab`}
   const br=r.branches.filter(b=>!b.end_tee).length; if(br) msg+=` · ${br} branch(es) - click them to trace`; toast(msg)}
 // what the height of a new pipe comes from, for its message
-function zSays(r){ if(!r.levels) return ` · CL ${(+$('newcl').value).toFixed(2)} m as typed`; const [a,b]=r.levels, s=(r.steps||[])[0]; return ` · CL ${b-a<.005?a.toFixed(2):a.toFixed(2)+' to '+b.toFixed(2)} m from the drawing`+(a<-.005?' · BELOW GROUND: check it':'')+(r.more?` · ${r.more} more above it: click again`:'')+(s?` · stopped at ${s.z.toFixed(2)} m: the next line is at ${s.to.toFixed(2)} m with no riser drawn`:'')}
+function zSays(r){ if(!r.levels) return r.why?` · CL ${r.path[0][2].toFixed(2)} m: ${r.why} ${r.from}`: ` · CL ${(+$('newcl').value).toFixed(2)} m as typed`; const [a,b]=r.levels, s=(r.steps||[])[0]; return ` · CL ${b-a<.005?a.toFixed(2):a.toFixed(2)+' to '+b.toFixed(2)} m from the drawing`+(a<-.005?' · BELOW GROUND: check it':'')+(r.more?` · ${r.more} more above it: click again`:'')+(s?` · stopped at ${s.z.toFixed(2)} m: the next line is at ${s.to.toFixed(2)} m with no riser drawn`:'')}
 async function centrelineClick(raw){ if(!graph) await ensureGraph(); const j=await api('/api/trace/centreline',{x:raw[0],y:raw[1],r:tolW(8),levels:$('zdwg').checked}); const r=j.line;
-  if(r.error) return toast(r.error,true); const n=$('newnps').value; const it=addRun(r.path,NPS[n],n,'centreline',r.levels?'height from the drawing':''); toast(`${it.id}: ${n} · ${r.length.toFixed(2)} m along the centre line${zSays(r)}`)}
+  if(r.error) return toast(r.error,true); await levelTo(r,NPS[$('newnps').value]); const n=$('newnps').value; const it=addRun(r.path,NPS[n],n,'centreline',r.levels?'height from the drawing':''); toast(`${it.id}: ${n} · ${r.length.toFixed(2)} m along the centre line${zSays(r)}`)}
 function routeClick(w){ const z=route.length?route[route.length-1][2]:+$('newcl').value; const p=[+w[0].toFixed(4),+w[1].toFixed(4),z];
   if(route.length&&Math.hypot(p[0]-route[route.length-1][0],p[1]-route[route.length-1][1])<tolW(2)) return; route.push(p); draw()}
-function finishRoute(){ if(route.length<2) return toast('At least 2 points',true); const n=$('newnps').value, pts=route.slice(); route=[];
+async function finishRoute(){ let lw=''; if(route.length<2) return toast('At least 2 points',true); if(route.every(p=>p[2]===route[0][2])&&route[0][2]===+$('newcl').value&&$('newcl2').value.trim()===''){ const q=route, l=await levelOf(q,NPS[$('newnps').value]); if(route!==q) return; for(const p of q) p[2]=l.z; if(l.from) lw=` · CL ${l.z.toFixed(2)} m (${l.why} ${l.from})`} const n=$('newnps').value, pts=route.slice(); route=[];
   const od0=parseLen($('newod').value), ins=toNum($('newins').value), z2=parseLen($('newcl2').value), od=(od0>0?od0:NPS[n])+(ins>0?2*ins/1000:0), flat=pts.every(p=>p[2]===pts[0][2]);
   if(!isNaN(z2)&&flat){ let L=0; const D=pts.map((p,i)=>L+=i?Math.hypot(p[0]-pts[i-1][0],p[1]-pts[i-1][1]):0), z1=pts[0][2]; pts.forEach((p,i)=>{p[2]=r4(z1+(z2-z1)*D[i]/L)})}   // an even slope along the route
-  const it=addRun(pts,od,od0>0?'OD '+Math.round(od0*1000)+' mm':n,'route'); if(ins>0) it.note=(it.note?it.note+' · ':'')+'insulation '+ins+' mm'; it.bend=+$('newbend').value>0?+(+$('newbend').value*od).toFixed(4):0; changed(); toast(`${it.id}: ${n} route, ${runLen(it).toFixed(2)} m`)}
+  const it=addRun(pts,od,od0>0?'OD '+Math.round(od0*1000)+' mm':n,'route'); if(ins>0) it.note=(it.note?it.note+' · ':'')+'insulation '+ins+' mm'; it.bend=+$('newbend').value>0?+(+$('newbend').value*od).toFixed(4):0; changed(); toast(`${it.id}: ${n} route, ${runLen(it).toFixed(2)} m`+lw)}
 function rotP(p,c,a){const co=Math.cos(a),si=Math.sin(a);return [c[0]+(p[0]-c[0])*co-(p[1]-c[1])*si,c[1]+(p[0]-c[0])*si+(p[1]-c[1])*co]}
 const r4=v=>+(+v).toFixed(4);
 function moveIt(it,dx,dy,dz){ it.x1=r4(it.x1+dx);it.x2=r4(it.x2+dx);it.y1=r4(it.y1+dy);it.y2=r4(it.y2+dy);it.x=r4(it.x+dx);it.y=r4(it.y+dy);it.z=r4(it.z+dz);it.z0=r4(it.z0+dz);it.z1=r4(it.z1+dz);

@@ -9,7 +9,7 @@ const {chromium}=require('playwright'); const [,,URL_,DXF,SHOT]=process.argv;
  const O=await ev(()=>{ const s=S.settings; return [50-s.origin_x/1000,20-s.origin_y/1000]});
  const at=async(x,y)=>{ const q=await ev(([x,y])=>{ const r=$('main').getBoundingClientRect(); return [r.left+sx(x),r.top+sy(y)]},[x+O[0],y+O[1]]); await p.mouse.move(q[0]-3,q[1]); await p.mouse.move(...q); await p.mouse.click(...q); await wait(450)};
  const last=()=>ev(()=>{ const i=S.items[S.items.length-1]; return i?{n:S.items.length,kind:i.kind,z:i.path.map(q=>q[2]),pz:i.z,note:i.note,layer:i.layer}:{n:0}}), said=()=>ev(()=>$('toast').textContent), rng=z=>[Math.min(...z),Math.max(...z)].join();
- await ev(()=>setMode('cline')); await wait(400); await ev(()=>{ $('newcl').value='1.7'}); ok('option is offered and on',await ev(()=>$('lzdwg').offsetParent!==null&&$('zdwg').checked));
+ await ev(()=>{ if(!PREF.adv) advToggle(); return setMode('cline')}); await wait(400); await ev(()=>{ $('newcl').value='1.7'}); ok('option is offered and on',await ev(()=>$('lzdwg').offsetParent!==null&&$('zdwg').checked));
  await at(12,0); let i=await last(); ok('sloping pipe',i.n===1&&rng(i.z)==='2.4,3',i); ok('the message says where the height is from',/2\.40 to 3\.00 m from the drawing/.test(await said()),await said());
  await at(3,5); i=await last(); ok('riser',i.z.length===4&&rng(i.z)==='1,4',i);
  for(const z of [3,4.5,6]){ await at(9,20); i=await last(); ok('tier '+z,rng(i.z)===z+','+z,i)}

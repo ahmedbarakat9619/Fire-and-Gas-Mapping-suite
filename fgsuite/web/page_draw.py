@@ -17,7 +17,7 @@ $('ortho').checked=PREF.ortho;
 const normNum=FGCore.num.norm, toNum=t=>{const v=FGCore.num.plain(t);return isNaN(v)?FGCore.num.toNum(t):v}, parseLen=FGCore.num.len;
 // text number boxes accept units too (a type=number box refuses "2500mm")
 for(const id of ['newz0','newh','newcl']){ const e=$(id); e.type='text'; e.inputMode='decimal'; e.style.width='74px'; e.title='metres, or with a unit: 2500mm · 2.5m · 8ft · 2,5';
-  e.addEventListener('change',ev=>{ const v=parseLen(e.value); if(isNaN(v)){ ev.stopImmediatePropagation(); toast('"'+e.value+'" is not a length. Use 2.5, 2500mm, 8ft ...',true); e.value=e.dataset.ok||'0'; return} e.value=String(+v.toFixed(4)); e.dataset.ok=e.value; if(window.gl3dDraw) gl3dDraw()},true)}
+  e.addEventListener('change',ev=>{ if(e.value.trim()===''&&id!=='newcl'&&autoCls()) return; const v=parseLen(e.value); if(isNaN(v)){ ev.stopImmediatePropagation(); toast('"'+e.value+'" is not a length. Use 2.5, 2500mm, 8ft ...',true); e.value=e.dataset.ok||'0'; return} e.value=String(+v.toFixed(4)); e.dataset.ok=e.value; if(window.gl3dDraw) gl3dDraw()},true)}
 document.addEventListener('change',e=>{ const t=e.target; if(t.dataset&&t.dataset.len!==undefined){ const v=parseLen(t.value); if(isNaN(v)){ e.stopImmediatePropagation(); toast('"'+t.value+'" is not a length',true); t.value=t.defaultValue} else t.value=String(+v.toFixed(4))}},true);
 
 // ================================================================ the aimed point
@@ -104,7 +104,7 @@ async function hudEnter(){ const a=lastPt(), lk=Object.assign({},LOCK); if(HUDZ&
 // ================================================================ shape tools
 let PT=null;   // {t: tool, pts: [], free: bool}
 const OPTS={}; const opt=(m,k)=>{ const o=TOOLS[m].opts.find(x=>x.k===k); const v=(PREF.opt[m]||{})[k]; return v===undefined?o.d:v};
-const pz0=()=>+$('newz0').value||0, ph=()=>+$('newh').value||0.1;
+const pz0=()=>+$('newz0').value||0, ph=()=>+$('newh').value||(autoCls()?clsH('equipment'):0)||0.1;
 const circ=(x,y,r,n)=>{const o=[];n=n||48;for(let t=0;t<n;t++)o.push([x+r*Math.cos(t*2*Math.PI/n),y+r*Math.sin(t*2*Math.PI/n)]);return o};
 const mkP=(cls,pts,z0,z1,name)=>Object.assign(blank('prism',cls),{pts:pts.map(p=>[r4(p[0]),r4(p[1])]),z0:r4(z0),z1:r4(z1),name:name||''});
 const mkR=(cls,path,od,name)=>Object.assign(blank('run',cls),{path:path.map(p=>p.map(r4)),od:r4(od),z:r4(path[0][2]),name:name||''});
@@ -170,8 +170,10 @@ function ptCommit(){ if(PT.d) return pathCommit(false); const t=PT.t, P=PT.pts.m
   if(t.outline){ let o=t.outline(P); if(t.close) o=cleanOutline(o); const x=o.length>3&&selfCross(o); if(x){ PT.bad=[o[x[0]],o[x[1]]]; draw(); return toast('The outline crosses itself (red marks). Backspace removes the last corner.',true)}
     if(o.length<3||Math.abs(areaOf(o))<1e-6){ ptReset(); return toast('The outline has no area',true)}
     ptReset(); return addSurface(o,{src:t.close?'polygon':'box'})}
-  const l=t.items(P,PT); if(!l.length){ ptReset(); return toast('Nothing to add: check the sizes in the strip',true)} ptReset(); addItems(l,t.lbl)}
+  const l=t.items(P,PT); if(!l.length){ ptReset(); return toast('Nothing to add: check the sizes in the strip',true)} ptReset(); placeItems(l,t.lbl)}
 function ptReset(){ if(PT){PT.pts=[];PT.bad=null;PT.free=false;if(PT.t.path) newPath()} LOCK={}; GUIDES=[]; TRK=[]; draw(); ov3Later(); setGuide()}
+// what a drawing tool made: with the class "auto" the server names it and puts it on its surface
+function placeItems(l,lbl){ if(l.length===1&&autoCls()&&smartTool(l[0])){ const i=l[0]; return smartPut(i.kind==='vcyl'?{circle:[i.x,i.y,i.r],src:mode}:{pts:i.pts,holes:i.holes,ctrl:i.ctrl,src:mode})} return addItems(l,lbl)}
 // add several finished items as one undo step (grouped when there is more than one)
 function addItems(l,lbl){ snapshot(lbl); let g=''; if(l.length>1){ let n=1; const gs=new Set(S.items.map(i=>i.group)); while(gs.has('G'+String(n).padStart(2,'0'))) n++; g='G'+String(n).padStart(2,'0')}
   for(const it of l){ delete it.fp; it.id=nextId(PRE[it.cls]||(it.kind==='sphere'?'SP':it.kind==='run'?'P':'CU')); it.name=it.name||it.id+(it.nps?' '+it.nps:''); it.group=g; it.src=it.src||mode; if(l.length===1&&!isRef(it)&&!(it.kind==='run'&&it.cls==='pipe')){ autoParent(it); if(it.parent&&it.kind==='run') it.mode='stack'} S.items.push(it)}
@@ -216,7 +218,7 @@ function finishTool(){ if(SELP) return finishSelPath(); if(PT) return PT.pts.len
 function undoPoint(){ hudBlur(); if(SELP&&SELP.pts.length) SELP.pts.pop(); else if(ED&&(ED.a||ED.it)){ ED=null; ghostOff()} else if(PT&&PT.d&&PT.pts.length){ PT.d.back(); pathSync()} else if(PT&&PT.pts.length){ PT.pts.pop(); PT.bad=null } else if(mode==='route'&&route.length) route.pop(); else if(mode==='walk'&&draft.length){ const n=batches.pop()||1; draft.splice(draft.length-n,n); chainsPv=null; MAG=null } else if(xform&&xform.ref) xform.ref=null; else if(xform&&xform.base) xform.base=null; else if(draft.length) draft.pop(); else if(pipeP1) pipeP1=null; else if(splitT) splitT=null; else return false; setGuide(); draw(); ov3Later(); return true}
 function cancelTool(){ hudBlur(); $('hud').style.display='none'; if(drag){ dragCancel(); return} if(drafting()){ if(PT) ptReset(); ED=null; SELP=SELP&&{...SELP,pts:[]}; MAG=null; ghostOff(); draft=[];batches=[];chainsPv=null;pipeP1=null;splitT=null;route=[]; if(xform){xform.base=null;xform.ref=null} setGuide(); draw(); ov3Later(); return}
   if(MEAS.length){ MEAS=[]; return draw()} if(DSEL.size&&['select','pan'].includes(mode)&&!sel.size){ return dselClear()} if(mode==='select'||mode==='pan'){ if(sel.size||zoneSel||leakSel.size){ zoneSel=null; leakSel.clear(); clearSel(); ov3Later(); return} return mode==='pan'?0:setMode('pan')} setMode('select')}
-function dragCancel(){ const d=drag; drag=null; if(d&&d.snap0&&d.moved){ const s=JSON.parse(d.snap0); S.items=s.items; S.leaks=s.leaks; S.zones=s.zones; leakSel.forEach(i=>i<S.leaks.length||leakSel.delete(i)); for(const it of S.items) it.fp=fpOf(it); renderTable()} cv.style.cursor='crosshair'; draw(); ov3Later()}
+function dragCancel(){ const d=drag; drag=null; if(d&&d.grip&&d.grip.req) ghostOff(); if(d&&d.snap0&&d.moved){ const s=JSON.parse(d.snap0); S.items=s.items; S.leaks=s.leaks; S.zones=s.zones; leakSel.forEach(i=>i<S.leaks.length||leakSel.delete(i)); for(const it of S.items) it.fp=fpOf(it); renderTable()} cv.style.cursor='crosshair'; draw(); ov3Later()}
 
 // ---------------------------------------------------------------- modify: mirror, scale, array, offset, merge
 xformClick=function(w){ if(!sel.size) return toast('Select items first',true); if(!xform) xform={kind:mode}; if(!xform.base){ xform.base=w; setGuide(); return draw()}
@@ -269,25 +271,25 @@ cv.addEventListener('pointerdown',e=>{ if(e.pointerType==='mouse'||e.pointerType
   if(e.button!==0) return;
   if(['select','pan'].includes(mode)){ const g=gripAt(w); if(g&&!(add&&g.t==='cm')){ drag={...b,grip:g,snap0:plain()}; requestSnap(w); return} const zg=zoneGrip(w); if(zg){ drag={...b,zone:zg,snap0:plain()}; return}
     const li=leakAt(w); if(li>=0){ if(!add) sel.clear(),leakSel.clear(); zoneSel=null; add&&leakSel.has(li)?leakSel.delete(li):leakSel.add(li); renderTable(); drag={...b,leak:li,snap0:plain(),last:w}; draw(); return}
-    if(mode==='select'){ if(SELP&&SELP.kind!=='lasso'){ drag={...b,sp:true}; return} const hit=itemAt(w); if(!add&&!e.altKey&&hit&&sel.has(hit.id)){ drag={...b,body:true,last:w,snap0:plain()}; return} drag=SELP?{...b,lasso:[w]}:{...b,rect:true}} return}
+    if(mode==='select'){ if(SELP&&SELP.kind!=='lasso'){ drag={...b,sp:true}; return} const hit=itemAt(w), dup=(e.ctrlKey||e.metaKey)&&!e.shiftKey; if((!add||dup)&&!e.altKey&&hit&&sel.has(hit.id)){ drag={...b,body:true,dup,last:w,snap0:plain()}; return} drag=SELP?{...b,lasso:[w]}:{...b,rect:true}} return}
   if(mode==='window'){ drag={...b,rect:true,w:aim(w).slice()}; return}
-  if(PT&&(PT.t.free||needN(PT.t)===2)) drag={...b,pt:true,a:aim(w).slice(),n:PT.pts.length}});
+  if(PT&&(PT.t.free||PT.t.dragAxis||needN(PT.t)===2)) drag={...b,pt:true,a:aim(w).slice(),n:PT.pts.length}});
 cv.addEventListener('pointermove',e=>{ IN3=false; SHIFT=e.shiftKey; if(!S||!S.open) return; const w=ptXY(e); mouse=w; const d=drag, far=d&&Math.abs(e.clientX-d.x)+Math.abs(e.clientY-d.y)>TOL.click;
   if(d&&d.pan){ if(far) d.moved=true; if(d.moved){ V.cx=d.cx-(e.clientX-d.x)*DPR()/V.k; V.cy=d.cy+(e.clientY-d.y)*DPR()/V.k; draw()} return}
   if(d&&d.lasso){ if(far) d.moved=true; const l=d.lasso[d.lasso.length-1]; if(Math.hypot(w[0]-l[0],w[1]-l[1])>tolW(3)) d.lasso.push(w); return draw()}
-  if(d&&!d.rect&&!d.pt&&!d.sp){ if(far) d.moved=true; if(!d.moved) return; if(d.grip){ requestSnap(w); applyGrip(d.grip,aim(w),e.shiftKey,e.altKey)}
+  if(d&&!d.rect&&!d.pt&&!d.sp){ if(far) d.moved=true; if(!d.moved) return; if(d.dup===true){ const c=cloneSel(); sel=new Set(c.map(i=>i.id)); d.dup='done'; for(const i of c) i.fp=fpOf(i)} if(d.grip){ requestSnap(w); applyGrip(d.grip,aim(w),e.shiftKey,e.altKey)}
     else if(d.zone){ const p=aim(w),{z,a,b}=d.zone; z[a]=r4(p[0]); z[b]=r4(p[1]); $('status').textContent=`zone ${Math.abs(z.x1-z.x0).toFixed(2)} × ${Math.abs(z.y1-z.y0).toFixed(2)} m`}
     else { let c=w; if(e.shiftKey){ const dx=w[0]-d.w[0],dy=w[1]-d.w[1]; c=Math.abs(dx)>=Math.abs(dy)?[w[0],d.w[1]]:[d.w[0],w[1]]} const dx=c[0]-d.last[0],dy=c[1]-d.last[1]; if(d.body) for(const it of selItems()){ if(it.lock) continue; moveIt(it,dx,dy,0); it.fp=fpOf(it)} else for(const i of leakSel){ const l=S.leaks[i]; if(l){ l.x+=dx; l.y+=dy}} d.last=c; $('status').textContent=`move dx ${(c[0]-d.w[0]).toFixed(3)}  dy ${(c[1]-d.w[1]).toFixed(3)} m  (Shift = straight)`} draw(); ov3Later(); return}
   if(d&&d.pt){ if(far) d.moved=true; if(d.moved&&PT&&PT.t.free&&!PT.pts.length) { PT.free=true; PT.pts=[d.a]} if(d.moved&&PT&&PT.free){ const l=PT.pts[PT.pts.length-1]; if(Math.hypot(w[0]-l[0],w[1]-l[1])>tolW(3)) PT.pts.push([w[0],w[1]])} else if(d.moved&&PT&&!PT.t.free&&!PT.pts.length) PT.pts=[d.a]}
   if(snapOn()) requestSnap(w); else snapRes=null; if(mode==='pick') requestPick(w); const c=aim(w)||w; toolHover(w,c);
-  if(['select','pan'].includes(mode)&&!d){ const g=gripAt(w)||zoneGrip(w); cv.style.cursor=g?'move':mode==='pan'?'grab':'crosshair'; $('status').textContent=g&&g.tip||HOV&&HOV.text||''} else if(mode!=='pick') $('status').textContent=AIM&&AIM.kind?'snap: '+AIM.kind:'';
+  if(['select','pan'].includes(mode)&&!d){ const g=gripAt(w)||zoneGrip(w); cv.style.cursor=g?g.cur||'move':mode==='pan'?'grab':'crosshair'; $('status').textContent=g&&g.tip||HOV&&HOV.text||''} else if(mode!=='pick') $('status').textContent=AIM&&AIM.kind?'snap: '+AIM.kind:'';
   hud(); d?draw():drawTop(); ov3Later(); if(window.statusBar) statusBar(true)});
 async function ptUp(e){ const d=drag; if(!d) return; drag=null; cv.style.cursor=mode==='pan'?'grab':'crosshair';
   if(d.pan){ if(!d.moved&&d.button===2) return rightClick(d.w,e); if(!d.moved&&d.button===0) pickSel(d); return}
   if(d.sp){ if(!d.moved){ SELP.pts.push(d.w); draw()} return}
   if(d.lasso){ if(d.lasso.length<3||!d.moved) return pickSel(d); const xs=d.lasso.map(p=>p[0]), mid=(Math.min(...xs)+Math.max(...xs))/2; return areaSel(rdp(d.lasso,tolW(1)),mid<d.w[0]?'cross':'in',d.shift,d.alt)}
   if(d.grip&&d.grip.t==='cm'&&!d.moved&&mode==='select') return pickSel(d);
-  if(d.grip||d.body||d.zone||d.leak!==undefined){ if(d.moved){ HIST.record(d.snap0,d.body||d.leak!==undefined?'Move':d.grip&&d.grip.t==='rot'?'Rotate':'Edit shape'); if(d.body) detach(new Set(sel)); if(d.grip&&d.grip.it.kind==='prism') d.grip.it.outline=[]; if(d.zone){ const z=d.zone.z; for(const [a,b] of [['x0','x1'],['y0','y1']]) if(z[a]>z[b]){const t=z[a];z[a]=z[b];z[b]=t}} for(const i of leakSel){const l=S.leaks[i]; if(l){l.x=r4(l.x);l.y=r4(l.y)}} changed(); toast(d.body||d.leak!==undefined?'Moved - Ctrl+Z to undo':'Edited - Ctrl+Z to undo')} else if(d.body) pickSel(d); return}
+  if(d.grip||d.body||d.zone||d.leak!==undefined){ if(d.moved){ if(d.grip&&d.grip.req) return gripSend(d); HIST.record(d.snap0,d.dup?'Copy':d.body||d.leak!==undefined?'Move':d.grip&&d.grip.t==='rot'?'Rotate':'Edit shape'); if(d.body) detach(new Set(sel)); if(d.grip&&d.grip.it.kind==='prism') d.grip.it.outline=[]; if(d.zone){ const z=d.zone.z; for(const [a,b] of [['x0','x1'],['y0','y1']]) if(z[a]>z[b]){const t=z[a];z[a]=z[b];z[b]=t}} for(const i of leakSel){const l=S.leaks[i]; if(l){l.x=r4(l.x);l.y=r4(l.y)}} changed(); toast(d.dup?sel.size+' item(s) copied - Ctrl+Z to undo':d.body||d.leak!==undefined?'Moved - Ctrl+Z to undo':'Edited - Ctrl+Z to undo')} else if(d.body) pickSel(d); return}
   if(d.rect){ const a=d.w,b=mode==='window'?aim(ptXY(e)):ptXY(e), small=Math.abs(a[0]-b[0])<tolW(TOL.click)&&Math.abs(a[1]-b[1])<tolW(TOL.click);
     if(mode==='window'){ if(small) return; await flushSave(); invalidateGraph(); setState(await api('/api/window',{x0:a[0],y0:a[1],x1:b[0],y1:b[1]})); await loadGeo(false); fit(); toast('Window set - now pick the origin'); return setMode('origin')}
     if(small) return pickSel(d); return areaSel(box2(a,b),b[0]<a[0]?'cross':'in',d.shift,d.alt,true)}
@@ -317,8 +319,8 @@ const keyOf=e=>/^Key[A-Z]$/.test(e.code||'')?e.code[3].toLowerCase():e.key.lengt
 const typing=t=>t&&(t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable||t.tagName==='INPUT'&&!['checkbox','radio','range','button','color','file'].includes(t.type));
 const KEYMAP={v:'select',p:'pick',l:'pline',a:'arc',q:'route',x:'trim',y:'offset',u:'undo',j:'join',r:'box',c:'circle',w:'walk',e:'entity',s:'split',t:'tpipe',k:'cline',m:'move',o:'offset',d:'measure',g:'poly',b:'wall',h:'drum',n:'level',z:'zone',i:'leak'};
 document.addEventListener('keydown',e=>{ SHIFT=e.shiftKey; const k=keyOf(e), mod=e.ctrlKey||e.metaKey, t=e.target; if($('dlg').style.display==='flex'||$('pal').style.display==='flex') return;
-  if(typing(t)){ if(e.key==='Escape'||e.key==='Enter'&&t.tagName==='INPUT') t.blur(); if(!(mod&&(k==='k'||k==='s'))) return}
-  if(mod){ const f={z:()=>e.shiftKey?redo():drafting()?undoPoint():undo(),y:redo,a:selectAll,g:()=>e.shiftKey?ungroupSel():groupSel(),d:dupSel,k:()=>palette(),c:()=>{CLIP=selItems().map(i=>i.id); CLIP.length&&toast(CLIP.length+' item(s) copied - Ctrl+V to place')},v:pasteClip,s:async()=>{ await flushSave(); toast('Saved')}}[k]; if(f){ if(k==='c'&&String(getSelection())) return; e.preventDefault(); f()} return}
+  if(typing(t)){ if(e.key==='Escape'||e.key==='Enter'&&t.tagName==='INPUT') t.blur(); if(!(mod&&(k==='k'||k==='s'||sel.size&&(k==='c'||k==='d')&&(t.tagName!=='INPUT'||t.selectionStart===t.selectionEnd)))) return; if(k==='c'||k==='d') t.blur()}
+  if(mod){ const f={z:()=>e.shiftKey?redo():drafting()?undoPoint():undo(),y:redo,a:selectAll,g:()=>e.shiftKey?ungroupSel():groupSel(),d:dupSel,k:()=>palette(),c:()=>copyClip(),x:()=>{ if(copyClip()) delSel()},v:pasteClip,s:async()=>{ await flushSave(); toast('Saved')}}[k]; if(f){ if((k==='c'||k==='x')&&!sel.size&&String(getSelection())) return; e.preventDefault(); f()} return}
   if(e.altKey) return; if(!S||!S.open) return; const has=drafting();
   if(!has&&e.key==='Escape'&&SELP) return selPath('box'); if(PT&&PT.d&&pathKey(k,e)){ e.preventDefault(); return}
   switch(e.key){ case 'Escape': return cancelTool(); case 'Backspace': e.preventDefault(); return void(undoPoint()||(sel.size||zoneSel||leakSel.size)&&delSel()); case 'Delete': return delSel();
@@ -333,7 +335,11 @@ document.addEventListener('keydown',e=>{ SHIFT=e.shiftKey; const k=keyOf(e), mod
   if(k==='j'&&!e.repeat) return joinCmd(); if(k==='u'&&!e.repeat) return undo(); if(KEYMAP[k]&&!e.repeat) railTool(KEYMAP[k]) });
 document.addEventListener('keyup',e=>{ if(e.key==='Shift'){ SHIFT=false; if(mouse) draw()} });
 document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('button,input[type=checkbox]'); if(b) b.blur()});
-let CLIP=[]; function pasteClip(){ const its=S.items.filter(i=>CLIP.includes(i.id)); if(!its.length) return toast('Copy items first (Ctrl+C)'); sel=new Set(its.map(i=>i.id)); setMode('copy'); const b=selBox(); xform={kind:'copy',base:[(b[0]+b[2])/2,(b[1]+b[3])/2]}; renderTable(); guide('Click where the copy goes (<kbd>Esc</kbd> = end).')}
+let CLIP=[], CLIPJ=[]; function copyClip(){ const l=selItems().filter(i=>!i.candidate); if(!l.length){ toast('Select items first, then Ctrl+C',true); return false} const s=getSelection(); if(s) s.removeAllRanges(); CLIP=l.map(i=>i.id); CLIPJ=l.map(({fp,...r})=>JSON.parse(JSON.stringify(r))); toast(CLIP.length+' item(s) copied - Ctrl+V to place'); return true}
+// the originals may be gone (cut) or changed since: then the kept copies go to the cursor
+function pasteKept(){ snapshot('Paste'); const map={}, out=CLIPJ.map(r=>{ const c=JSON.parse(JSON.stringify(r)); c.id=nextId(PRE[c.cls]||(c.kind==='run'?'P':'CU')); map[r.id]=c.id; if(/^[A-Z]+[0-9]{3}/.test(c.name)) c.name=c.name.replace(/^[A-Z]+[0-9]{3}/,c.id); S.items.push(c); return c}); for(const c of out) if(c.parent){ if(map[c.parent]) c.parent=map[c.parent]; else if(!S.items.some(i=>i.id===c.parent)){ c.parent=''; c.mode='solid'} c.fp=fpOf(c)}
+  for(const c of out) c.fp=fpOf(c); sel=new Set(out.map(i=>i.id)); const b=selBox(), p=mouse||[V.cx,V.cy]; for(const c of out) moveIt(c,r4(p[0]-(b[0]+b[2])/2),r4(p[1]-(b[1]+b[3])/2),0); changed(); toast(out.length+' item(s) pasted at the cursor - drag to move')}
+function pasteClip(){ const its=S.items.filter(i=>CLIP.includes(i.id)); if(!CLIP.length) return toast('Copy items first (Ctrl+C)'); if(its.length<CLIP.length) return pasteKept(); sel=new Set(its.map(i=>i.id)); setMode('copy'); const b=selBox(); xform={kind:'copy',base:[(b[0]+b[2])/2,(b[1]+b[3])/2]}; renderTable(); guide('Click where the copy goes (<kbd>Esc</kbd> = end).')}
 function togglePref(k){ PREF[k]=!PREF[k]; if(k==='ortho') $('ortho').checked=PREF[k]; savePref(); toast(({ortho:'Ortho',grid:'Grid snap',track:'Tracking',dyn:'Number boxes at the cursor'})[k]+(PREF[k]?' on':' off')); draw()}
 function cyclePolar(){ const l=[...new Set([0,15,30,45,90,PREF.polarOwn||0])].sort((a,b)=>a-b); PREF.polar=l[(l.indexOf(PREF.polar)+1)%l.length]; savePref(); toast(PREF.polar?'Polar guides every '+PREF.polar+'°':'Polar guides off'); draw()}
 $('ortho').addEventListener('change',()=>{PREF.ortho=$('ortho').checked; savePref()});

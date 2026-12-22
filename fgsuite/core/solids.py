@@ -449,6 +449,30 @@ def place(s: Shape, x, y, z, rot_deg=0.0, flip=False) -> Shape:
                  [(*f3(q), q[3], q[4]) for q in s.leaks], dict(s.info))
 
 
+def stretch(s: Shape, kx, ky, tube=False, up=False) -> Shape:
+    """The shape made longer (kx) and wider (ky) about its origin, to fit what is drawn. ``tube``: a pipe part grows
+    round its axis, so ky counts for its height too; ``up`` = that axis is vertical."""
+    f = (ky, ky, kx) if tube and up else (kx, ky, ky if tube else 1.0)
+    f3 = lambda p: (p[0] * f[0], p[1] * f[1], p[2] * f[2])  # noqa: E731
+    f2 = lambda p: (p[0] * f[0], p[1] * f[1])  # noqa: E731
+
+    def prim(t):
+        if t[0] == "box":
+            return ("box", f3(t[1]), f3(t[2]))
+        if t[0] == "prism":
+            return ("prism", [[f2(v) for v in r] for r in t[1]], t[2] * f[2], t[3] * f[2])
+        if t[0] == "tube":
+            ax = [i for i in range(3) if abs(t[1][i] - t[2][i]) > 1e-9]
+            o = [f[i] for i in range(3) if i not in ax]
+            if len(ax) == 1 and abs(o[0] - o[1]) < 1e-9:
+                return ("tube", f3(t[1]), f3(t[2]), t[3] * o[0])
+        if t[0] == "sphere" and max(f) - min(f) < 1e-9:
+            return ("sphere", f3(t[1]), t[2] * f[0])
+        return ("mesh",)
+    return Shape([replace(q, faces=[tuple(f3(p) for p in g) for g in q.faces], prim=prim(q.prim)) for q in s.parts],
+                 [[f2(p) for p in r] for r in s.outline], [[f2(p) for p in r] for r in s.symbol], [(*f3(q), q[3], q[4]) for q in s.leaks], dict(s.info))
+
+
 def box_of(part: Part):
     """(kind, numbers) of a part that Detect3D's CAD Creation tool can draw EXACTLY, else None: an axis-aligned box
     (two opposite corners) or a vertical cylinder (base, radius, height)."""

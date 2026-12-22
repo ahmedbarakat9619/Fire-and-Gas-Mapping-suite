@@ -93,6 +93,10 @@ class Registry:
                                                                  f"at least {lo:g}." if lo is not None else f"at most {hi:g}."))
                 v = int(round(f)) if kind == "int" else f
             out[q["k"]] = v
+        for k in ("kx", "ky"):          # drawn size / size by the parameters, along and across (set by dragging a side)
+            f = _num((params or {}).get(k))
+            if f is not None and math.isfinite(f) and abs(f - 1) > 1e-6:
+                out[k] = round(min(max(f, .02), 50.0), 6)
         return out
 
     def convert(self, key, geoms, params=None, tol=None) -> tuple:

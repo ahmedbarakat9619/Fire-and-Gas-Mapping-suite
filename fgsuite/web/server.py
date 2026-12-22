@@ -26,6 +26,7 @@ from ..core import levels as LV
 from .page import PAGE
 from .app_page import APP_PAGE
 from . import geo_api as GA
+from ..core import smart as SM
 from . import study as SY
 
 
@@ -337,7 +338,7 @@ def make_handler(st: State):
                         return self._json({"pipe": r})
                     elif u.path == "/api/trace/pipe":
                         g = st.trace_graph(purpose="snap")
-                        r = K.SH.trace_pipe(g, float(d["x"]), float(d["y"]), float(d["r"]))
+                        r = SM.pipe_near(g, float(d["x"]), float(d["y"]), float(d["r"]))
                         if "od" in r and d.get("levels", True):
                             p3 = LV.of_path(LV.of_session(s), r["path"], r["od"], (float(d["x"]), float(d["y"])), s.items)
                             if p3:
@@ -348,6 +349,7 @@ def make_handler(st: State):
                             od, nps = K.P._match_od(r["od"])
                             r["nps"] = nps or f"OD {r['od'] * 1000:.0f} mm"
                             r["od_nps"] = od or r["od"]
+                            r["same"] = SM.same_pipe(s.items, r["path"], r["od_nps"])
                         return self._json({"pipe": r})
                     elif u.path == "/api/trace/centreline":
                         r = LV.follow(LV.of_session(s), float(d["x"]), float(d["y"]), float(d["r"]), s.d().trace_snap,
@@ -444,7 +446,7 @@ def make_handler(st: State):
     return H
 
 
-TOOL_VERSION = "6.5"
+TOOL_VERSION = "6.6"
 
 
 class _Server(ThreadingHTTPServer):

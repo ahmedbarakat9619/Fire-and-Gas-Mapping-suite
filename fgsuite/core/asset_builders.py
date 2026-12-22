@@ -734,6 +734,10 @@ def beams(k, p, g):
 
 # ============================================================================ piping
 def _ro(p, key="dn"):
+    """Outside radius: the drawn size when one was measured, else the standard one; plus the insulation."""
+    own = p.get({"dn": "od1", "dn2": "od2"}.get(key, ""))
+    if own:
+        return own / 2 + (p.get("ins") or 0) / 1000
     return PD.od(p[key]) / 2 + (p.get("ins") or 0) / 1000
 
 
@@ -802,18 +806,19 @@ def tee(k, p, g):
 
 def reducer(k, p, g):
     r1, r2, L = _ro(p), _ro(p, "dn2"), p["Lr"] or PD.reducer_l(max(p["dn"], p["dn2"]))
-    e = {"flat bottom": r2 - r1, "flat top": r1 - r2}.get(p["type"], 0.0)
+    e, o = {"flat bottom": r2 - r1, "flat top": r1 - r2}.get(p["type"], 0.0), p["off"]
     n = k.n(max(r1, r2))
-    ring = lambda x, r, z: [(x, r * math.cos(TAU * i / n), z + r * math.sin(TAU * i / n)) for i in range(n)]  # noqa: E731
-    k.loft(ring(-L / 2, r1, 0), ring(L / 2, r2, e))
-    k.outline([(-L / 2, -r1), (L / 2, -r2), (L / 2, r2), (-L / 2, r1)])
-    k.line((-L / 2, 0), (L / 2, 0))
+    ring = lambda x, r, y, z: [(x, y + r * math.cos(TAU * i / n), z + r * math.sin(TAU * i / n)) for i in range(n)]  # noqa: E731
+    k.loft(ring(-L / 2, r1, 0, 0), ring(L / 2, r2, o, e))
+    k.outline([(-L / 2, -r1), (L / 2, o - r2), (L / 2, o + r2), (-L / 2, r1)])
+    k.line((-L / 2, 0), (L / 2, o))
     if p["ax"] == "v":
         k.turn("v")
 
 
 def flange(k, p, g):
-    ro, t, r = PD.flange_od(p["dn"], p["cls"]) / 2, PD.flange_t(p["dn"], p["cls"]), PD.od(p["dn"]) / 2
+    ro, t, r = (p["ODf"] or PD.flange_od(p["dn"], p["cls"])) / 2, p["tk"] or PD.flange_t(p["dn"], p["cls"]), PD.od(p["dn"]) / 2
+    r = min(r, ro * .9)
     if p["type"] == "blind":
         k.tube((-t, 0, 0), (0, 0, 0), ro)
         k.tube((0, 0, 0), (t, 0, 0), ro)
@@ -826,8 +831,9 @@ def flange(k, p, g):
         k.tube((.0015, 0, 0), (t, 0, 0), ro)
         k.tube((-.0015, 0, 0), (.0015, 0, 0), ro * .75)              # gasket
         for s in (-1, 1):
-            a, b = sorted((s * t, s * (t + r)))
-            k.tube((a, 0, 0), (b, 0, 0), r)
+            if not p["tk"]:                                           # a drawn flange ends where it is drawn
+                a, b = sorted((s * t, s * (t + r)))
+                k.tube((a, 0, 0), (b, 0, 0), r)
             k.line((s * t / 2, -ro), (s * t / 2, ro))
     if p["type"] != "cap":
         k.leak(0, 0, 0, "flange", "flange joint")

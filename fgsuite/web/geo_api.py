@@ -16,8 +16,10 @@ from ..core import trace_ops as TO
 from ..core.cad_select import Selector, connected_items, selector_key
 from ..core.tolerances import LIMITS, SCREEN, WORLD
 from ..core.asset_library import CATS
+from ..core import pipe_data as PD
 from ..core.type_registry import REGISTRY
 from . import lib_api as LA
+from . import smart_api as SA
 
 PREFIX = {"building": "BLD", "equipment": "EQ", "structure": "ST", "slab": "SL", "pit": "PIT", "roof": "RF", "custom": "CU",
           "vessel": "VS", "pipe": "P", "valve": "V", "reference": "CL"}
@@ -39,13 +41,13 @@ def _diff(st, r) -> dict:
 # ============================================================================ routes
 def _registry(st, d):
     return {"types": REGISTRY.catalog(), "cats": CATS, "exts": {"occ": OCC, "policies": POLICIES}, "ops": EO.catalog(), "policies": TO.POLICIES,
-            "tolerances": {"world": WORLD, "screen": SCREEN, "limits": LIMITS}}
+            "tolerances": {"world": WORLD, "screen": SCREEN, "limits": LIMITS}, "dn": {k: PD.OD[k][1] for k in PD.DN}}
 
 
 def _select(st, d):
     q = d.get("how")
     if q == "run":      # model items: the whole pipe run the given ones belong to
-        return {"ids": connected_items(st.s.items, d.get("ids", []))}
+        return {"ids": connected_items(st.s.items, d.get("ids", []), plan=bool(d.get("plan")))}
     sel = selector(st)
     if q == "pick":
         return {"stack": sel.pick(float(d["x"]), float(d["y"]), float(d["r"]))}
@@ -153,9 +155,9 @@ def _path(st, d):
 
 ROUTES = {"/api/registry": _registry, "/api/select": _select, "/api/convert": _convert, "/api/edit": _edit,
           "/api/doctor": _doctor, "/api/doctor/fix": _doctor_fix, "/api/trace/auto": _auto, "/api/trace/gaps": _gaps,
-          "/api/trace/path": _path, **LA.ROUTES}
+          "/api/trace/path": _path, **LA.ROUTES, **SA.ROUTES}
 FAST = {"/api/trace/path"}
-CHANGES = {"/api/convert", "/api/edit", "/api/doctor/fix"} | LA.CHANGES
+CHANGES = {"/api/convert", "/api/edit", "/api/doctor/fix"} | LA.CHANGES | SA.CHANGES
 
 
 def handle(st, path, d) -> dict:

@@ -14,6 +14,7 @@ from .page_js import JS_MAIN
 from .page_ui import JS_UI
 from .page_lib import JS_LIB
 from .page_shell import JS_SHELL
+from .page_smart import JS_SMART
 from .page_view import JS_VIEW
 from .page_ws import JS_WS
 
@@ -56,7 +57,7 @@ svg.i{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 .stub{position:absolute;z-index:9;top:50%;writing-mode:vertical-rl;padding:10px 3px;border-radius:0 8px 8px 0;font-size:11px;color:var(--mute)}#lopen{left:0}#sbopen{right:0;border-radius:8px 0 0 8px}
 #center{position:relative;grid-row:2;grid-column:3;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
 /* a second row of options lies over the plan: the drawing must never move under the cursor */
-#ctxw{position:relative;flex:none;z-index:8}#ctx{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;padding:5px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;min-height:40px}
+#ctx:not(.advon) .adv{display:none!important}#ctxadv{padding:3px 8px;color:var(--mute)}#ctx.advon #ctxadv{color:var(--acc)}#ctxw{position:relative;flex:none;z-index:8}#ctx{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;padding:5px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;min-height:40px}
 #ctx .t{font-weight:700;color:var(--acc);white-space:nowrap}#ctx label{display:flex;align-items:center;gap:5px;margin:0;color:var(--mute);white-space:nowrap;font-size:12px}
 #ctx select,#ctx input[type=text]{width:auto;padding:3px 6px}#ctx input[type=number]{width:62px;padding:3px 5px}#ctx .grow{flex:1}
 #ctx .grp{display:none}#ctx .grp.on{display:contents}#newshape{max-width:118px}#newcls{width:96px!important}#ctx>*{flex:0 1 auto}#ctx .grow{flex:1 1 0}#ctx button{white-space:nowrap}
@@ -207,27 +208,28 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
  <div id="ctxw"><div id="ctx">
   <span class="t" id="ctxt">Pan</span>
   <div class="grp" id="g_surf">
-   <label>Shape <select id="newshape" title="how the traced outline becomes 3D"><option value="prism">Extrusion</option><option value="vcyl">Vertical cylinder</option><option value="hcyl">Horizontal cylinder</option><option value="sphere">Sphere</option><option value="riser">Riser (vertical pipe)</option></select></label>
-   <label>Class <input id="newcls" list="clslist" onchange="clsDefaults()" placeholder="equipment" style="width:120px"></label><datalist id="clslist"></datalist>
+   <label class="adv">Shape <select id="newshape" title="how the traced outline becomes 3D"><option value="prism">Extrusion</option><option value="vcyl">Vertical cylinder</option><option value="hcyl">Horizontal cylinder</option><option value="sphere">Sphere</option><option value="riser">Riser (vertical pipe)</option></select></label>
+   <label>Class <input id="newcls" list="clslist" onchange="clsDefaults()" placeholder="auto" title="auto = the tool decides from the drawing: what is drawn there, its layer, and the same shapes you already have. Any class can be chosen here, and changed afterwards." style="width:120px"></label><datalist id="clslist"></datalist>
    <label>Z0 (m) <input type="number" step="0.05" id="newz0" value="0"></label>
    <label>Height (m) <input type="number" step="0.05" id="newh" value="2.5"></label>
-   <span class="seg2" id="arcseg" style="display:none"><button data-arc="l" title="straight side (L)">Line</button><button data-arc="a" title="arc side (A)">Arc</button></span><label id="lstack" title="drawn inside another surface -> sits on top of it (a pit -> hole in it)"><input type="checkbox" id="autorel" checked> stack</label>
-   <label id="lwalkfollow" title="Walk edge: after a click on a line end / intersection, follow the line by itself up to the next branch"><input type="checkbox" id="walkfollow" checked> follow lines</label>
+   <span class="seg2" id="arcseg" style="display:none"><button data-arc="l" title="straight side (L)">Line</button><button data-arc="a" title="arc side (A)">Arc</button></span><label class="adv" id="lstack" title="drawn inside another surface -> sits on top of it (a pit -> hole in it)"><input type="checkbox" id="autorel" checked> stack</label>
+   <label class="adv" id="lwalkfollow" title="Walk edge: after a click on a line end / intersection, follow the line by itself up to the next branch"><input type="checkbox" id="walkfollow" checked> follow lines</label>
   </div>
   <div class="grp" id="g_pipe">
    <label>Size <select id="newnps"></select></label>
    <label>CL Z (m) <input type="number" step="0.01" id="newcl" value="1.0"></label>
-   <label>Elbows <select id="newbend"><option value="0">sharp</option><option value="1">R 1D</option><option value="1.5" selected>R 1.5D</option><option value="3">R 3D</option><option value="5">R 5D</option></select></label>
-   <label id="lclz2" title="the pipe slopes evenly from CL Z to this level (empty = level pipe)">Z end <input type="text" id="newcl2" placeholder="level" style="width:62px"></label><label id="lnewod" title="outside diameter, when it is not a standard size">OD <input type="text" id="newod" placeholder="by size" style="width:66px"></label><label id="lnewins" title="insulation thickness in mm; it is added to the outside diameter">Insul. mm <input type="text" id="newins" placeholder="0" style="width:44px"></label>
-   <label title="valves / flanges found by Trace pipe become leak proposals"><input type="checkbox" id="gapleaks" checked> auto valves / flanges</label>
-   <label id="lzdwg" title="Pipes drawn in 3D take their height, slope and risers from the drawing. A line drawn at Z = 0 uses CL Z. Untick to use CL Z for every pipe."><input type="checkbox" id="zdwg" checked> Z from drawing</label>
+   <label title="A new pipe takes its level from the pipe, fitting or equipment it touches. CL Z is used when it touches nothing. A level typed just before drawing always wins."><input type="checkbox" id="autocl" checked> auto level</label>
+   <label class="adv">Elbows <select id="newbend"><option value="0">sharp</option><option value="1">R 1D</option><option value="1.5" selected>R 1.5D</option><option value="3">R 3D</option><option value="5">R 5D</option></select></label>
+   <label class="adv" id="lclz2" title="the pipe slopes evenly from CL Z to this level (empty = level pipe)">Z end <input type="text" id="newcl2" placeholder="level" style="width:62px"></label><label class="adv" id="lnewod" title="outside diameter, when it is not a standard size">OD <input type="text" id="newod" placeholder="by size" style="width:66px"></label><label class="adv" id="lnewins" title="insulation thickness in mm; it is added to the outside diameter">Insul. mm <input type="text" id="newins" placeholder="0" style="width:44px"></label>
+   <label class="adv" title="valves / flanges found by Trace pipe become leak proposals"><input type="checkbox" id="gapleaks" checked> auto valves / flanges</label>
+   <label class="adv" id="lzdwg" title="Pipes drawn in 3D take their height, slope and risers from the drawing. A line drawn at Z = 0 uses CL Z. Untick to use CL Z for every pipe."><input type="checkbox" id="zdwg" checked> Z from drawing</label>
   </div>
   <div class="grp" id="g_opt"></div>
   <div class="grp" id="g_pick"><label title="what a click / a drag can select">Selects <select id="pickf"><option value="all">everything</option><option value="dxf">raw DXF lines</option><option value="conf">confirmed items</option><option value="cand">pending (auto-detected)</option><option value="surf">surfaces only</option><option value="pipe">pipes only</option><option value="ref">guide lines only</option><option value="leak">leaks only</option><option value="zone">zones only</option><option value="lock">everything + locked</option></select></label><label title="how a drag / clicks select"><select id="picksh"><option value="box">box</option><option value="lasso">lasso</option><option value="poly">polygon (inside)</option><option value="polyx">polygon (touching)</option><option value="fence">fence line</option></select></label><label title="what counts as selected by a drag"><select id="selhow"><option value="">→ inside, ← touching</option><option value="in">inside only (window)</option><option value="cross">touching (crossing)</option></select></label><label title="a click takes everything that is connected to the line or pipe"><input type="checkbox" id="selrun"> connected run</label></div>
   <div class="grp" id="g_sel">
    <button onclick="setMode('move')">Move <kbd>M</kbd></button><button onclick="setMode('copy')">Copy</button><button onclick="setMode('rotate')">Rotate <kbd>O</kbd></button><button onclick="setMode('mirror')">Mirror</button><button onclick="arraySel()">Array</button><button onclick="setMode('offset')">Offset <kbd>Y</kbd></button><button onclick="delSel()">Delete</button><button onclick="itemMenu(mouse||[0,0],{clientX:this.getBoundingClientRect().left,clientY:this.getBoundingClientRect().bottom+4},[...sel][0])">More…</button>
   </div>
-  <span class="grow"></span><span class="kv" id="ctxapply" title="Changing Shape / Class / Z0 / Height / Size / CL above changes the selected item(s) too"></span><span class="kv" id="ctxsel"></span><button id="ctxdone" onclick="setMode('select')">Done <kbd>Esc</kbd></button>
+  <button id="ctxadv" onclick="advToggle()" title="more options of this tool">⋯ options</button><span class="grow"></span><span class="kv" id="ctxapply" title="Changing Shape / Class / Z0 / Height / Size / CL above changes the selected item(s) too"></span><span class="kv" id="ctxsel"></span><button id="ctxdone" onclick="setMode('select')">Done <kbd>Esc</kbd></button>
  </div></div>
  <main id="main">
   <div class="vw" id="v2"><canvas id="cvu"></canvas><canvas id="cvi"></canvas><canvas id="cv"></canvas>
@@ -356,6 +358,7 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
 /*JS_LIB*/
 /*JS_WS*/
 /*JS_VIEW*/
+/*JS_SMART*/
 /*JS_SHELL*/
 </script></body></html>
 """
@@ -363,4 +366,4 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
 PAGE = HTML.replace("/*JS_CORE*/", JS_CORE.replace("if(typeof module!=='undefined') module.exports=FGCore;", "")) \
     .replace("/*JS_TOL*/", "const TOL_SRV=" + json.dumps({"world": WORLD, "screen": SCREEN, "limits": LIMITS}) + ";") \
     .replace("/*JS_CAD*/", JS_CAD).replace("/*JS_LIB*/", JS_LIB).replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI) \
-    .replace("/*JS_DRAW*/", JS_DRAW).replace("/*JS_WS*/", JS_WS).replace("/*JS_VIEW*/", JS_VIEW).replace("/*JS_SHELL*/", JS_SHELL)
+    .replace("/*JS_DRAW*/", JS_DRAW).replace("/*JS_WS*/", JS_WS).replace("/*JS_VIEW*/", JS_VIEW).replace("/*JS_SMART*/", JS_SMART).replace("/*JS_SHELL*/", JS_SHELL)

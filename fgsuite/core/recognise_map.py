@@ -18,7 +18,7 @@ from .type_registry import REGISTRY
 
 # words in layer names / texts, checked in this order: (words, type for a rectangle, type for a circle)
 WORDS = [
-    (("ESDV", "ESD VALVE"), "v_esdv", "v_esdv"), (("PSV", "PRV"), "v_psv", "v_psv"),
+    (("LOADING ARM", "LOADINGARM", "UNLOADING ARM"), "loading_arm", ""), (("ESDV", "ESD VALVE"), "v_esdv", "v_esdv"), (("PSV", "PRV"), "v_psv", "v_psv"),
     (("TRANSFORMER", "TRAFO"), "transformer", ""), (("FIN FAN", "FIN-FAN", "FINFAN", "AIR COOLER", "COOLER"), "finfan", ""),
     (("COMPRESSOR",), "compressor", ""), (("TURBINE",), "turbine", ""), (("GENERATOR", "GENSET"), "generator", ""),
     (("PUMP",), "pump", "pump"), (("MOTOR",), "motor", ""), (("EXCHANGER", "EXCH"), "hex_st", ""),
@@ -28,7 +28,7 @@ WORDS = [
     (("CABINET", "PANEL", "MCC", "SWITCHGEAR"), "cabinet", ""), (("SUBSTATION", "E-HOUSE", "EHOUSE"), "ehouse", ""),
     (("CONTROL ROOM", "KIOSK", "CABIN"), "control_shelter", ""), (("SHELTER", "SHED"), "shelter", ""),
     (("STAIR",), "stair", ""), (("LADDER",), "ladder", ""), (("GRATING",), "grating", ""), (("PLATFORM",), "platform", ""),
-    (("TRENCH", "CHANNEL"), "trench", ""), (("BUND", "DIKE", "DYKE"), "bund", "bund"), (("FENCE",), "fence", ""), (("HANDRAIL", "RAILING"), "handrail", ""),
+    (("TRENCH", "CHANNEL"), "trench", ""), (("BUND", "DIKE", "DYKE"), "bund", "bund"), (("FENCE",), "fence", ""), (("HANDRAIL", "RAILING", "GUARDRAIL", "GUARD RAIL"), "handrail", ""),
     (("RAMP",), "ramp", ""), (("RACK", "SLEEPER"), "rack_bent", ""), (("CANOPY", "SUNSHADE"), "canopy", ""),
     (("FOUND", "PLINTH", "PEDESTAL"), "plinth", "plinth"), (("SLAB", "PAVING"), "slab", "slab"), (("WALL",), "wall_solid", ""),
 ]
