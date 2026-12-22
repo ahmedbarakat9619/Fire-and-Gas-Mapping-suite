@@ -175,27 +175,43 @@ def test_triangulate_with_holes():
     assert abs(sum(abs(SG.area(t)) for t in tris) - (60 - 2 - 4)) < 1e-9
 
 
-def test_3d_dxf_faces_no_double_lids(sess, tmp_path):
+def _report(s):
+    from fgsuite.core.solids import mesh_report
+    return {m["id"]: mesh_report(m["faces"]) for m in K.surface_mesh(s)}
+
+
+def test_3d_dxf_every_surface_is_a_closed_solid(sess, tmp_path):
     s = _stack(sess)
     res = K.write_3d(s, str(tmp_path / "m3d.dxf"))
     assert res["ok"], res
-    # slab: 4 walls + 2 lids of an 8-vertex ring with 1 hole (8 triangles each); stacked plinths / equipment:
-    # 4 walls + top lid (2) and NO bottom lid; pit: 4 walls + floor (2), no lid; L building: 6 + 4 + 4
-    expected = (4 + 8 + 8) + 3 * (4 + 2) + (4 + 2) + (6 + 4 + 4)
-    assert res["faces"] == expected and res["items"] == 6
-    d = ezdxf.readfile(str(tmp_path / "m3d.dxf"))
-    faces = [e for e in d.modelspace() if e.dxftype() == "3DFACE"]
-    assert len(faces) == expected
-    # nothing lies flat at a stacked item's bottom (it would double the parent's top lid)
     mesh = {m["id"]: m["faces"] for m in K.surface_mesh(s)}
-    for i, z in (("PA", 0.2), ("EQ", 0.7), ("PB", 0.2)):
-        assert not any(all(abs(p[2] - z) < 1e-9 for p in f) for f in mesh[i])
-    # the slab's lids leave the pit open
-    lid_area = sum(abs(SG.area([(p[0], p[1]) for p in f])) for f in mesh["SL"] if all(abs(p[2] - 0.2) < 1e-9 for p in f))
-    assert abs(lid_area - (240 - 3.0)) < 1e-6
+    assert res["faces"] == sum(len(f) for f in mesh.values()) and res["items"] == 6
+    d = ezdxf.readfile(str(tmp_path / "m3d.dxf"))
+    assert len([e for e in d.modelspace() if e.dxftype() == "3DFACE"]) == res["faces"]
+    rep = _report(s)
+    assert all(r["closed"] and not r["degenerate"] for r in rep.values()), rep
+    by = {i.id: i for i in s.items}
+    vol = lambda i: abs(SG.area(by[i].pts)) * (by[i].z1 - by[i].z0)  # noqa: E731
+    for i in ("PA", "EQ", "PB", "BLD"):       # stacked items have their own bottom
+        assert abs(rep[i]["volume"] - vol(i)) < 1e-6
+    assert abs(rep["SL"]["volume"] - (240 - 3.0) * 0.2) < 1e-6      # the pit goes through the whole slab
+    # the pit is deeper than the slab: a tray with a floor and walls of its own, the pit itself stays open
+    assert rep["PIT"]["volume"] > 3.0 * K.PIT_SKIN
+    zs = [p[2] for f in mesh["PIT"] for p in f]
+    assert abs(min(zs) - (-1.2 - K.PIT_SKIN)) < 1e-9 and abs(max(zs) - 0.0) < 1e-9
 
 
-def test_raise_mode_cuts_parent_and_adds_step(sess):
+def test_shallow_pit_keeps_the_bottom_of_its_slab(sess):
+    s = sess
+    s.items = [_surf("SL", SLAB, "slab", 0, 1.0), _surf("P", PIT, "pit", z0=0.4, z1=1, parent="SL", mode="hole")]
+    K.resolve_relations(s)
+    rep = _report(s)
+    a, b = abs(SG.area(s.items[0].pts)), abs(SG.area(s.items[1].pts))
+    assert rep["SL"]["closed"] and rep["P"]["closed"]
+    assert abs(rep["SL"]["volume"] + rep["P"]["volume"] - (a - b * 0.6)) < 1e-6     # exactly the pit is missing
+
+
+def test_raise_mode_cuts_parent_and_fills_it_with_its_own_solid(sess):
     s = sess
     s.items = [_surf("SL", SLAB, "slab", 0, 0.5),
                _surf("LOW", [(12000, 1000), (18000, 1000), (18000, 4000), (12000, 4000)], "slab", 0, 0.2, "SL", "raise")]
@@ -203,8 +219,9 @@ def test_raise_mode_cuts_parent_and_adds_step(sess):
     mesh = {m["id"]: m["faces"] for m in K.surface_mesh(s)}
     top = sum(abs(SG.area([(p[0], p[1]) for p in f])) for f in mesh["SL"] if all(abs(p[2] - 0.5) < 1e-9 for p in f))
     assert abs(top - (240 - 18)) < 1e-6  # parent lid has the lowered part cut out
-    steps = [f for f in mesh["SL"] if len(f) == 4 and min(p[2] for p in f) == 0.2 and max(p[2] for p in f) == 0.5]
-    assert len(steps) == 4  # the step walls around the lowered part
+    rep = _report(s)
+    assert rep["SL"]["closed"] and rep["LOW"]["closed"]
+    assert abs(rep["SL"]["volume"] - (240 - 18) * 0.5) < 1e-6 and abs(rep["LOW"]["volume"] - 18 * 0.2) < 1e-6
 
 
 def test_box_rows_list_non_rect_for_3d_import(sess):

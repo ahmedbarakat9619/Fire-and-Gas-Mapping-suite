@@ -27,10 +27,13 @@ from dataclasses import asdict, dataclass, field
 
 import ezdxf
 
+from . import assets as AS
 from . import cad as C
+from . import geom_ops as GO
 from . import numbers as N
 from . import piping as P
 from . import shapes as SH
+from . import solids as SO
 from . import surface_graph as SG
 
 ROLES = ("auto", "piping", "equipment", "building", "structure", "annotation", "hide")
@@ -64,13 +67,15 @@ CLS_COLOR = {"pipe": "#1971c2", "valve": "#d7263d", "equipment": "#f08c00", "bui
              "structure": "#868e96", "vessel": "#2f9e44", "slab": "#a9a18c", "pit": "#9c36b5", "roof": "#e8590c",
              "custom": "#7048e8", "reference": "#0c8599"}
 SURFACE_CLASSES = ("building", "equipment", "structure", "slab", "pit", "roof", "custom")
-KINDS = ("prism", "vcyl", "run", "sphere", "pipe", "valve", "ref", "mark")
+KINDS = ("prism", "vcyl", "run", "sphere", "pipe", "valve", "asset", "ref", "mark")
+UNIT_OUT = {"m": (1.0, 6), "ft": (1 / 0.3048, 2), "mm": (1000.0, 4)}   # output units: (per metre, $INSUNITS)
 REF_KINDS = ("ref", "mark")   # construction lines and point markers: help to draw, never exported, never an obstruction
 KIND_HELP = {"prism": "any plan outline extruded from Z0 to Z1 (walls, slabs, skids, steps, pits)",
              "vcyl": "vertical cylinder (vessel, column, tank, riser)",
              "run": "pipe / tube along any 3D path: elbows, risers, sloped legs; also horizontal cylinders",
              "sphere": "sphere (spherical vessel, ball)",
              "pipe": "straight pipe (centre line + OD)", "valve": "valve / fitting box",
+             "asset": "item of the asset library (type + parameters)",
              "ref": "construction line (reference only: not exported, blocks nothing)",
              "mark": "point marker (reference only)"}
 
@@ -159,6 +164,16 @@ class Item:
     holes: list = field(default_factory=list)     # [[[x, y], ...], ...] openings through the full height of a prism
     closed: bool = False     # ref: the line is a closed loop
     lock: bool = False       # cannot be selected / changed on the canvas until unlocked
+    # library assets (see type_registry / asset_library / assets): all optional, older files load with the defaults
+    asset: str = ""          # type key; kind "asset" = compiled from params, other kinds keep it as their label
+    params: dict = field(default_factory=dict)
+    rot: float = 0.0         # plan rotation (deg) of an asset about its insertion point x, y (z = insertion level)
+    flip: bool = False       # mirrored (its y axis turned over)
+    occ: str = ""            # solid | porous | pass ("" = from occlude, as in older files)
+    policy: str = ""         # porous items: simplified | solid | exclude ("" = the setting of the drawing)
+    conf: float = 0.0        # candidates: confidence 0..1 and why it was proposed as this type
+    reason: str = ""
+    rec_type: str = ""       # candidates: the library type the reason speaks about
 
     @classmethod
     def from_dict(cls, d):
@@ -188,6 +203,9 @@ class Item:
             return [(p[0], p[1]) for p in self.path]
         if self.kind == "mark":
             return [(self.x, self.y)]
+        if self.kind == "asset":
+            s, _ = AS.safe_shape(self)
+            return s.outline[0] if s else [(self.x, self.y)]
         return [tuple(p) for p in self.pts]
 
     def run_path(self):
@@ -222,6 +240,25 @@ class Leak:
     kind: str = "small_bore"
     confirmed: bool = False
     note: str = ""
+    # life cycle: pending (suggested) -> confirmed | rejected; ``confirmed`` is the master flag, see leak_state
+    status: str = ""
+    fluid: str = ""
+    parent: str = ""         # id of the item it belongs to
+    anchor: str = ""         # named leak point of the parent asset: the leak follows it
+    cone: dict = field(default_factory=dict)   # Detect3D target cone: {r1, r2, h, dir} ({} = the defaults of the study)
+
+
+def leak_state(lk) -> str:
+    return "confirmed" if lk.confirmed else "rejected" if lk.status == "rejected" else "pending"
+
+
+def set_leak_state(lk, state: str):
+    if state not in AS.LEAK_STATES:
+        raise ValueError(f"unknown leak state '{state}'")
+    lk.status, lk.confirmed = state, state == "confirmed"
+
+
+SCHEMA = 2                   # 1 = files before the asset library
 
 
 @dataclass
@@ -233,21 +270,26 @@ class Session:
     defaults: dict = field(default_factory=lambda: asdict(Defaults()))
     items: list = field(default_factory=list)         # list[Item]
     leaks: list = field(default_factory=list)         # list[Leak]
-    zones: list = field(default_factory=list)         # [{id,name,kind: zone|null,x0,y0,x1,y1,z0,z1,hazards}]
+    # [{id,name,kind: zone|null,x0,y0,x1,y1,z0,z1,hazards, grade, parent, reason, auto_h}]
+    zones: list = field(default_factory=list)
     locked: list = field(default_factory=list)        # drawing layers that are shown but never snapped / traced
     bridges: list = field(default_factory=list)       # [[x1, y1, x2, y2], ...] gaps of the drawing closed by the user
     levels: list = field(default_factory=list)        # named work levels [{name, z}]
     info: dict = field(default_factory=dict)
+    export: dict = field(default_factory=dict)        # {units: m|ft|mm, porous: simplified|solid|exclude, tess: facets}
+    schema: int = SCHEMA
 
     # ------------------------------------------------------------------ persistence
     def to_json(self) -> dict:
-        d = asdict(self)
-        return d
+        self.schema = SCHEMA
+        for lk in self.leaks:
+            lk.status = leak_state(lk)
+        return asdict(self)
 
     @classmethod
     def from_json(cls, d: dict) -> "Session":
         s = cls()
-        for k in ("source", "name", "settings", "roles", "defaults", "zones", "levels", "locked", "bridges", "info"):
+        for k in ("source", "name", "settings", "roles", "defaults", "zones", "levels", "locked", "bridges", "info", "export"):
             if k in d:
                 setattr(s, k, d[k])
         s.items = [Item.from_dict(x) for x in d.get("items", [])]
@@ -268,6 +310,20 @@ class Session:
             return cls.from_json(json.load(fh))
 
     # ------------------------------------------------------------------ helpers
+    def options(self) -> dict:
+        """Export options with the defaults filled in; anything unreadable falls back to its default."""
+        o = dict(AS.EXPORT_DEFAULTS)
+        e = self.export or {}
+        if e.get("units") in UNIT_OUT:
+            o["units"] = e["units"]
+        if e.get("porous") in AS.POLICIES:
+            o["porous"] = e["porous"]
+        try:
+            o["tess"] = int(min(96, max(8, float(e.get("tess") or o["tess"]))))
+        except (TypeError, ValueError):
+            pass
+        return o
+
     def cad_settings(self) -> C.CadSettings:
         st = C.CadSettings.from_dict(self.settings)
         st.source = self.source
@@ -475,7 +531,8 @@ def recognise(s: Session) -> dict:
         items.append(Item(id=f"VS{n['vessel']:03d}", kind="vcyl", cls="vessel", name=f"VS{n['vessel']:03d}",
                           layer=lay, note=f"circle r={r:.2f} m on '{lay}'; {why}", x=round(x, 4), y=round(y, 4),
                           r=round(r, 4), z0=0.0, z1=round(h, 3)))
-    # remove prisms that coincide with a vessel circle (circle drawn as polyline + circle)
+    from . import recognise_map
+    recognise_map.tag(s, items)           # proposed library type, confidence and reason
     s.items, s.leaks = items, leaks
     summary = {k: sum(1 for it in items if it.cls == k) for k in ("pipe", "valve", "equipment", "building",
                                                                      "structure", "vessel")}
@@ -903,7 +960,7 @@ def _next_id(used, pre):
 def suggest(s: Session) -> dict:
     """Old automatic recognition as CANDIDATES: the user's own items and confirmed leaks are kept."""
     keep = [it for it in s.items if not it.candidate]
-    keep_leaks = [l for l in s.leaks if l.confirmed or l.kind == "user"]
+    keep_leaks = [l for l in s.leaks if l.confirmed or l.kind == "user" or l.parent or leak_state(l) == "rejected"]
     res = recognise(s)
     used = {it.id for it in keep}
     new = []
@@ -983,6 +1040,8 @@ def transform_item(it: Item, f, k: float = 1.0, rot: float = 0.0, mirror: bool =
     def F(x, y):
         p = f(x, y)
         return round(p[0], 4), round(p[1], 4)
+    if it.kind == "asset":
+        _turn_asset(it, f, k, mirror)
     it.x1, it.y1 = F(it.x1, it.y1)
     it.x2, it.y2 = F(it.x2, it.y2)
     it.x, it.y = F(it.x, it.y)
@@ -997,6 +1056,28 @@ def transform_item(it: Item, f, k: float = 1.0, rot: float = 0.0, mirror: bool =
             setattr(it, n, getattr(it, n) * k)
     if it.kind == "valve" and abs(math.sin(math.radians(rot))) > 0.7:
         it.lx, it.ly = it.ly, it.lx
+    if it.kind == "asset" and AS.follows(it):
+        it.x = it.y = 0.0
+
+
+def _turn_asset(it, f, k, mirror):
+    """Direction, handedness and drawn sizes of a library asset under a plan move."""
+    def turned(deg):
+        a = math.radians(deg)
+        p, q = f(it.x, it.y), f(it.x + math.cos(a), it.y + math.sin(a))
+        return round(math.degrees(math.atan2(q[1] - p[1], q[0] - p[0])) % 360, 6) % 360
+    if mirror:
+        it.flip = not it.flip
+    if AS.follows(it):
+        if "dir" in it.params:
+            it.params = {**it.params, "dir": round((turned(float(it.params["dir"])) + 180) % 360 - 180, 6)}
+        return
+    it.rot = turned(it.rot)
+    if k != 1.0:
+        fit = {"LW": ("L", "W"), "D": ("D", "D2"), "drum": ("L", "D"), "drum0": ("L", "D"), "L": ("L",), "W": ("W",)}
+        for n in fit.get(AS._type(it.asset).fit, ()):
+            if n in it.params:
+                it.params = {**it.params, n: round(float(it.params[n]) * k, 4)}
 
 
 # ============================================================================ export
@@ -1072,14 +1153,14 @@ def resolve_relations(s: Session) -> list:
             return
         state[it.id] = 1
         p = by.get(it.parent) if it.parent else None
-        if it.parent and (p is None or p is it or p.kind not in ("prism", "vcyl")):
+        if it.parent and (p is None or p is it or p.kind not in ("prism", "vcyl", "asset")):
             warn.append(f"{it.id}: parent '{it.parent}' not found - relation removed")
             it.parent, p = "", None
         if p is not None:
             visit(p, depth + 1)
             if it.parent:  # may have been cleared by the cycle guard
                 h = it.z1 - it.z0
-                if it.kind in ("run", "sphere", "pipe", "valve"):
+                if it.kind in ("run", "sphere", "pipe", "valve", "asset") or p.kind == "asset":
                     if it.mode == "stack":  # resting on the parent's top
                         dz = p.z1 - it.zrange()[0]
                         if abs(dz) > 1e-6:
@@ -1101,89 +1182,133 @@ def resolve_relations(s: Session) -> list:
             it.mode = "solid"
         state[it.id] = 2
     for it in s.items:
+        if it.kind == "asset" and AS._type(it.asset, None) is not None:
+            AS.refresh(it)
         visit(it)
+    for lk in s.leaks:                    # leak points of an asset follow it
+        if lk.parent and lk.parent not in by:
+            lk.parent = lk.anchor = ""
+        elif lk.parent and lk.anchor:
+            q = AS.anchored(by[lk.parent], lk.anchor)
+            if q is None:
+                lk.anchor = ""
+            else:
+                lk.x, lk.y, lk.z = (round(v, 4) for v in q)
     return warn
 
 
-def surface_mesh(s: Session) -> list:
-    """Faces of every exported item: [{id, cls, layer, faces:[[(x,y,z) x3|4], ...]}].
+PIT_SKIN = 0.15   # m: floor and walls of a pit that goes below (or through) the surface it is cut in
 
-    Surfaces: walls + lids; a 'raise' / 'hole' child cuts its outline out of the parent's lids (no two lids on the
-    same area at the same height); a 'stack' child has no bottom lid (it sits on the parent's top lid).
-    Every face is wound counter-clockwise seen from outside the solid (normals point outwards).
-    """
-    out = []
+
+def _rings(it):
+    """(outline, holes) of a prism, straight runs merged; None when it has no area."""
+    pts = [tuple(p[:2]) for p in SG.simplify(it.pts)]
+    if len(pts) < 3 or abs(SG.area(pts)) < 1e-9 and not SG.self_crossing(pts):
+        return None
+    hs = [[tuple(p[:2]) for p in SG.simplify(h)] for h in it.holes if len(h) >= 3]
+    return pts, [h for h in hs if len(h) >= 3 and abs(SG.area(h)) > 1e-9]
+
+
+def _regions(it, cut):
+    """Plan regions of a prism: its outline minus its openings minus the steps / pits cut into it."""
+    r = _rings(it)
+    if r is None:
+        return []
+    pts, holes = r
+    if SG.self_crossing(pts):             # reported by item_issues; still valid solids meanwhile
+        regs = [([tuple(p) for p in q], []) for q in SG.untangle(pts)]
+    else:
+        regs = [(pts, [])]
+        if not cut and (not holes or len(holes) == 1 and all(SG.pip(*p, pts) for p in holes[0])):
+            return [(pts, holes)]
+    for h in [*holes, *[c[0] for c in map(_rings, cut) if c]]:
+        regs = GO.boolean(regs, [(h, [])], "difference") if regs else []
+    return regs
+
+
+def _solid_span(it, by, depth=0):
+    """(z0, z1) of the solid material of a surface: a pit is the block / tray under its floor."""
+    if it.mode != "hole":
+        return it.z0, it.z1
+    p = by.get(it.parent)
+    lo = _solid_span(p, by, depth + 1)[0] if p is not None and p.kind == "prism" and depth < 50 else it.z1
+    return (lo if lo < it.z0 - MIN_SIZE_M else it.z0 - PIT_SKIN), it.z0
+
+
+def prism_bodies(it, by=None, kids=None) -> list:
+    """[(rings, z0, z1), ...] the solid material of a surface: its body, or for a pit what is left under and around it."""
+    by, kids = by or {}, kids or {}
+    regs = _regions(it, kids.get(it.id, []))
+    lo, hi = _solid_span(it, by)
+    if hi - lo <= 1e-9:
+        return []
+    out = [([o, *hs], lo, hi) for o, hs in regs]
+    if it.mode == "hole":
+        p = by.get(it.parent)
+        top = _solid_span(p, by)[0] if p is not None else it.z1
+        r = _rings(it)
+        if r and top > it.z0 + MIN_SIZE_M:            # the pit sticks out below its surface: walls around it
+            for o, hs in GO.boolean(GO.offset_region(r[0], [], PIT_SKIN), [(r[0], [])], "difference"):
+                out.append(([o, *hs], lo, top))
+    return out
+
+
+def item_shells(s: Session, it: Item, by=None, kids=None, tess=None) -> list:
+    """[(faces, part or None), ...]: closed solids of one item (every face counter-clockwise seen from outside)."""
+    n = tess or s.options()["tess"]
+    F = []
+    if it.kind == "asset":
+        sh, _ = AS.safe_shape(it, n)
+        return [(p.faces, p) for p in sh.parts] if sh else []
+    if it.kind == "prism":
+        if by is None:
+            by, kids = _family(s)
+        return [(SO._extrude(*b), None) for b in prism_bodies(it, by, kids)]
+    small = max(8, round(n * 2 / 3))
+    if it.kind == "pipe":
+        _cyl_faces((it.x1, it.y1, it.z), (it.x2, it.y2, it.z), it.od / 2, F, small)
+    elif it.kind == "run":
+        SH.tube_faces(it.run_path(), it.od / 2, F, n=small if it.od < 0.6 else n)
+    elif it.kind == "sphere":
+        SH.sphere_faces((it.x, it.y, it.z), it.r, F, max(6, n // 2))
+    elif it.kind == "valve":
+        if min(it.lx, it.ly, it.lz) > 1e-9:
+            F = SO._extrude([SO.rect(it.x - it.lx / 2, it.y - it.ly / 2, it.x + it.lx / 2, it.y + it.ly / 2)],
+                            it.z - it.lz / 2, it.z + it.lz / 2)
+    elif it.kind == "vcyl" and it.z1 - it.z0 > 1e-9:
+        _cyl_faces((it.x, it.y, it.z0), (it.x, it.y, it.z1), it.r, F, n=n)
+    return [(F, None)] if F else []
+
+
+def _family(s):
     items = [it for it in s.items if _exported(it)]
     kids = {}
     for it in items:
         if it.parent and it.mode in ("raise", "hole") and it.kind == "prism":
             kids.setdefault(it.parent, []).append(it)
+    return {it.id: it for it in items}, kids
 
-    def walls(pts, z0, z1, F, inward=False):
-        if z1 - z0 <= 1e-9:
-            return
-        n = len(pts)
-        if (SG.area(pts) < 0) != inward:  # counter-clockwise ring -> outward walls
-            pts = pts[::-1]
-        for i in range(n):
-            a, b = pts[i], pts[(i + 1) % n]
-            F.append(((a[0], a[1], z0), (b[0], b[1], z0), (b[0], b[1], z1), (a[0], a[1], z1)))
 
-    def lid(pts, holes, z, F, up=True):
-        for t in SG.triangulate(pts, holes):  # counter-clockwise triangles
-            F.append(tuple((p[0], p[1], z) for p in (t if up else t[::-1])))
-    for it in items:
-        F = []
-        lay = layer_for(it.cls)
-        if it.kind == "pipe":
-            _cyl_faces((it.x1, it.y1, it.z), (it.x2, it.y2, it.z), it.od / 2, F)
-        elif it.kind == "run":
-            SH.tube_faces(it.run_path(), it.od / 2, F, n=16 if it.od < 0.6 else 24)
-        elif it.kind == "sphere":
-            SH.sphere_faces((it.x, it.y, it.z), it.r, F)
-        elif it.kind == "valve":
-            r = [(it.x - it.lx / 2, it.y - it.ly / 2), (it.x + it.lx / 2, it.y - it.ly / 2),
-                 (it.x + it.lx / 2, it.y + it.ly / 2), (it.x - it.lx / 2, it.y + it.ly / 2)]
-            walls(r, it.z - it.lz / 2, it.z + it.lz / 2, F)
-            lid(r, (), it.z - it.lz / 2, F, up=False)
-            lid(r, (), it.z + it.lz / 2, F)
-        elif it.kind == "vcyl":
-            _cyl_faces((it.x, it.y, it.z0), (it.x, it.y, it.z1), it.r, F, n=24)
-        elif it.kind == "prism" and len(it.pts) >= 3:
-            pts = [tuple(p) for p in SG.simplify(it.pts)]
-            if len(pts) < 3:
-                continue
-            if it.mode == "hole":
-                top = it.z1
-                walls(pts, it.z0, top, F, inward=True)
-                lid(pts, (), it.z0, F)
-            else:
-                if it.z1 <= it.z0:
-                    continue
-                ch = kids.get(it.id, [])
-                own = [[tuple(p) for p in h] for h in it.holes if len(h) >= 3]
-                holes = [[tuple(p) for p in c.pts] for c in ch] + own
-                if not holes and SG.self_crossing(pts):  # reported by item_issues; still a valid solid meanwhile
-                    for q in SG.untangle(pts):
-                        q = [tuple(p) for p in q]
-                        walls(q, it.z0, it.z1, F)
-                        lid(q, (), it.z1, F)
-                        lid(q, (), it.z0, F, up=False)
-                    out.append({"id": it.id, "cls": it.cls, "layer": lay, "faces": F})
-                    continue
-                walls(pts, it.z0, it.z1, F)
-                for h in own:
-                    walls(h, it.z0, it.z1, F, inward=True)
-                for c in ch:  # step walls where a lowered part meets this surface
-                    if c.mode == "raise" and c.z1 < it.z1 - 1e-9:
-                        walls([tuple(p) for p in c.pts], max(c.z1, it.z0), it.z1, F, inward=True)
-                lid(pts, holes, it.z1, F)
-                if it.mode != "stack":
-                    lid(pts, holes, it.z0, F, up=False)
-        else:
+def surface_mesh(s: Session, what: str = "solid") -> list:
+    """Closed solids of the items: [{id, cls, layer, faces:[[(x,y,z) x3|4], ...], open}].
+
+    what: "solid" = only what blocks the view of the detectors (the obstructions DXF, the study), "open" = only the
+    rest (reference DXF: gratings, mesh, handrails...), "all" = both, the open faces last (``open`` = index of the first).
+    Every surface is its own watertight body: a 'raise' / 'hole' child is cut out of its parent through the full height
+    and fills the space with its own body, a pit deeper than its slab gets a floor and walls of ``PIT_SKIN``.
+    """
+    out, o = [], s.options()
+    by, kids = _family(s)
+    for it in by.values():
+        if it.kind == "prism" and it.mode != "hole" and it.z1 <= it.z0:
             continue
+        a, b = [], []
+        for faces, part in item_shells(s, it, by, kids, o["tess"]):
+            (a if AS.blocks(it, part, o) else b).extend(faces)
+        F = a if what == "solid" else b if what == "open" else a + b
         if F:
-            out.append({"id": it.id, "cls": it.cls, "layer": lay, "faces": F})
+            out.append({"id": it.id, "cls": it.cls, "layer": layer_for(it.cls), "faces": F,
+                        "open": len(a) if what == "all" else 0 if what == "open" else len(F)})
     return out
 
 
@@ -1224,6 +1349,13 @@ def item_issues(it: Item) -> list:
             add("degenerate", "The pipe has no diameter.")
     elif it.kind == "valve" and min(it.lx, it.ly, it.lz) < MIN_SIZE_M:
         add("degenerate", "The valve body has a zero side.")
+    elif it.kind == "asset":
+        why = AS.safe_shape(it)[1]
+        if why:
+            add("asset", why)
+        else:
+            for w in AS.warnings(it):
+                add("asset", w)
     return out
 
 
@@ -1231,16 +1363,30 @@ def all_issues(s: Session) -> dict:
     return {it.id: q for it in s.items if not it.candidate and it.include for q in [item_issues(it)] if q}
 
 
+_NEW_FIELDS = ("params", "rot", "flip", "occ", "policy")   # only counted when used: files of older versions keep their stamp
+
+
 def signature(s: Session) -> str:
-    """Changes whenever anything that goes into the exports / the study changes (geometry, frame, leaks, zones)."""
+    """Changes whenever anything that goes into the exports / the study changes (geometry, frame, occlusion, leaks, zones)."""
     import hashlib
     d = {"items": [asdict(i) for i in s.items if i.include and not i.candidate],
          "leaks": [asdict(k) for k in s.leaks if k.confirmed], "zones": s.zones,
          "frame": [s.settings.get(k) for k in ("units", "origin_x", "origin_y", "rot_deg", "window")]}
     d["items"] = [i for i in d["items"] if i["kind"] not in REF_KINDS]
     for i in d["items"]:  # looks only
-        for k in ("ctrl", "closed", "color", "lock", "note", "outline", "closures", "group", "src"):
-            i.pop(k, None)
+        for k in ("ctrl", "closed", "color", "lock", "note", "outline", "closures", "group", "src", "conf", "reason", "rec_type"):
+            if not (k == "closed" and i["kind"] == "asset"):
+                i.pop(k, None)
+        for k in _NEW_FIELDS + (() if i["kind"] == "asset" else ("asset",)):
+            if k == "asset" or not i[k] or k == "params" and i["kind"] != "asset":
+                i.pop(k)
+    for k in d["leaks"]:
+        k.pop("status")
+        for n in ("fluid", "parent", "anchor", "cone"):
+            if not k[n] or n == "anchor":
+                k.pop(n)
+    if s.options() != AS.EXPORT_DEFAULTS:
+        d["export"] = s.options()
     return hashlib.sha1(json.dumps(d, sort_keys=True, default=str).encode("utf8")).hexdigest()[:16]
 
 
@@ -1294,30 +1440,65 @@ def _cyl_faces(p1, p2, r, F, n=16):
         F.append((tuple(p2), ring(p2, t0), ring(p2, t1)))
 
 
-def write_3d(s: Session, path: str) -> dict:
+def write_3d(s: Session, path: str, what: str = "solid") -> dict:
+    """3DFACE model: "solid" = the obstructions, "open" = the reference model of what the detectors see through."""
     resolve_relations(s)
+    k, code = UNIT_OUT[s.options()["units"]]
     w = _W3D()
-    mesh = surface_mesh(s)
+    w.doc.header["$INSUNITS"] = code
+    mesh = surface_mesh(s, what)
     for m in mesh:
+        lay = m["layer"] if what == "solid" else m["layer"].replace("D3D_", "REF_", 1)
         for f in m["faces"]:
-            w.face(f, m["layer"])
+            w.face(f if k == 1.0 else [tuple(v * k for v in p) for p in f], lay)
     w.doc.saveas(path)
     chk = strict_check(path)
     return {"items": len(mesh), "faces": w.faces, **chk}
 
 
+def zone_issues(s: Session) -> list:
+    """Null-zones must lie in a zone of the drawing: [{level, text}]. A null-zone without a parent takes the zone around it."""
+    out, zs = [], {str(z.get("id")): z for z in s.zones if z.get("kind", "zone") != "null"}
+    ov = lambda a, b: a["x0"] < b["x1"] and b["x0"] < a["x1"] and a["y0"] < b["y1"] and b["y0"] < a["y1"]  # noqa: E731
+    for n in s.zones:
+        if n.get("kind") != "null":
+            if min(n["x1"] - n["x0"], n["y1"] - n["y0"], float(n.get("z1", 6)) - float(n.get("z0", 0))) <= 0:
+                out.append({"level": "error", "zone": n.get("id"), "text": f"Zone {n.get('name')} has no volume."})
+            continue
+        nm, p = n.get("name") or "null-zone", zs.get(str(n.get("parent") or ""))
+        if p is None:
+            cx, cy = (n["x0"] + n["x1"]) / 2, (n["y0"] + n["y1"]) / 2
+            hit = [z for z in zs.values() if z["x0"] <= cx <= z["x1"] and z["y0"] <= cy <= z["y1"]]
+            p = min(hit, key=lambda z: (z["x1"] - z["x0"]) * (z["y1"] - z["y0"]), default=None)
+            n["parent"] = str(p.get("id")) if p else ""
+        if p is None:
+            out.append({"level": "error", "zone": n.get("id"), "text": f"Null-zone {nm} belongs to no zone: draw it inside a zone or choose its zone."})
+        elif not ov(n, p) or float(n.get("z0", 0)) >= float(p.get("z1", 6)) or float(n.get("z1", 3)) <= float(p.get("z0", 0)):
+            out.append({"level": "error", "zone": n.get("id"), "text": f"Null-zone {nm} lies outside its zone {p.get('name')}: it excludes nothing."})
+        elif n["x0"] < p["x0"] - 1e-6 or n["y0"] < p["y0"] - 1e-6 or n["x1"] > p["x1"] + 1e-6 or n["y1"] > p["y1"] + 1e-6:
+            out.append({"level": "warn", "zone": n.get("id"), "text": f"Null-zone {nm} sticks out of its zone {p.get('name')}."})
+        z0, z1 = float(n.get("z0", 0)), float(n.get("z1", 3))
+        hid = [k.tag for k in s.leaks if k.confirmed and n["x0"] <= k.x <= n["x1"] and n["y0"] <= k.y <= n["y1"] and z0 <= k.z <= z1]
+        if hid:
+            out.append({"level": "error", "zone": n.get("id"), "text": f"Null-zone {nm} hides confirmed leak source(s) {', '.join(hid)}."})
+    return out
+
+
 def mesh_json(s: Session) -> dict:
-    """Triangles for the WebGL preview: per item flat xyz list (z up) + its class."""
+    """Triangles for the WebGL preview: per item flat xyz list (z up) + its class; ``open`` = first number of the part the
+    detectors see through."""
     resolve_relations(s)
     out = []
-    for m in surface_mesh(s):
-        tri = []
-        for f in m["faces"]:
+    for m in surface_mesh(s, "all"):
+        tri, cut = [], 0
+        for i, f in enumerate(m["faces"]):
+            if i == m["open"]:
+                cut = len(tri)
             ts = [f] if len(f) == 3 else [(f[0], f[1], f[2]), (f[0], f[2], f[3])]
             for t in ts:
                 for p in t:
                     tri += [round(p[0], 4), round(p[1], 4), round(p[2], 4)]
-        out.append({"id": m["id"], "cls": m["cls"], "tri": tri})
+        out.append({"id": m["id"], "cls": m["cls"], "tri": tri, "open": cut if m["open"] < len(m["faces"]) else len(tri)})
     return {"items": out, "issues": all_issues(s)}
 
 
@@ -1328,55 +1509,105 @@ def write_2d(s: Session, path: str) -> dict:
           "null_zones": [z for z in s.zones if z.get("kind") == "null"],
           "leaks": [{"tag": l.tag, "x": l.x, "y": l.y} for l in s.leaks if l.confirmed]}
     stats = C.clean_to_local(doc, st, path, overlays=ov)
+    k, code = UNIT_OUT[s.options()["units"]]
+    if k != 1.0:                          # same units as the 3D model, so both land on each other in Detect3D
+        from ezdxf import transform
+        from ezdxf.math import Matrix44
+        d = ezdxf.readfile(path)
+        log = transform.inplace(d.modelspace(), Matrix44.scale(k, k, k))
+        stats["not_scaled"] = len(list(log.messages())) if hasattr(log, "messages") else 0
+        d.header["$INSUNITS"] = code
+        d.saveas(path)
     return {**stats, **strict_check(path)}
 
 
+GEO_BOX, GEO_CYL, GEO_MESH, GEO_AABB = "Exact box", "Exact cylinder", "Mesh (3DFACE)", "AABB fallback"
 DIAGONAL = "diagonal in plan: a box would block a whole rectangle; modelled in the 3D obstructions DXF"
 
 
 def box_rows(s: Session) -> list:
+    """The CAD Creation table. Geometry (last column) says how far a row can be trusted: exact box / cylinder, AABB
+    fallback (the box around a round or bent body: slightly too big) or mesh (only the 3D DXF has its shape)."""
     rows = [["Name", "Shape", "Point 1 X", "Point 1 Y", "Point 1 Z", "Point 2 X", "Point 2 Y", "Point 2 Z", "Radius",
-             "Height", "Layer", "Note"]]
+             "Height", "Layer", "Note", "Geometry"]]
     resolve_relations(s)
-    d3 = []
+    o = s.options()
+    k = UNIT_OUT[o["units"]][0]
+    d3, seen = [], []
     for it in s.items:
-        if _exported(it):
-            a, b = item_rows(s, it)
+        if not _exported(it):
+            continue
+        a, b = item_rows(s, it)
+        if a or b:
             rows += a
             d3 += b
+        else:
+            seen.append([it.name, "not exported", *[""] * 8, layer_for(it.cls),
+                         {"pass": "reference only", "null": "null-zone"}.get(AS.occ_of(it), "open item: detectors see through it"), ""])
     if d3:
         rows.append([])
         rows.append(["USE 3D DXF IMPORT - these surfaces are not boxes; import the 3D obstructions DXF for them"])
         rows += d3
+    if seen:
+        rows.append([])
+        rows.append(["OPEN / REFERENCE ITEMS - left out of the obstructions (see the open items DXF)"])
+        rows += seen
+    if k != 1.0:
+        rows = [[round(v * k, 4) if 2 <= i <= 9 and isinstance(v, (int, float)) else v for i, v in enumerate(r)] for r in rows]
     return rows
 
 
+def _asset_rows(s, it, lay, o):
+    """An asset whose blocking parts are all boxes / upright cylinders becomes exact rows, anything else one mesh row."""
+    sh, _ = AS.safe_shape(it, o["tess"])
+    parts = AS.split_parts(it, sh, o)[0] if sh else []
+    if not parts:
+        return [], []
+    ex = [SO.box_of(p) for p in parts]
+    if all(ex) and len(ex) <= 40:
+        rows = []
+        for n, (kind, a, b) in enumerate(ex):
+            nm = f"{it.name}-{n + 1}" if len(ex) > 1 else it.name
+            a = [round(v, 4) for v in a]
+            rows.append([nm, "Box", *a, *(round(v, 4) for v in b), "", "", lay, "", GEO_BOX] if kind == "Box" else
+                        [nm, "Cylinder", *a, "", "", "", round(b[0], 4), round(b[1], 4), lay, "", GEO_CYL])
+        return rows, []
+    lo, hi = SO.Shape(parts).bounds()
+    what = AS._type(it.asset).label
+    return [], [[it.name, "use 3D DXF import", *(round(v, 4) for v in lo), *(round(v, 4) for v in hi), "", round(hi[2] - lo[2], 3), lay,
+                 f"{what}: modelled in the 3D obstructions DXF; the two points are only the box around it", GEO_MESH]]
+
+
 def item_rows(s: Session, it: Item):
-    """(CAD Creation rows, "use 3D DXF import" rows) of one item."""
-    lay, rows, d3 = layer_for(it.cls), [], []
+    """(CAD Creation rows, "use 3D DXF import" rows) of one item; both empty when it is not an obstruction."""
+    lay, rows, d3, o = layer_for(it.cls), [], [], s.options()
+    if it.kind == "asset":
+        return _asset_rows(s, it, lay, o)
+    if not AS.blocks(it, None, o):
+        return rows, d3
     if it.kind == "run":
         return _run_rows(it, lay)
     if it.kind == "sphere":
         d3.append([it.name, "use 3D DXF import", round(it.x, 4), round(it.y, 4), round(it.z - it.r, 4), "", "",
-                   round(it.z + it.r, 4), it.r, round(2 * it.r, 3), lay, "sphere: modelled in the 3D obstructions DXF"])
+                   round(it.z + it.r, 4), it.r, round(2 * it.r, 3), lay, "sphere: modelled in the 3D obstructions DXF", GEO_MESH])
         return rows, d3
     if it.kind == "vcyl":
-        rows.append([it.name, "Cylinder", it.x, it.y, it.z0, "", "", "", it.r, round(it.z1 - it.z0, 3), lay, ""])
+        rows.append([it.name, "Cylinder", it.x, it.y, it.z0, "", "", "", it.r, round(it.z1 - it.z0, 3), lay, "", GEO_CYL])
     elif it.kind == "pipe":
         dx, dy = abs(it.x2 - it.x1), abs(it.y2 - it.y1)
         L = math.hypot(dx, dy) or 1.0
         r = it.od / 2
         if min(dx, dy) > r:
             d3.append([it.name, "use 3D DXF import", "", "", round(it.z - r, 4), "", "", round(it.z + r, 4), round(r, 4),
-                       "", lay, DIAGONAL])
+                       "", lay, DIAGONAL, GEO_MESH])
             return rows, d3
         ex, ey = r * math.sqrt(max(0, 1 - (dx / L) ** 2)), r * math.sqrt(max(0, 1 - (dy / L) ** 2))
         rows.append([it.name, "Box", round(min(it.x1, it.x2) - ex, 4), round(min(it.y1, it.y2) - ey, 4),
                      round(it.z - r, 4), round(max(it.x1, it.x2) + ex, 4), round(max(it.y1, it.y2) + ey, 4),
-                     round(it.z + r, 4), "", "", lay, "horizontal pipe as box (CAD Creation cylinder is vertical)"])
+                     round(it.z + r, 4), "", "", lay, "horizontal pipe as box (CAD Creation cylinder is vertical)", GEO_AABB])
     elif it.kind == "valve":
         rows.append([it.name, "Box", it.x - it.lx / 2, it.y - it.ly / 2, it.z - it.lz / 2, it.x + it.lx / 2,
-                     it.y + it.ly / 2, it.z + it.lz / 2, "", "", lay, ""])
+                     it.y + it.ly / 2, it.z + it.lz / 2, "", "", lay, "", GEO_BOX])
     else:
         cut = any(c.parent == it.id and c.mode in ("raise", "hole") and _exported(c) for c in s.items)
         if it.mode == "hole" or cut or it.holes or not SG.is_axis_rect(it.pts):
@@ -1384,11 +1615,11 @@ def item_rows(s: Session, it: Item):
                    "has cut-outs (steps / pits)" if cut else
                    "not an axis-aligned rectangle")
             d3.append([it.name, "use 3D DXF import", "", "", it.z0, "", "", it.z1, "", round(it.z1 - it.z0, 3),
-                       lay, f"{why}: modelled in the 3D obstructions DXF ({len(it.pts)} vertices)"])
+                       lay, f"{why}: modelled in the 3D obstructions DXF ({len(it.pts)} vertices)", GEO_MESH])
             return rows, d3
         bb = _bbox(it.pts)
         rows.append([it.name, "Box", round(bb[0], 4), round(bb[1], 4), it.z0, round(bb[2], 4), round(bb[3], 4),
-                     it.z1, "", "", lay, ""])
+                     it.z1, "", "", lay, "", GEO_BOX])
     return rows, d3
 
 
@@ -1404,20 +1635,20 @@ def _run_rows(it: Item, lay: str):
         dz = b[2] - a[2]
         if h < 1e-6:
             rows.append([nm, "Cylinder", round(a[0], 4), round(a[1], 4), round(min(a[2], b[2]), 4), "", "", "",
-                         round(r, 4), round(abs(dz), 3), lay, "vertical leg (riser)"])
+                         round(r, 4), round(abs(dz), 3), lay, "vertical leg (riser)", GEO_CYL])
         elif abs(dz) < 1e-6:
             dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
             if min(dx, dy) > r:
                 d3.append([nm, "use 3D DXF import", "", "", round(a[2] - r, 4), "", "", round(a[2] + r, 4), round(r, 4),
-                           "", lay, DIAGONAL])
+                           "", lay, DIAGONAL, GEO_MESH])
                 continue
             ex, ey = r * math.sqrt(max(0, 1 - (dx / h) ** 2)), r * math.sqrt(max(0, 1 - (dy / h) ** 2))
             rows.append([nm, "Box", round(min(a[0], b[0]) - ex, 4), round(min(a[1], b[1]) - ey, 4), round(a[2] - r, 4),
                          round(max(a[0], b[0]) + ex, 4), round(max(a[1], b[1]) + ey, 4), round(a[2] + r, 4), "", "",
-                         lay, "horizontal leg as box"])
+                         lay, "horizontal leg as box", GEO_AABB])
         else:
             d3.append([nm, "use 3D DXF import", "", "", round(min(a[2], b[2]) - r, 4), "", "", round(max(a[2], b[2]) + r, 4),
-                       round(r, 4), "", lay, "sloped leg: modelled in the 3D obstructions DXF"])
+                       round(r, 4), "", lay, "sloped leg: modelled in the 3D obstructions DXF", GEO_MESH])
     return rows, d3
 
 
@@ -1460,33 +1691,69 @@ def convert_item(it: Item, shape: str) -> Item:
 
 
 def overlay_png(s: Session, path: str, title: str = "") -> str:
+    """Review picture. Colour = class; filled = blocks the view, hatched = open (seen through), dashed line = reference
+    only; leak points: star = confirmed, ring = waiting for the engineer, cross = rejected."""
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch, PathPatch, Rectangle
+    from matplotlib.path import Path as MPath
     g = viewer_geometry(s, limit=40000)
     fig = Figure(figsize=(12, 9), dpi=110)
     ax = fig.add_subplot(111)
     for _, flat in g["polys"]:
         ax.plot(flat[0::2], flat[1::2], color="#adb5bd", lw=0.4)
+    used, how, o = {}, set(), s.options()
     for it in s.items:
         if not _exported(it):
             continue
         c = it.color or CLS_COLOR.get(it.cls, "#7048e8")
-        from matplotlib.patches import PathPatch
-        from matplotlib.path import Path as MPath
-        rings = [it.footprint()] + (it.holes if it.kind == "prism" else [])
-        V = [tuple(p) for r in rings for p in [*r, r[0]]]
+        sh = AS.safe_shape(it)[0] if it.kind == "asset" else None
+        rings = sh.outline if sh else [it.footprint()] + (it.holes if it.kind == "prism" else [])
+        rings = [r for r in rings if len(r) > 1]
+        if not rings:
+            continue
+        V = [tuple(p[:2]) for r in rings for p in [*r, r[0]]]
         K_ = [k for r in rings for k in [MPath.MOVETO] + [MPath.LINETO] * (len(r) - 1) + [MPath.CLOSEPOLY]]
-        ax.add_patch(PathPatch(MPath(V, K_), fc=c, ec=c, alpha=0.45, lw=0.6, ls="--" if it.mode == "hole" else "-"))
+        occ = AS.occ_of(it)
+        if occ == "solid" or occ == "porous" and AS.policy_of(it, o) == "solid":
+            look = {"fc": c, "alpha": 0.45, "ls": "--" if it.mode == "hole" else "-"}
+        elif occ == "porous":
+            look = {"fc": "none", "hatch": "////", "alpha": 0.8}
+        else:
+            look = {"fc": "none", "ls": ":"}
+        how.add("solid" if look.get("fc") == c else "open" if "hatch" in look else "ref")
+        used[it.cls] = c if not it.color else used.get(it.cls, c)
+        ax.add_patch(PathPatch(MPath(V, K_), ec=c, lw=0.6, **look))
+        for q in sh.symbol if sh else ():
+            ax.plot([p[0] for p in q], [p[1] for p in q], color=c, lw=0.5)
+    for z in s.zones:
+        nul = z.get("kind") == "null"
+        ax.add_patch(Rectangle((z["x0"], z["y0"]), z["x1"] - z["x0"], z["y1"] - z["y0"], fc="none", lw=1.0, ls="-.",
+                               ec="#c2255c" if nul else "#2b8a3e", hatch="xx" if nul else None, alpha=0.5))
+        ax.annotate(z.get("name", ""), (z["x0"], z["y1"]), (2, -8), textcoords="offset points", fontsize=7,
+                    color="#c2255c" if nul else "#2b8a3e")
+    st = {"confirmed": ("*", "#c92a2a"), "pending": ("o", "#f08c00"), "rejected": ("x", "#868e96")}
+    states = set()
     for lk in s.leaks:
-        c = "#c92a2a" if lk.confirmed else "#f08c00"
-        ax.plot([lk.x], [lk.y], marker="*" if lk.confirmed else "o", color=c, ms=8, mfc=c if lk.confirmed else "none")
+        q = leak_state(lk)
+        states.add(q)
+        m, c = st[q]
+        ax.plot([lk.x], [lk.y], marker=m, color=c, ms=8, mfc=c if lk.confirmed else "none")
         ax.annotate(lk.tag, (lk.x, lk.y), (lk.x + 0.3, lk.y + 0.25), fontsize=7, color=c)
     if g["window"]:
         w = g["window"] + g["window"][:1]
         ax.plot([p[0] for p in w], [p[1] for p in w], "g--", lw=0.8)
         xs, ys = [p[0] for p in g["window"]], [p[1] for p in g["window"]]
         ax.set_xlim(min(xs), max(xs)); ax.set_ylim(min(ys), max(ys))  # noqa: E702
+    key = [Patch(fc=c, ec=c, alpha=0.45, label=n) for n, c in used.items()]
+    key += [Patch(fc="none", ec="#495057", hatch="////", label="open: seen through")] if "open" in how else []
+    key += [Line2D([], [], color="#495057", ls=":", label="reference only")] if "ref" in how else []
+    key += [Line2D([], [], color=st[q][1], marker=st[q][0], ls="", mfc=st[q][1] if q == "confirmed" else "none", label=f"leak: {q}")
+            for q in st if q in states]
+    if key:
+        ax.legend(handles=key, loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=7, frameon=False)
     ax.set_aspect("equal")
     ax.grid(True, lw=0.3, alpha=0.5)
     ax.set_xlabel("X (m) - East")
@@ -1506,6 +1773,11 @@ def export_all(s: Session, out_dir: str) -> dict:
     res["files"]["2d_dxf"] = f("2D_local.dxf")
     res["checks"]["3d"] = write_3d(s, f("3D_obstructions.dxf"))
     res["files"]["3d_dxf"] = f("3D_obstructions.dxf")
+    if surface_mesh(s, "open"):
+        res["checks"]["3d_open"] = write_3d(s, f("3D_open_items.dxf"), "open")
+        res["files"]["3d_open_dxf"] = f("3D_open_items.dxf")
+    elif os.path.exists(f("3D_open_items.dxf")):
+        os.remove(f("3D_open_items.dxf"))          # from an earlier export: it no longer belongs to the model
     from openpyxl import Workbook
     wb = Workbook()
     ws = wb.active
@@ -1513,24 +1785,29 @@ def export_all(s: Session, out_dir: str) -> dict:
     for r in box_rows(s):
         ws.append(r)
     ws2 = wb.create_sheet("Leak sources")
-    ws2.append(["Tag", "Kind", "X (m)", "Y (m)", "Z (m)", "Confirmed", "Note"])
+    ws2.append(["Tag", "Kind", "X (m)", "Y (m)", "Z (m)", "Confirmed", "Note", "Status", "Fluid", "Belongs to", "Leak point"])
     for lk in s.leaks:
-        ws2.append([lk.tag, lk.kind, lk.x, lk.y, lk.z, "YES" if lk.confirmed else "proposal", lk.note])
+        ws2.append([lk.tag, lk.kind, lk.x, lk.y, lk.z, "YES" if lk.confirmed else "proposal", lk.note,
+                    leak_state(lk), lk.fluid, lk.parent, lk.anchor])
     ws3 = wb.create_sheet("Settings")
-    for k, v in s.settings.items():
-        ws3.append([k, json.dumps(v) if isinstance(v, (list, dict)) else v])
+    for q, v in s.settings.items():
+        ws3.append([q, json.dumps(v) if isinstance(v, (list, dict)) else v])
+    for q, v in s.options().items():
+        ws3.append(["export " + q, v])
     wb.save(f("Detect3D_items.xlsx"))
     res["files"]["xlsx"] = f("Detect3D_items.xlsx")
     with open(f("items.csv"), "w", newline="", encoding="utf8") as fh:
         wr = csv.writer(fh)
         wr.writerow(["id", "kind", "class", "name", "layer", "include", "x1", "y1", "x2", "y2", "z", "od", "x", "y",
-                     "r", "z0", "z1", "parent", "mode", "group", "candidate", "path", "bend", "note"])
+                     "r", "z0", "z1", "parent", "mode", "group", "candidate", "path", "bend", "note", "asset", "params", "rot", "occlusion"])
         for it in s.items:
             wr.writerow([it.id, it.kind, it.cls, it.name, it.layer, it.include, it.x1, it.y1, it.x2, it.y2, it.z,
                          it.od, it.x, it.y, it.r, it.z0, it.z1, it.parent, it.mode, it.group, it.candidate,
-                         json.dumps(it.path) if it.path else "", it.bend, it.note])
+                         json.dumps(it.path) if it.path else "", it.bend, it.note, it.asset,
+                         json.dumps(it.params) if it.params else "", it.rot, AS.occ_of(it)])
     res["files"]["csv"] = f("items.csv")
     res["files"]["png"] = overlay_png(s, f("overlay_check.png"))
+    res["signature"] = s.info["export_sig"] = signature(s)
     res["files"]["session"] = s.save(f("session.json"))
     res["ok"] = all(c.get("ok") for c in res["checks"].values())
     return res

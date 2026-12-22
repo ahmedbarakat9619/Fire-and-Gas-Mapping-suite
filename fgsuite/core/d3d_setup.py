@@ -100,9 +100,12 @@ def items(project: Project) -> list[list]:
     for s in project.leak_sources:
         if not s.confirmed:
             continue
+        c = s.cone or {}
+        r1, r2, h = (float(c.get(k, d)) for k, d in (("r1", CONE_R1), ("r2", 0.0), ("h", CONE_H)))
+        what = "Cone = 1 ft2 pool fire, 1 m high." if not c else f"Cone {h:g} m high, set in the drawing."
         rows.append(["Target", f"{s.tag} {s.description}".strip(), "Cone", "", _p(s.x, s.y, s.z),
-                     _p(s.x, s.y, round(s.z + CONE_H, 3)), "", "", "", f"{CONE_R1:g} / 0",
-                     "Cone = 1 ft2 pool fire, 1 m high. Keep the base outside solids (a point target inside a solid "
+                     _p(s.x, s.y, round(s.z + h, 3)), "", "", "", f"{r1:g} / {r2:g}",
+                     what + " Keep the base outside solids (a point target inside a solid "
                      "or under a pipe returns a false NO)."])
     # Contours
     for z in project.zones:

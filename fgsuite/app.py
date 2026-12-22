@@ -137,7 +137,7 @@ def _selftest_new_features(out_dir: str):
     assert abs(st.items[1].z0 - 0.2) < 1e-9 and abs(st.items[1].z1 - 1.2) < 1e-9
     assert len(SGR.split_polygon(slab["pts"], (5, -1), (5, 7))) == 2
     r3 = KV.write_3d(st, os.path.join(out_dir, "trace_3d.dxf"))
-    assert r3["ok"] and r3["faces"] == 4 + 2 + 2 + 4 + 2, r3
+    assert r3["ok"] and r3["faces"] == 6 + 6, r3
 
 
 def _selftest_app(out_dir):

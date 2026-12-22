@@ -231,7 +231,7 @@ def test_solids_are_closed_and_face_outwards(it, vol):
     s = K.Session(items=[it])
     v, bad = volume_and_edges(K.surface_mesh(s)[0]["faces"])
     assert v == pytest.approx(vol, rel=0.08) and v > 0
-    assert it.kind == "prism" or bad == 0  # lids are triangulated with their own diagonals, walls match them
+    assert bad == 0
 
 
 def test_box_model_and_writer_boxes_face_outwards(tmp_path):

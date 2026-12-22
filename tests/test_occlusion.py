@@ -73,7 +73,7 @@ def test_detector_mounted_on_a_solid_is_not_blind():
 def test_pit_and_step_use_the_real_heights():
     floor = Item("S", "prism", "slab", "S", pts=[[0, 0], [10, 0], [10, 10], [0, 10]], z0=-2, z1=0)
     pit = Item("H", "prism", "pit", "H", pts=[[4, 4], [6, 4], [6, 6], [4, 6]], z0=-1, z1=0, parent="S", mode="hole")
-    s = project_solids(_p(*obstacles_of(floor, [pit])))
+    s = project_solids(_p(*[o for i in (floor, pit) for o in obstacles_of(i, {"S": floor, "H": pit}, {"S": [pit]})]))
     P = np.array([[5, 5, -0.5], [5, 5, -1.5], [2, 2, -0.5]], float)
     assert s.inside(P).tolist() == [False, True, True]
 

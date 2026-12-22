@@ -331,10 +331,89 @@ def triangulate(outer, holes=()):
                 H.reverse()
             Hs.append(H)
     Hs.sort(key=lambda h: -max(p[0] for p in h))
+    want = area(O) + sum(area(h) for h in Hs)
+    tris = best = None
+    for how in ((_earcut, _bridged, _turned) if Hs else (_bridged, _earcut, _turned)):
+        tris = how(O, Hs)
+        miss = abs(sum(abs(area(t)) for t in tris) - want)
+        if best is None or miss < best[0]:
+            best = (miss, tris)
+        if miss <= 1e-9 * max(want, 1.0):
+            break
+    return _conform(best[1], O + [p for H in Hs for p in H])
+
+
+def _bridged(O, Hs):
     ring = O
     for H in Hs:
         ring = _bridge(ring, H)
     return [(ring[a], ring[b], ring[c]) for a, b, c in _ear_clip(ring)]
+
+
+def _turned(O, Hs):
+    """Aligned corners are what confuses the ear cutter: the same outline turned a little has none."""
+    out = []
+    for ang in (0.37, 1.13, 2.01):
+        c, s, back = math.cos(ang), math.sin(ang), {}
+
+        def f(p):
+            q = (p[0] * c - p[1] * s, p[0] * s + p[1] * c)
+            back[q] = p
+            return q
+        out = [tuple(back.get(p, p) for p in t) for t in _earcut([f(p) for p in O], [[f(p) for p in H] for H in Hs])]
+        if abs(sum(abs(area(t)) for t in out) - area(O) - sum(area(h) for h in Hs)) <= 1e-9 * max(area(O), 1.0):
+            break
+    return out
+
+
+def _earcut(O, Hs):
+    from ezdxf.math.triangulation import mapbox_earcut_2d
+    out = []
+    for t in mapbox_earcut_2d(O, Hs):
+        t = tuple((float(p.x), float(p.y)) for p in t)
+        a = area(t)
+        if abs(a) > 1e-14:
+            out.append(t if a > 0 else t[::-1])
+    return out
+
+
+def _conform(tris, verts, tol=1e-7):
+    """No corner of the outline lies inside the side of a triangle (a T-joint: the walls next to it would not share
+    that side and the solid would not be watertight). Such triangles are divided at the corner."""
+    if len(tris) < 2:
+        return tris
+    V = np.array(verts, float)
+    A = np.array([t[k] for t in tris for k in range(3)], float)
+    B = np.array([t[(k + 1) % 3] for t in tris for k in range(3)], float)
+    D = B - A
+    L2 = np.maximum((D ** 2).sum(1), 1e-30)
+    R = V[None, :, :] - A[:, None, :]
+    T = (R * D[:, None, :]).sum(2) / L2[:, None]
+    off = np.abs(R[:, :, 0] * D[:, None, 1] - R[:, :, 1] * D[:, None, 0]) / np.sqrt(L2)[:, None]
+    e = (tol / np.sqrt(L2))[:, None]
+    on = (off <= tol) & (T > e) & (T < 1 - e)
+    if not on.any():
+        return tris
+    out = []
+
+    def split(t, pts):
+        for k in range(3):
+            a, b, c = t[k], t[(k + 1) % 3], t[(k + 2) % 3]
+            d2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+            for p in pts:
+                u = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (d2 or 1e-30)
+                if 1e-9 < u < 1 - 1e-9 and p != a and p != b and \
+                        abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) <= tol * math.sqrt(d2):
+                    split((a, p, c), pts)
+                    return split((p, b, c), pts)
+        out.append(t)
+    for i, t in enumerate(tris):
+        k = np.nonzero(on[3 * i:3 * i + 3].any(0))[0]
+        if len(k):
+            split(t, [verts[j] for j in k])
+        else:
+            out.append(t)
+    return out
 
 
 # ============================================================================ grid helpers

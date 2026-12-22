@@ -108,8 +108,13 @@ class _Writer:
     def obstacle(self, o, layer):
         """Real shape of an obstacle that came from the drawing (the CAD-tool box table keeps its bounding box)."""
         from . import shapes as SH
-        from . import surface_graph as SG
-        from .occlusion import Prism, Tube, obstacle_solid
+        from . import solids as SO
+        from .occlusion import Prism, Tube, asset_parts, obstacle_solid
+        for p in asset_parts(o) if o.shape == "asset" else ():
+            for f in p.faces:
+                self.face(f if len(f) == 4 else (*f, f[-1]), layer)
+        if o.shape == "asset":
+            return
         sd, F = obstacle_solid(o), []
         if isinstance(sd, Tube):
             return self.cyl(tuple(map(float, sd.a)), tuple(map(float, sd.b)), sd.r, layer)
@@ -117,14 +122,7 @@ class _Writer:
             SH.sphere_faces(tuple(map(float, sd.c)), float(min(sd.h)), F)
         elif isinstance(sd, Prism):
             rings = [[(float(x), float(y)) for x, y in r] for r in sd.rings]
-            for k, r in enumerate(rings):
-                if (SG.area(r) < 0) != (k > 0):
-                    r = r[::-1]
-                for a, b in zip(r, r[1:] + r[:1]):
-                    F.append(((*a, o.z0), (*b, o.z0), (*b, o.z1), (*a, o.z1)))
-            for t in SG.triangulate(rings[0], rings[1:]):
-                F.append(tuple((*p[:2], o.z1) for p in t))
-                F.append(tuple((*p[:2], o.z0) for p in t[::-1]))
+            F = SO._extrude(rings, o.z0, o.z1)
         else:
             return self.box((o.x, o.y, o.z0), (o.x + o.length, o.y + o.width, o.z1), layer)
         for f in F:
@@ -151,6 +149,8 @@ def build_items(project, include_equipment: bool = True) -> list[dict]:
             items.append({"name": e.tag, "shape": "box", "layer": "D3D_EQUIPMENT", "p1": (e.x, e.y, e.elevation),
                           "p2": (e.x + e.length, e.y + e.width, e.elevation + e.height)})
         for o in project.obstacles:
+            if not getattr(o, "blocks", True):       # gratings, fences ...: the detectors see through them
+                continue
             items.append({"name": o.name, "shape": "box", "layer": "D3D_OBSTRUCTIONS", "p1": (o.x, o.y, o.z0),
                           "p2": (o.x + o.length, o.y + o.width, o.z1), "real": o if o.shape != "box" else None})
     return items
@@ -176,13 +176,14 @@ def write_3d_dxf(project, path: str, include_equipment: bool = True) -> dict:
 def box_table(project, include_equipment: bool = True) -> list[list]:
     """Rows for Detect3D CAD Creation Tool: vertical pipes as Cylinder (base, height, radius), all else as Box."""
     rows = [["Name", "Shape", "Point 1 X", "Point 1 Y", "Point 1 Z", "Point 2 X", "Point 2 Y", "Point 2 Z",
-             "Radius", "Height", "Layer"]]
+             "Radius", "Height", "Layer", "Geometry"]]
+    from .solids import box_of
     for it in build_items(project, include_equipment):
         if it["shape"] == "cyl":
             (x1, y1, z1), (x2, y2, z2), r = it["p1"], it["p2"], it["r"]
             if abs(x1 - x2) < 1e-6 and abs(y1 - y2) < 1e-6:  # vertical: true cylinder in Detect3D
                 rows.append([it["name"], "Cylinder", x1, y1, min(z1, z2), "", "", "", round(r, 4),
-                             round(abs(z2 - z1), 4), it["layer"]])
+                             round(abs(z2 - z1), 4), it["layer"], "Exact cylinder"])
                 continue
             # axis-aligned bounding box of the cylinder
             dx, dy, dz = abs(x2 - x1), abs(y2 - y1), abs(z2 - z1)
@@ -192,11 +193,35 @@ def box_table(project, include_equipment: bool = True) -> list[list]:
             ez = r * math.sqrt(max(0.0, 1 - (dz / L) ** 2))
             lo = (min(x1, x2) - ex, min(y1, y2) - ey, min(z1, z2) - ez)
             hi = (max(x1, x2) + ex, max(y1, y2) + ey, max(z1, z2) + ez)
-            rows.append([it["name"], "Box", *[round(v, 4) for v in lo], *[round(v, 4) for v in hi], "", "", it["layer"]])
+            rows.append([it["name"], "Box", *[round(v, 4) for v in lo], *[round(v, 4) for v in hi], "", "", it["layer"],
+                         "AABB fallback"])
+        elif it.get("real") is not None:
+            _real_rows(rows, it, box_of)
         else:
             rows.append([it["name"], "Box", *[round(v, 4) for v in it["p1"]], *[round(v, 4) for v in it["p2"]], "", "",
-                         it["layer"]])
+                         it["layer"], "Exact box"])
     return rows
+
+
+def _real_rows(rows, it, box_of):
+    """An obstacle with its own shape: exact rows when CAD Creation can draw it, else the box around it, flagged."""
+    from .occlusion import Tube, asset_parts, obstacle_solid
+    o, ex = it["real"], []
+    if o.shape == "asset":
+        parts = asset_parts(o)
+        ex = [box_of(p) for p in parts]
+        ex = ex if ex and all(ex) and len(ex) <= 40 else []
+    else:
+        s = obstacle_solid(o)
+        if isinstance(s, Tube) and abs(s.u[2]) > 1 - 1e-9:
+            ex = [("Cylinder", (float(s.a[0]), float(s.a[1]), o.z0), (s.r, o.z1 - o.z0))]
+    f = lambda q: [round(float(v), 4) for v in q]  # noqa: E731
+    for n, (kind, a, b) in enumerate(ex):
+        nm = f"{it['name']}-{n + 1}" if len(ex) > 1 else it["name"]
+        rows.append([nm, "Box", *f(a), *f(b), "", "", it["layer"], "Exact box"] if kind == "Box" else
+                    [nm, "Cylinder", *f(a), "", "", "", *f(b), it["layer"], "Exact cylinder"])
+    if not ex:
+        rows.append([it["name"], "Box", *f(it["p1"]), *f(it["p2"]), "", "", it["layer"], "Mesh (3DFACE)"])
 
 
 def write_box_table(project, path: str, include_equipment: bool = True) -> str:

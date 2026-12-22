@@ -236,14 +236,12 @@ class Study:
         if opts.get("leaks", True):
             p.leak_sources = [l for l in p.leak_sources if not l.description.startswith("[drawing]")]
         n = {"runs": 0, "fittings": 0, "obstacles": 0, "leaks": 0}
-        kids = {}
-        for it in sess.items:
-            if it.parent and it.mode in ("raise", "hole") and it.kind == "prism" and it.include and not it.candidate:
-                kids.setdefault(it.parent, []).append(it)
+        by, kids = K._family(sess)
         for it in sess.items:
             if not it.include or it.candidate or it.kind in K.REF_KINDS:
                 continue
-            if it.kind == "run" and it.cls == "pipe" or it.kind == "pipe":
+            seen = not K.AS.blocks(it, None, sess.options())      # open items never become pipes / fittings of the study
+            if (it.kind == "run" and it.cls == "pipe" or it.kind == "pipe") and not seen:
                 P = (it.run_path() if it.kind == "run" else [(it.x1, it.y1, it.z), (it.x2, it.y2, it.z)])
                 for k, (a, b) in enumerate(zip(P[:-1], P[1:])):
                     if math.dist(a, b) < 1e-3:
@@ -253,13 +251,13 @@ class Study:
                     if keep("run", new, new.name):
                         p.pipe_runs.append(new)
                         n["runs"] += 1
-            elif it.kind == "valve":
+            elif it.kind == "valve" and not seen:
                 new = Fitting(name="[drw] " + it.name, kind="valve", x=it.x, y=it.y, z=it.z, lx=it.lx, ly=it.ly, lz=it.lz)
                 if keep("fit", new, new.name):
                     p.fittings.append(new)
                     n["fittings"] += 1
-            elif it.mode != "hole":
-                new = [o for o in obstacles_of(it, kids.get(it.id, ())) if keep("obs", o, o.name)]
+            else:
+                new = [o for o in obstacles_of(it, by, kids, sess.options()) if keep("obs", o, o.name)]
                 p.obstacles += new
                 n["obstacles"] += len(new)
         if opts.get("leaks", True):
@@ -272,7 +270,7 @@ class Study:
                         zid = z.id
                         break
                 kind = {"fitting": "flange", "user": "other"}.get(lk.kind, lk.kind if lk.kind in
-                                                                 ("flange", "small_bore", "closure", "seal", "instrument") else "other")
+                                                                 K.AS.LEAK_KINDS else "other")
                 was = old["leak"].get(lk.tag)
                 new = LeakSource(tag=lk.tag)
                 if not keep("leak", new, lk.tag):
@@ -280,7 +278,9 @@ class Study:
                 if was is not None:
                     new = was
                 vals = {"kind": kind, "description": "[drawing] " + (lk.note or ""), "x": lk.x, "y": lk.y, "z": lk.z,
-                        "zone_id": zid}
+                        "zone_id": zid, "parent": by[lk.parent].name if lk.parent in by else "", "cone": dict(lk.cone)}
+                if lk.fluid:
+                    vals["fluid"] = lk.fluid
                 self._write(new, vals, last.get("leak_vals", {}).get(lk.tag) if was is not None else None,
                             () if auto else ("x", "y", "z"))
                 now.setdefault("leak_vals", {})[lk.tag] = vals
@@ -320,9 +320,15 @@ class Study:
     def _zones_from_drawing(self, sess, last, now, auto) -> int:
         """Zones / null-zones drawn on the plan: created or updated by their drawing id (ranking data is kept)."""
         from ..core.model import NullZone, Zone
+        from ..core import zone_rules as ZR
+        from ..core import cad_convert as K
+        from ..core import surface_graph as SG
+        from dataclasses import replace
         p, n = self.p, 0
         rect = ("x0", "y0", "x1", "y1")
-        for z in sess.zones:
+        K.zone_issues(sess)                         # gives every null-zone its parent zone
+        rooms = [i for i in sess.items if i.include and not i.candidate and i.kind == "prism" and (i.params or {}).get("enclosure")]
+        for z in sorted(sess.zones, key=lambda q: q.get("kind") == "null"):     # parents first
             zid = str(z.get("id") or "")
             if not zid:
                 continue
@@ -343,12 +349,30 @@ class Study:
                 vals["name"] = z["name"]
             vals.update({"z0": float(z.get("z0", 0)), "z1": float(z.get("z1", 3))} if null else
                         {"floor_z": float(z.get("z0", 0)), "ceiling_z": float(z.get("z1", 6))})
+            if not null:
+                hz = z.get("hazards", "all")
+                room = next((i for i in rooms if SG.pip((vals["x0"] + vals["x1"]) / 2, (vals["y0"] + vals["y1"]) / 2, i.pts)), None)
+                if room is not None:
+                    vals["indoor"] = room.params["enclosure"] != "open"
+                if z.get("grade"):
+                    vals["grade_override"] = {h: z["grade"] for h in (HAZ if hz == "all" else (hz,))}
+                if hz == "gas" and z.get("auto_h"):   # heavy gas: low zone, light gas: up to the roof
+                    q = replace(o, **vals)
+                    p.zones[p.zones.index(o)] = q
+                    vr = ZR.gas_vertical(p, q)
+                    p.zones[p.zones.index(q)] = o
+                    if vr.basis != "none" and vr.z1 > vr.z0:
+                        vals["floor_z"], vals["ceiling_z"] = vr.z0, vr.z1
             self._write(o, vals, was, () if auto else rect)
             now[zid] = vals
             if null:
                 cx, cy = (o.x0 + o.x1) / 2, (o.y0 + o.y1) / 2
                 home = next((q for q in p.zones if q.x0 <= cx <= q.x1 and q.y0 <= cy <= q.y1), None)
-                o.parent_id = home.id if home else o.parent_id
+                drawn = "drw-" + str(z.get("parent") or "")
+                if any(q.id == drawn for q in p.zones):
+                    o.parent_id = drawn
+                else:
+                    o.parent_id = home.id if home else o.parent_id
             n += 1
         keep = {"drw-" + str(z.get("id")) for z in sess.zones}
         p.zones = [q for q in p.zones if not q.id.startswith("drw-") or q.id in keep]
@@ -362,8 +386,11 @@ class Study:
         return os.path.join(base, name)
 
 
-def obstacles_of(it, kids=()) -> list:
-    """Study obstacles with the real shape of a drawn item (the same solid as its 3D mesh)."""
+def obstacles_of(it, by=None, kids=None, opts=None) -> list:
+    """Study obstacles with the real shape of a drawn item (the same solids as its 3D mesh). ``by`` / ``kids``: the items
+    by id and the steps / pits cut into each (``cad_convert._family``)."""
+    from ..core import assets as AS
+    from ..core import cad_convert as K
     z0, z1 = it.zrange()
     if z1 - z0 <= 1e-6:
         return []
@@ -371,7 +398,7 @@ def obstacles_of(it, kids=()) -> list:
 
     def boxed(x0, y0, x1, y1, z0, z1, nm=name, **kw):
         return Obstacle(name=nm, x=_r(x0), y=_r(y0), length=_r(x1 - x0), width=_r(y1 - y0), z0=_r(z0), z1=_r(z1),
-                        blocks=it.occlude, **kw)
+                        blocks=AS.blocks(it, None, opts), **kw)
 
     def prism(rings, z0, z1, nm=name):
         xs, ys = [q[0] for q in rings[0]], [q[1] for q in rings[0]]
@@ -382,17 +409,31 @@ def obstacles_of(it, kids=()) -> list:
         plain = len(rings) == 1 and sorted(fr[0]) == [[0, 0], [0, 1], [1, 0], [1, 1]]
         return [boxed(x0, y0, x0 + w, y0 + h, z0, z1, nm, **({} if plain else {"shape": "prism", "rings": fr}))]
     if it.kind == "prism":
-        out = prism([it.pts] + [k.pts for k in kids] + [h for h in it.holes if len(h) >= 3], z0, z1)
-        for k in kids:  # under the bottom of a pit the parent is still solid
-            if k.mode == "hole" and k.z0 > z0:
-                out += prism([k.pts], z0, k.z0, name + " under " + k.name)
-        return out
+        return [o for b in K.prism_bodies(it, by, kids) for o in prism(*b)]
+    if it.kind == "asset":
+        sh, _ = AS.safe_shape(it)
+        if sh is None:
+            return []
+        on, off = AS.split_parts(it, sh, opts)
+        lo, hi = type(sh)(on or off).bounds()
+        w, h = hi[0] - lo[0], hi[1] - lo[1]
+        if min(w, h) <= 1e-6:
+            return []
+        o = boxed(lo[0], lo[1], hi[0], hi[1], lo[2], hi[2], shape="asset")
+        o.rings = [[[round((q[0] - lo[0]) / w, 5), round((q[1] - lo[1]) / h, 5)] for q in r] for r in sh.outline]
+        o.blocks = bool(on)
+        o.asset = {k: getattr(it, k) for k in ("asset", "params", "x", "y", "z", "rot", "flip", "path", "closed", "pts", "holes")
+                   if getattr(it, k)}
+        o.asset.update(occ=AS.occ_of(it), policy=AS.policy_of(it, opts))
+        return [o]
     if it.kind == "vcyl":
         return [boxed(it.x - it.r, it.y - it.r, it.x + it.r, it.y + it.r, z0, z1, shape="tube", r=it.r,
                       axis=[[0.5, 0.5, 0], [0.5, 0.5, 1]])]
     if it.kind == "sphere":
         return [boxed(it.x - it.r, it.y - it.r, it.x + it.r, it.y + it.r, z0, z1, shape="sphere")]
-    out, P = [], it.run_path()
+    if it.kind == "valve":
+        return [boxed(it.x - it.lx / 2, it.y - it.ly / 2, it.x + it.lx / 2, it.y + it.ly / 2, z0, z1)]
+    out, P = [], it.run_path() if it.kind == "run" else [(it.x1, it.y1, it.z), (it.x2, it.y2, it.z)]
     r = it.od / 2
     for k, (a, b) in enumerate(zip(P[:-1], P[1:])):
         L = math.dist(a, b)

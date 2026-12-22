@@ -364,7 +364,7 @@ class CadPage(Page):
         self.lt = DataTable([
             Col("confirmed", "مؤكد؟", "bool", width=55), Col("tag", "Tag", width=70),
             Col("kind", "النوع", "choice", {"flange": "فلانشة", "small_bore": "توصيلة صغيرة", "closure": "غطاء",
-                                           "seal": "مانع تسريب", "instrument": "أجهزة", "other": "أخرى"}, width=110),
+                                           "seal": "مانع تسريب", "valve": "محبس", "vent": "فنت", "drain": "درين", "instrument": "أجهزة", "other": "أخرى"}, width=110),
             Col("description", "الوصف", width=220), Col("x", "X", "float", width=60), Col("y", "Y", "float", width=60),
             Col("z", "Z", "float", width=60),
             Col("fluid", "المائع", "choice", lambda: {n: n for n in FL.names(self.project)}, width=100),

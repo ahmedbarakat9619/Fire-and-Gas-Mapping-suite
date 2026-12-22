@@ -29,6 +29,18 @@ class AssetType:
     group: str = "Basic"
     params: list = field(default_factory=list)   # [{"k", "label", "d", "t": "len" | "int" | "text" | [[value, label]]}]
     help: str = ""
+    # ---- library assets (all optional; see asset_library)
+    ar: str = ""                         # Arabic label
+    category: str = ""                   # card group of the library panel ("" = only in "Convert to")
+    place: str = ""                      # point | axis (two clicks) | path | area: how it is drawn
+    cls: str = ""                        # class = 3D layer
+    occ: str = "solid"                   # solid | porous | pass | null (see OCC)
+    make: str = "asset"                  # asset | prism | run | group | zone | leak: what it creates
+    solid: Callable | None = None        # (Kit, params, geometry): the closed solids
+    items: Callable | None = None        # group: (params, place) -> [Item]
+    box: str = "mesh"                    # what the CAD Creation table can hold: box | cylinder | parts | mesh | none
+    fit: str = ""                        # sizes taken from picked lines: LW | D | drum | L
+    check: Callable | None = None        # (params) -> [warning]
 
 
 class Registry:
@@ -52,16 +64,41 @@ class Registry:
     def catalog(self) -> list:
         """What the page needs to draw the list and the parameter boxes."""
         return [{"key": t.key, "label": t.label, "group": t.group, "accepts": list(t.accepts), "params": t.params,
-                 "help": t.help} for t in self._t.values()]
+                 "help": t.help, "ar": t.ar, "category": t.category, "place": t.place, "cls": t.cls, "occ": t.occ,
+                 "make": t.make, "box": t.box, "fit": t.fit} for t in self._t.values()]
+
+    def clean(self, key, params=None) -> dict:
+        """Every parameter of the type with its right kind, defaults filled in; ValueError names the wrong one."""
+        out = {}
+        for q in self.get(key).params:
+            v, kind = (params or {}).get(q["k"]), q.get("t", "len")
+            if v is None or v == "" and kind != "text":
+                v = q.get("d")
+            if isinstance(kind, list):
+                hit = next((o[0] for o in kind if str(o[0]) == str(v) or isinstance(o[0], (int, float)) and _num(v) == o[0]), None)
+                if hit is None:
+                    raise ValueError(f"{q['label']}: '{v}' is not one of the choices.")
+                v = hit
+            elif kind == "text":
+                v = str(v if v is not None else "")
+            elif kind == "openings":
+                v = [[*(float(x) for x in o[:4]), str(o[4]) if len(o) > 4 else "opening"] for o in v or []]
+            else:
+                f = _num(v)
+                if f is None or not math.isfinite(f):
+                    raise ValueError(f"{q['label']}: '{v}' is not a number.")
+                lo, hi = q.get("min"), q.get("max")
+                if lo is not None and f < lo or hi is not None and f > hi:
+                    raise ValueError(f"{q['label']} must be " + (f"{lo:g} to {hi:g}." if None not in (lo, hi) else
+                                                                 f"at least {lo:g}." if lo is not None else f"at most {hi:g}."))
+                v = int(round(f)) if kind == "int" else f
+            out[q["k"]] = v
+        return out
 
     def convert(self, key, geoms, params=None, tol=None) -> tuple:
         """([Item], [message]) - items without ids. Loose lines are welded first when the type wants loops."""
         t = self.get(key)
-        p = {q["k"]: q.get("d") for q in t.params}
-        for q in t.params:
-            v = (params or {}).get(q["k"])
-            if v is not None and v != "":
-                p[q["k"]] = v if q.get("t") in ("text",) or isinstance(q.get("t"), list) else float(v)
+        p = self.clean(key, params)
         geoms = [{**g, "pts": GO.flatten(g["ctrl"], g.get("closed"))} if g.get("ctrl") else g for g in geoms]
         gs, msg, items = prepare(geoms, tol), [], []
         skipped = 0
@@ -88,6 +125,13 @@ class Registry:
             msg.append(f"{skipped} open line(s) left out: '{t.label}' needs a closed outline."
                        if "open" not in t.accepts else f"{skipped} part(s) left out.")
         return items, msg
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def prepare(geoms, tol=None) -> list:
@@ -245,3 +289,5 @@ for _t in (
               "Reference only: snaps work on it, it is not exported and blocks nothing."),
 ):
     REGISTRY.register(_t)
+
+from . import asset_library as _library  # noqa: E402  (adds the industrial library to REGISTRY)

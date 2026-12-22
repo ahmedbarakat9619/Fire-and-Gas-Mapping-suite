@@ -1,7 +1,7 @@
 """Solids that block the view of the flame detectors, with their real shape (local metres).
 
 box (equipment, valves, plain obstacles) · prism (any plan outline with holes, z0..z1) · tube (pipe / cylinder along
-any axis) · sphere. Two questions only: which straight views p0 -> points are blocked, and which points lie inside.
+any axis) · sphere · mesh (library assets that are none of these). Two questions only: which straight views p0 -> points are blocked, and which points lie inside.
 Everything is vectorised over the points; a bounding-box test runs first, so big models stay fast.
 """
 from __future__ import annotations
@@ -165,6 +165,116 @@ class Sphere(Solid):
         return ((a + t[:, None] * d) ** 2).sum(1) < 1
 
 
+class Mesh(Solid):
+    """Any closed triangle mesh (cones, elbows, vessel heads ...)."""
+
+    def __init__(self, faces):
+        T = [t for f in faces for t in ([f] if len(f) == 3 else [(f[0], f[1], f[2]), (f[0], f[2], f[3])])]
+        T = np.asarray(T, float)
+        A, E1, E2 = T[:, 0], T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]
+        ok = np.linalg.norm(np.cross(E1, E2), axis=1) > 1e-14
+        self.A, self.E1, self.E2 = A[ok], E1[ok], E2[ok]
+        super().__init__(T.min((0, 1)), T.max((0, 1)))
+
+    def _cuts(self, p, D):
+        """t of every line p + t D[i] with every triangle, inf where it misses: (n lines, n triangles)."""
+        H = np.cross(D[:, None, :], self.E2[None])
+        det = (H * self.E1).sum(2)
+        W = p[:, None, :] - self.A[None]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            u = (W * H).sum(2) / det
+            Q = np.cross(W, self.E1[None])
+            v = (Q * D[:, None, :]).sum(2) / det
+            t = (Q * self.E2).sum(2) / det
+            e = -1e-9
+            return np.where((np.abs(det) > 1e-14) & (u >= e) & (v >= e) & (u + v <= 1 - e), t, np.inf)
+
+    def _parts(self, n):
+        step = max(1, int(400000 / max(len(self.A), 1)))
+        return [slice(i, i + step) for i in range(0, n, step)]
+
+    def inside(self, P):
+        m = super().inside(P)
+        k = np.flatnonzero(m)
+        for q in self._parts(len(k)):
+            i = k[q]
+            d = np.tile([[0.5641, 0.3713, 0.7373]], (len(i), 1))   # a direction no edge of a drawn solid has
+            t = self._cuts(P[i], d)
+            m[i] = ((t > 1e-9) & np.isfinite(t)).sum(1) % 2 == 1
+        return m
+
+    def holds(self, p):
+        if not super().holds(p):
+            return False
+        if self.inside(p[None])[0]:
+            return True
+        n = np.cross(self.E1, self.E2)                              # on its skin
+        n /= np.linalg.norm(n, axis=1)[:, None]
+        h = ((p - self.A) * n).sum(1)
+        near = np.abs(h) < 1e-3
+        if not near.any():
+            return False
+        q = p - h[near][:, None] * n[near] - self.A[near]
+        a, b = self.E1[near], self.E2[near]
+        aa, bb, ab, qa, qb = (a * a).sum(1), (b * b).sum(1), (a * b).sum(1), (q * a).sum(1), (q * b).sum(1)
+        den = aa * bb - ab * ab
+        u, v = (bb * qa - ab * qb) / den, (aa * qb - ab * qa) / den
+        return bool(((u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)).any())
+
+    def hits(self, p0, P):
+        m = super().hits(p0, P)
+        k = np.flatnonzero(m)
+        for q in self._parts(len(k)):
+            i = k[q]
+            t = self._cuts(np.tile(p0, (len(i), 1)), P[i] - p0)
+            m[i] = ((t > T_EPS) & (t < 1 - T_EPS)).any(1)
+        return m
+
+
+def part_solid(p) -> Solid:
+    """Solid of one part of a library asset: the exact primitive when it has one."""
+    k = p.prim
+    if k[0] == "box":
+        return Solid(k[1], k[2])
+    if k[0] == "prism":
+        return Prism(k[1], k[2], k[3])
+    if k[0] == "tube":
+        return Tube(k[1], k[2], k[3])
+    if k[0] == "sphere":
+        return Sphere(np.subtract(k[1], k[2]), np.add(k[1], k[2]))
+    return Mesh(p.faces)
+
+
+def asset_parts(o) -> list:
+    """Parts of an "asset" obstacle that block the view, at the place and size of its box ([] = recipe unreadable)."""
+    from dataclasses import replace
+
+    from . import assets as AS
+    from .cad_convert import Item
+    from .solids import Shape
+    it = Item.from_dict({"id": "", "kind": "asset", **(o.asset or {})})
+    sh, _ = AS.safe_shape(it)
+    parts = AS.split_parts(it, sh)[0] if sh else []
+    if not parts:
+        return []
+    lo, hi = Shape(parts).bounds()
+    k = [(b / (h - q) if h - q > 1e-9 else 1.0) for b, q, h in zip((o.length, o.width, o.z1 - o.z0), lo, hi)]
+    d = [a - q for a, q in zip((o.x, o.y, o.z0), lo)]
+    if max(abs(v) for v in d) < 1e-3 and max(abs(v - 1) for v in k) < 1e-3:      # where it was drawn
+        return parts
+    f = lambda p: tuple((v - q) * s + q + m for v, q, s, m in zip(p, lo, k, d))  # noqa: E731
+    return [replace(p, faces=[tuple(f(v) for v in g) for g in p.faces], prim=("mesh",)) for p in parts]
+
+
+def obstacle_solids(o) -> list:
+    if o.shape == "asset":
+        parts = asset_parts(o)
+        if parts:
+            return [part_solid(p) for p in parts]
+    s = obstacle_solid(o)
+    return [s] if s is not None else []
+
+
 def obstacle_solid(o) -> Solid | None:
     """Solid of a project Obstacle (its real shape when it has one, else its box)."""
     size = (o.length, o.width, o.z1 - o.z0)
@@ -184,7 +294,7 @@ def obstacle_solid(o) -> Solid | None:
 def outline_rings(o) -> list:
     """Plan outline(s) of an obstacle for drawings, [] for a plain box."""
     at = lambda q: (o.x + q[0] * o.length, o.y + q[1] * o.width)  # noqa: E731
-    if o.shape == "prism" and o.rings:
+    if o.shape in ("prism", "asset") and o.rings:
         return [[at(p) for p in r] for r in o.rings]
     t = [2 * math.pi * k / 24 for k in range(24)]
     if o.shape == "sphere" or o.shape == "tube" and len(o.axis) == 2 and o.axis[0][:2] == o.axis[1][:2]:
@@ -244,5 +354,5 @@ def project_solids(project) -> Solids:
             out.append(Solid(c - h, c + h))
     for o in project.obstacles:
         if getattr(o, "blocks", True):
-            out.append(obstacle_solid(o))
+            out += obstacle_solids(o)
     return Solids(out)

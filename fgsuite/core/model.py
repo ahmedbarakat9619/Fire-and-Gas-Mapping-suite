@@ -149,7 +149,7 @@ class LeakSource:
     """Potential release point confirmed by the engineer (flange, small-bore connection, closure, seal...)."""
     id: str = field(default_factory=_uid)
     tag: str = ""
-    kind: str = "flange"  # flange | small_bore | closure | seal | instrument | other
+    kind: str = "flange"  # flange | valve | small_bore | closure | seal | vent | drain | instrument | other
     description: str = ""
     x: float = 0.0
     y: float = 0.0
@@ -157,6 +157,8 @@ class LeakSource:
     fluid: str = ""
     zone_id: str = ""
     confirmed: bool = True
+    parent: str = ""      # name of the asset it belongs to
+    cone: dict = field(default_factory=dict)  # Detect3D target cone {r1, r2, h} in metres; {} = the standard 1 ft2 pool fire
 
 
 @dataclass
@@ -245,11 +247,12 @@ class Obstacle:
     z1: float = 3.0
     # real shape inside the box (fractions 0..1 of the box, so it follows when the box is moved / resized);
     # shape "box" and no rings = old projects: the box itself
-    shape: str = "box"  # box | prism (rings) | sphere (inscribed) | tube (axis + r)
+    shape: str = "box"  # box | prism (rings) | sphere (inscribed) | tube (axis + r) | asset (recipe, see occlusion)
     rings: list = field(default_factory=list)  # prism: [outline, hole, ...] each [[fx, fy], ...]
     axis: list = field(default_factory=list)   # tube: [[fx, fy, fz], [fx, fy, fz]]
     r: float = 0.0                             # tube: outside radius (m)
     blocks: bool = True                        # False: open item (grating, fence) - does not stop the detector view
+    asset: dict = field(default_factory=dict)  # library asset: its recipe; the box is around what blocks the view
 
 
 @dataclass

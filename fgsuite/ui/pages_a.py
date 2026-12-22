@@ -374,7 +374,7 @@ class ZonesPage(Page):
         self.lt = DataTable([
             Col("tag", "Tag", width=70),
             Col("kind", "النوع", "choice", {"flange": "فلانشة", "small_bore": "توصيلة صغيرة (Small-bore)",
-                                           "closure": "غطاء (Closure)", "seal": "مانع تسريب (Seal)",
+                                           "closure": "غطاء (Closure)", "seal": "مانع تسريب (Seal)", "valve": "محبس", "vent": "فنت", "drain": "درين",
                                            "instrument": "توصيلة أجهزة", "other": "أخرى"}, width=170),
             Col("description", "الوصف", width=170), Col("x", "X", "float", width=55), Col("y", "Y", "float", width=55),
             Col("z", "Z", "float", width=55), Col("fluid", "المائع", "choice", lambda: {n: n for n in FL.names(self.project)},

@@ -1,0 +1,17 @@
+{"format": "fgsuite-presets", "version": 1, "presets": [
+ {"id": "blast_200", "name": "200mm Concrete Blast Wall (H=4m)", "ar": "حائط انفجار خرساني 200 مم (4 م)", "asset": "wall_blast", "params": {"h": 4, "t": 0.2}},
+ {"id": "partition_door", "name": "Partition Wall w/ Door", "ar": "قاطوع بباب", "asset": "wall_partition", "params": {"h": 3, "t": 0.1, "openings": [[-1, 1.0, 0, 2.1, "door"]]}},
+ {"id": "grating_3", "name": "Steel Grating Deck @ 3m", "ar": "أرضية جريتنج على 3 م", "asset": "grating", "params": {"z0": 3, "z_grade": 3}},
+ {"id": "dn100", "name": "DN100 Pipe @ 3.2m", "ar": "ماسورة DN100 على 3.2 م", "asset": "pipe_run", "params": {"dn": 100, "z0": 3.2}},
+ {"id": "dn150", "name": "DN150 Pipe @ 3.2m", "ar": "ماسورة DN150 على 3.2 م", "asset": "pipe_run", "params": {"dn": 150, "z0": 3.2}},
+ {"id": "dn200", "name": "DN200 Pipe @ 3.2m", "ar": "ماسورة DN200 على 3.2 م", "asset": "pipe_run", "params": {"dn": 200, "z0": 3.2}},
+ {"id": "dn300", "name": "DN300 Pipe @ 3.2m", "ar": "ماسورة DN300 على 3.2 م", "asset": "pipe_run", "params": {"dn": 300, "z0": 3.2}},
+ {"id": "esdv", "name": "ESDV Valve", "ar": "محبس طوارئ ESDV", "asset": "v_esdv", "params": {"dn": 150, "z0": 1.0}},
+ {"id": "psv", "name": "PSV Valve", "ar": "صمام أمان PSV", "asset": "v_psv", "params": {"dn": 80, "z0": 1.5}},
+ {"id": "tank_8x10", "name": "Vertical Tank 8m x 10m", "ar": "خزان رأسي 8 × 10 م", "asset": "tank", "params": {"D": 8, "H": 10}},
+ {"id": "sep_25x8", "name": "Horizontal Separator 2.5m x 8m", "ar": "فاصل أفقي 2.5 × 8 م", "asset": "separator", "params": {"D": 2.5, "L": 8}},
+ {"id": "finfan_bay", "name": "Fin-Fan Cooler Bay", "ar": "باكية مبرد هوائي", "asset": "finfan", "params": {}},
+ {"id": "bent_6", "name": "Pipe-Rack Bent 6m", "ar": "فريم حامل مواسير 6 م", "asset": "rack_bent", "params": {"W": 6}},
+ {"id": "pump_skid", "name": "Pump Skid + Seal Leak Point", "ar": "سكيد مضخة بنقطة تسريب", "asset": "pump_skid", "params": {"n": 1, "W": 1.6}, "leaks": ["seal"]},
+ {"id": "comp_shelter", "name": "Open-Sided Compressor Shelter", "ar": "مظلة ضواغط مفتوحة", "asset": "shelter", "params": {}}
+]}
