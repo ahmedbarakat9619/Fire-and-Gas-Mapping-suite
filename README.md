@@ -21,7 +21,9 @@
 
 ### الواجهة الموحدة (v7)
 
-> **الجديد في 7.0:** واجهة الدراسة كلها اتعملت من جديد. معرض فيه 36 تطبيق (محطات غاز، بترول، LPG و LNG، بحري، هيدروجين، أمونيا، كلور، مباني...) كل واحد بيفتح دراسة جاهزة للتعديل. مسار مرقّم بيقولك إيه الناقص وإيه «التالي». مصفوفة خطورة تفاعلية بتوضح ليه الدرجة دي. الكواشف بتتوزع تلقائياً وتتعرض كاقتراح قبل ما تتضاف، وبتتوجّه بقرص ومنظر جانبي. شجرة أحداث للفعالية، وقائمة بالـ 11 جزء المطلوبين في التقرير.
+> **الجديد في 7.1:** مراجعة هندسية كاملة للبرنامج. نتايج Detect3D بتدخل بالقراية أو من جدول، ولو الموديل اتغير بعدها بتتعلّم «قديمة». الكاشف بيتحسب في كل منطقة مفتوحة بيوصلها. المحطات القائمة بترتيب EGPC §7.2 (إعادة توجيه، بعدها نقل بسيط، بعدها إضافة). الرسمة بتتقري حيطان ومناطق ومناطق مستبعدة، وكل تخمين بيتكتب كافتراض. التقرير بيبدأ بالملخص والتوصيات والنقط المفتوحة وعليه Preliminary لحد ما تتقفل. فيه **لوحات A1 جاهزة (DXF)** للحريق والغاز والسام وجدول الكواشف. وأداة الرسم بقت بالعربي.
+>
+> **في 7.0:** واجهة الدراسة كلها اتعملت من جديد. معرض فيه 36 تطبيق (محطات غاز، بترول، LPG و LNG، بحري، هيدروجين، أمونيا، كلور، مباني...) كل واحد بيفتح دراسة جاهزة للتعديل. مسار مرقّم بيقولك إيه الناقص وإيه «التالي». مصفوفة خطورة تفاعلية بتوضح ليه الدرجة دي. الكواشف بتتوزع تلقائياً وتتعرض كاقتراح قبل ما تتضاف، وبتتوجّه بقرص ومنظر جانبي. شجرة أحداث للفعالية، وقائمة بالـ 11 جزء المطلوبين في التقرير.
 >
 > **الجديد في 6.8:** اللودنج آرم بيقف على عموده وبيتوجّه بعيد عن الماسورة اللي بتغذيه، والبلوف والفلانشات بتتنقل للدراسة في خانة «المحابس والقطع» بشكلها الحقيقي.
 >
@@ -106,6 +108,11 @@
 ---
 
 ## English summary
+
+**v7.1 – engineering review.** Detect3D results come in by scan or table and are marked out of date when the model changes; a detector
+counts in every open zone it reaches; existing plants follow EGPC §7.2 (re-aim, small moves, then add); drawings are read into walls,
+areas and null-zones with every guess written as an assumption; the report opens with summary, recommendations and open points and stays
+Preliminary until they are closed; A1 layout sheets (DXF) per hazard with schedule; the drawing tool speaks Arabic and English.
 
 **v7 – guided study.** A gallery of 36 applications opens a study with a philosophy, zones and typical equipment to correct; a numbered
 path shows what is missing and what comes next; the risk matrix shows why a zone has its grade; detectors are proposed automatically and
