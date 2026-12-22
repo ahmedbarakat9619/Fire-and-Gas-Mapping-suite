@@ -77,6 +77,26 @@
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
 
+### الجديد في الإصدار 6.2: مكتبة العناصر
+
+**التبويب Library:** ابحث بالعربي أو الإنجليزي، اختار العنصر، اكتب مقاساته، وشوف شكله على الرسمة قبل ما تكليك. فيه عناصر بنقطة، وعناصر بكليكتين (طرفين المحور)، وعناصر على خط (حوائط، أسوار، مواسير)، وعناصر بمساحة (أرضيات، حفر، مناطق). `R` يلف 90° و`Shift+R` يلف 15°.
+
+**المحابس والوصلات:** كليك جنب ماسورة وهي تاخد خطها ومقاسها ومنسوبها لوحدها.
+
+**بعد الوضع:** كل المقاسات بتتعدل من الخصائص أو بالمقابض، وتقدر تغيّر نوع العنصر، وتضيف أبواب وشبابيك وفتحات في الحوائط.
+
+**حجب الرؤية:** لكل عنصر: مصمت يحجب، أو شبه مفتوح (grating وأسوار وlouvers)، أو للعرض فقط. شبه المفتوح له اختيار في التصدير: الحديد الفعلي فقط، أو مصمت، أو يتشال.
+
+**نقط التسريب:** Suggest leak points يقترح الفلنجات والسيلات والفنتات. كل اقتراح بيستنى قرارك في تبويب Zones: ✓ اعتماد أو ✕ رفض. النقطة مربوطة بالعنصر وبتتحرك معاه. المعتمد بس هو اللي بيدخل الدراسة.
+
+**القوالب:** Save as preset يحفظ العناصر المحددة بمقاساتها ونقط التسريب بتاعتها في `presets.json` جوه فولدر الشغل. Export وImport لنقلها لجهاز تاني.
+
+**المناطق:** درجة الخطورة، وارتفاع أوتوماتيك حسب كثافة الغاز. الـ null zone اللي بره أي منطقة بتظهر كتحذير في Checks.
+
+**التعرف التلقائي:** تبويب Candidates بيعرض النوع المقترح ونسبة الثقة والسبب، وزرار يقبله كعنصر مكتبة.
+
+**التصدير:** الوحدات (متر، قدم، مليمتر)، ونعومة الأشكال الدائرية، وتحذير لو الموديل اتغير بعد آخر تصدير.
+
 ### الجديد في الإصدار 6.1
 
 **الخط الذكي (`L`):** كليكات متتالية ومعاها كتابة الطول أو الزاوية. وأنت بترسم: `A` ضلع قوس (كرّرها لتغيير طريقة القوس: مماسي، بـ3 نقط، نصف قطر ثابت)، `L` ضلع مستقيم، `C` إقفال، `F` يقلب ناحية السُمك، `Backspace` يمسح آخر نقطة، `Enter` أو `Space` إنهاء. من الشريط اختار الناتج: جسم بسُمك، سطح مقفول، أو خط مساعد. القوس بيفضل قوس وتقدر تعدّله بعد الرسم. وفيه كمان أداة قوس (`A`)، خط مساعد، وعلامة نقطة.
@@ -192,6 +212,18 @@
 `python -m fgsuite.web` (or `FG_Mapping_Suite.exe --web`) starts a local web tool (127.0.0.1 only, standard library
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
+
+### New in v6.2: the asset library
+
+- **Library tab:** search in English or Arabic, choose a type, set its sizes and see it on the plan before you click. Types are placed by a point, by both ends of an axis, along a line or by an outline. `R` turns by 90°, `Shift+R` by 15°.
+- **Valves and fittings** clicked near a pipe take its line, size and elevation.
+- **Properties:** every size stays editable, by value or by grips. The type can be changed; walls take doors, windows, louvers and openings.
+- **Occlusion class:** solid, semi-open (grating, fences, louvers) or reference only. Semi-open items are exported as their real steel, as a solid, or left out.
+- **Leak points:** suggested points wait for your decision (confirm or reject) in the Zones tab and move with their item. Only confirmed ones go to the study.
+- **Presets:** save the selection with its sizes and leak points. They are kept in `presets.json` in the work folder; export and import move them to another computer.
+- **Zones:** risk grade, automatic height from the gas density, and a warning for a null-zone that belongs to no zone.
+- **Candidates** show the recognised type, the confidence and the reason, and can be accepted as library items.
+- **Export:** units (m, ft, mm), smoothness of round shapes, and a warning when the model changed after the last export.
 
 ### New in v6.1
 

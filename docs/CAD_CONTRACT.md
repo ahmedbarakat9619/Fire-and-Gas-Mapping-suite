@@ -1,4 +1,4 @@
-# Contract of the CAD engine (v6.1)
+# Contract of the CAD engine (v6.2)
 
 What an asset library, a Detect3D exporter or a new Studio UI can rely on. Nothing here needs a change of the engine.
 
@@ -35,6 +35,23 @@ REGISTRY.register(AssetType("separator", "Separator", build, accepts=("closed", 
 `t`: `len`, `int`, `text` or `[[value, label], ...]`. The type then appears in the *Convert to* panel with preview and undo.
 `build` raises `ValueError("reason")` when a line cannot become the shape; the other selected lines are still converted.
 
+### Library types (`fgsuite.core.asset_library`, `asset_builders`, `assets`)
+
+A library type is one `_t(...)` line in `asset_library.py` (key, labels EN / AR, category, placement, occlusion, Box Point class,
+parameters) and one builder function in `asset_builders.py`. The builder draws with a kit (`k.box, k.tube, k.revolve, k.prism,
+k.outline, k.line, k.leak`); plan, 3DFACE, Box Point, coverage and leak points all come from that one shape. The item keeps
+`asset`, `params`, position, `rot`, `flip`, `occ`, `policy`; the shape is compiled when it is needed and cached.
+
+| Field | Values |
+|---|---|
+| `place` | `point`, `axis` (two ends), `path` (a line), `area` (an outline) |
+| `occ` | `solid`, `porous` (semi-open), `pass` (reference only), `null` (null-zone) |
+| `policy` of a semi-open item | `simplified` (real steel), `solid`, `exclude`; empty = the choice in Export |
+| `box` | `box` (one exact box), `parts` (one box per part), `mesh` (needs the 3DFACE; the box is the AABB), `none` |
+| state of a leak source | `pending`, `confirmed`, `rejected`; only `confirmed` reaches the study |
+
+Presets: `fgsuite/core/presets.json` (shipped) and `<workdir>/presets.json` (the user's own).
+
 ## 3. Commands (`fgsuite.core.edit_ops`)
 
 `run(session, op, ids, params) -> {items, removed, select, message}`; `ValueError` = refused, nothing changed.
@@ -53,6 +70,14 @@ vertex_set vertex_add vertex_del edge_arc edge_line simplify`
 | `/api/trace/auto` | `x, y, policy` (inner, shortest, outer), `holes, r, max_gap` | `face, gaps` |
 | `/api/trace/gaps` | `max_gap, near, limit` | `gaps: [{a, b, d, kind}]` |
 | `/api/trace/path` | `a, b, r, avoid` | `path: {pts, length}` or null, `ready` |
+
+| `/api/asset/create` | `type` or `preset`, `params`, `x, y, z, rot, flip` or `axis` or `path, closed` or `pts, holes`; `on` (pipe id), `stack`, `leaks`, `preview` | difference + `leaks, zones` |
+| `/api/asset/update` | `ids, params` | difference |
+| `/api/asset/assign` | `ids, type` (empty = the recognised type) | difference |
+| `/api/asset/leaks` | `ids, kinds, fluid, confirmed` | difference + `leaks` |
+| `/api/asset/info` | `id` | `info, warnings, points` |
+| `/api/presets`, `.../save`, `.../delete`, `.../import`, `.../export` | `ids, name` / `id` / `data` | `presets, path` |
+| `/api/export/options` | `units, porous, tess` | `export` |
 
 *Difference* = `{items, removed, order, select, message}`. With `preview` the session is not changed and a refusal is
 `{error}` with status 200.
@@ -73,6 +98,7 @@ winding, stray_z, orphan, hole_outside, crossing`, plus the file report of the i
 | `FG.selection.items() / lines() / set(ids, lines)` | selected items and drawing lines |
 | `FG.history` | command stack: `mark, record, transact, undo, redo, labels` |
 | `FG.types()`, `FG.refreshTypes()`, `FG.doctor()` | registry and diagnostics |
+| `FG.library` | `place(type)`, `preset(id)`, `assign(ids, type)`, `update(params)`, `types()` |
 | `FG.core` | pure geometry (`geo`), numbers (`num`), `PathDraft`, `CommandStack`, `ToolMachine`; runs in node too |
 | `FG.on(event, fn)` | `tool {from, to, tool}`, `history {type, label}`, `selection {items, lines}`, `model {items}`, `command {label, items, removed}`, `bridges {n}` |
 

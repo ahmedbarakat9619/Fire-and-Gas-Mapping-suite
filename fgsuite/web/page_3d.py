@@ -25,7 +25,7 @@ void main(){gl_Position=uM*vec4(aP,1.0); vF=0.0;
  if(aS>0.5) c=mix(c,vec3(0.05,0.55,0.95),0.55);
  if(abs(aI-uHover)<0.5) c=mix(c,vec3(1.0,0.62,0.15),0.35);
  vC=c;}`;
-const FS=`precision mediump float;varying vec3 vC;varying float vF;void main(){gl_FragColor=vec4(vC,1.0);}`;
+const FS=`precision mediump float;varying vec3 vC;varying float vF;uniform float uA;void main(){gl_FragColor=vec4(vC,uA);}`;
 let NOGL=false, EW=null;   // no WebGL (old graphics driver / remote desktop): the model is drawn as wire lines on the overlay
 glc.addEventListener('webglcontextlost',e=>{ e.preventDefault(); GL=null; BUF=EDG=gridBuf=FB=null; toast('The graphics driver was reset - the 3D view restarts by itself')});
 glc.addEventListener('webglcontextrestored',()=>{ if(view!=='2d') loadMesh(false).catch(()=>{})});
@@ -33,7 +33,7 @@ function freeBuf(b){ if(b&&GL) for(const k of ['p','n','c','i','s']) GL.deleteBu
 function glInit(){ if(GL||NOGL) return true; try{ GL=/nogl/.test(location.search)?null:glc.getContext('webgl',{antialias:true,preserveDrawingBuffer:false})}catch(e){ GL=null} if(!GL){ NOGL=true; toast('This PC has no WebGL: the 3D view shows wire lines. Everything else works the same.'); return true}
   const sh=(t,s)=>{const o=GL.createShader(t);GL.shaderSource(o,s);GL.compileShader(o);if(!GL.getShaderParameter(o,GL.COMPILE_STATUS))throw GL.getShaderInfoLog(o);return o};
   P3=GL.createProgram();GL.attachShader(P3,sh(GL.VERTEX_SHADER,VS));GL.attachShader(P3,sh(GL.FRAGMENT_SHADER,FS));GL.linkProgram(P3); GL.useProgram(P3);
-  LOC={}; for(const n of ['aP','aN','aC','aI','aS']) LOC[n]=GL.getAttribLocation(P3,n); for(const n of ['uM','uPick','uHover','uLine','uEye']) LOC[n]=GL.getUniformLocation(P3,n);
+  LOC={}; for(const n of ['aP','aN','aC','aI','aS']) LOC[n]=GL.getAttribLocation(P3,n); for(const n of ['uM','uPick','uHover','uLine','uEye','uA']) LOC[n]=GL.getUniformLocation(P3,n);
   GL.enable(GL.DEPTH_TEST); GL.enable(GL.POLYGON_OFFSET_FILL); GL.polygonOffset(0,2); return true}
 function gl3dResize(){ const r=$('v3').getBoundingClientRect(); if(!r.width) return; const w=Math.round(r.width*DPR()),h=Math.round(r.height*DPR()); if(glc.width!==w||glc.height!==h){glc.width=w;glc.height=h;$('ov3').width=w;$('ov3').height=h} if(view!=='2d') gl3dDraw()}
 window.gl3dResize=gl3dResize;
@@ -41,15 +41,16 @@ async function gl3dShow(){ if(!glInit()) return; gl3dResize(); await flushSave()
 function mesh3dLater(){ clearTimeout(meshT); meshT=setTimeout(async()=>{ try{ await flushSave(); await loadMesh(false)}catch(e){} },300)}
 function mkBuf(a){ if(!GL) return null; const b=GL.createBuffer();GL.bindBuffer(GL.ARRAY_BUFFER,b);GL.bufferData(GL.ARRAY_BUFFER,a instanceof Float32Array?a:new Float32Array(a),GL.STATIC_DRAW);return b}
 async function loadMesh(fitCam){ if(!S||!S.open||!glInit()) return; const j=await api('/api/mesh'); ID_OF=[]; IDX={};
-  let nt=0; for(const m of j.items) nt+=m.tri.length/9;
-  const P=new Float32Array(nt*9),N=new Float32Array(nt*9),C=new Float32Array(nt*9),I=new Float32Array(nt*3); let o=0;
+  let nt=0,ns=0; for(const m of j.items){ nt+=m.tri.length/9; ns+=m.open/9}   // solid triangles first, then the ones detectors see through
+  const P=new Float32Array(nt*9),N=new Float32Array(nt*9),C=new Float32Array(nt*9),I=new Float32Array(nt*3); let o=0,os=0,oo=ns*3;
   let lo=[1e18,1e18,1e18],hi=[-1e18,-1e18,-1e18]; const E=[],EC=[],EI=[], doEdges=nt<400000;
   j.items.forEach((m,k)=>{ ID_OF.push(m.id); IDX[m.id]=k; const it=S.items.find(i=>i.id===m.id); const col=hex2rgb(it?colOf(it):(CLS_COL[m.cls]||'#888')); const t=m.tri;
     const ilo=[1e18,1e18,1e18],ihi=[-1e18,-1e18,-1e18]; const em=doEdges?new Map():null;
-    for(let q=0;q<t.length;q+=9){ const ax=t[q],ay=t[q+1],az=t[q+2],bx=t[q+3],by=t[q+4],bz=t[q+5],cx=t[q+6],cy=t[q+7],cz=t[q+8];
+    for(let q=0;q<t.length;q+=9){ const op=q>=m.open; o=op?oo:os; const ax=t[q],ay=t[q+1],az=t[q+2],bx=t[q+3],by=t[q+4],bz=t[q+5],cx=t[q+6],cy=t[q+7],cz=t[q+8];
       const n=norm(cross([bx-ax,by-ay,bz-az],[cx-ax,cy-ay,cz-az]));
       for(let v=0;v<3;v++){ const x=t[q+v*3],y=t[q+v*3+1],z=t[q+v*3+2]; P[o*3]=x;P[o*3+1]=y;P[o*3+2]=z; N[o*3]=n[0];N[o*3+1]=n[1];N[o*3+2]=n[2]; C[o*3]=col[0];C[o*3+1]=col[1];C[o*3+2]=col[2]; I[o]=k; o++;
         if(x<ilo[0])ilo[0]=x;if(y<ilo[1])ilo[1]=y;if(z<ilo[2])ilo[2]=z;if(x>ihi[0])ihi[0]=x;if(y>ihi[1])ihi[1]=y;if(z>ihi[2])ihi[2]=z }
+      if(op) oo=o; else os=o;
       if(em){ const V=[[ax,ay,az],[bx,by,bz],[cx,cy,cz]]; for(let e=0;e<3;e++){ const a=V[e],b=V[(e+1)%3]; const ka=a.map(v=>Math.round(v*1000)).join(','),kb=b.map(v=>Math.round(v*1000)).join(',');
         const key=ka<kb?ka+'|'+kb:kb+'|'+ka; const r=em.get(key); if(r) r.n.push(n); else em.set(key,{a,b,n:[n]}) } } }
     if(em){ const lum=0.3*col[0]+0.59*col[1]+0.11*col[2]; const dk=lum<0.33?col.map(c=>Math.min(1,c*0.6+0.32)):col.map(c=>c*0.45); for(const r of em.values()){ let edge=r.n.length===1; if(!edge){ const d=Math.abs(dot(r.n[0],r.n[1])); edge=d<0.86 }
@@ -58,7 +59,7 @@ async function loadMesh(fitCam){ if(!S||!S.open||!glInit()) return; const j=awai
   BBOX3=j.items.map(m=>[m.lo,m.hi]);
   const SB=new Float32Array(nt*3);
   freeBuf(BUF); freeBuf(EDG); freeBuf(gridBuf); EW={p:E,c:EC,i:EI}; if(j.issues) S.issues=j.issues;
-  BUF={p:mkBuf(P),n:mkBuf(N),c:mkBuf(C),i:mkBuf(I),s:mkBuf(SB),ids:I,count:nt*3};
+  BUF={p:mkBuf(P),n:mkBuf(N),c:mkBuf(C),i:mkBuf(I),s:mkBuf(SB),ids:I,count:nt*3,solid:ns*3};
   EDG=E.length?{p:mkBuf(E),n:mkBuf(new Float32Array(E.length)),c:mkBuf(EC),i:mkBuf(EI),s:mkBuf(new Float32Array(EI.length)),ids:new Float32Array(EI),count:E.length/3}:null;
   if(!nt&&geoBB){lo=[geoBB[0],geoBB[1],0];hi=[geoBB[2],geoBB[3],1]}
   if(G&&G.window){const xs=G.window.map(p=>p[0]),ys=G.window.map(p=>p[1]);lo[0]=Math.min(lo[0],...xs);lo[1]=Math.min(lo[1],...ys);hi[0]=Math.max(hi[0],...xs);hi[1]=Math.max(hi[1],...ys);lo[2]=Math.min(lo[2],0);hi[2]=Math.max(hi[2],0)}
@@ -80,8 +81,8 @@ function sel3d(){ if(!BUF||!GL) return; const on=new Set([...sel].map(id=>IDX[id
 function eye(){ return [CAM.tx+CAM.dist*Math.cos(CAM.el)*Math.cos(CAM.az),CAM.ty+CAM.dist*Math.cos(CAM.el)*Math.sin(CAM.az),CAM.tz+CAM.dist*Math.sin(CAM.el)]}
 function camMat(){ const e=eye(); const up=Math.abs(CAM.el)>1.55?[-Math.cos(CAM.az),-Math.sin(CAM.az),0]:[0,0,1];
   return m4mul(m4persp(FOV,glc.width/Math.max(glc.height,1),Math.max(CAM.dist/100,0.005),CAM.dist*40+500),m4look(e,[CAM.tx,CAM.ty,CAM.tz],up))}
-function bindDraw(b,prim){ for(const [n,buf,sz] of [['aP',b.p,3],['aN',b.n,3],['aC',b.c,3],['aI',b.i,1],['aS',b.s,1]]){const l=LOC[n]; if(l<0) continue; GL.bindBuffer(GL.ARRAY_BUFFER,buf);GL.enableVertexAttribArray(l);GL.vertexAttribPointer(l,sz,GL.FLOAT,false,0,0)}
-  GL.drawArrays(prim,0,b.count)}
+function bindDraw(b,prim,from,to){ for(const [n,buf,sz] of [['aP',b.p,3],['aN',b.n,3],['aC',b.c,3],['aI',b.i,1],['aS',b.s,1]]){const l=LOC[n]; if(l<0) continue; GL.bindBuffer(GL.ARRAY_BUFFER,buf);GL.enableVertexAttribArray(l);GL.vertexAttribPointer(l,sz,GL.FLOAT,false,0,0)}
+  const a=from||0,n=(to===undefined?b.count:to)-a; if(n>0) GL.drawArrays(prim,a,n)}
 // render on demand; the camera eases to its target (damping) and keeps a little spin after a flick
 function kick(){ if(!RAF) RAF=requestAnimationFrame(tick)}
 function tick(){ RAF=0; if(view==='2d'||!GL&&!NOGL) return; let moving=false;
@@ -94,9 +95,10 @@ function render3(pick){ if(!pick) paint3(); if(!GL){ if(!pick) gizmo(); return} 
   GL.uniformMatrix4fv(LOC.uM,false,camMat()); GL.uniform3fv(LOC.uEye,eye()); GL.uniform1f(LOC.uPick,pick?1:0); GL.uniform1f(LOC.uHover,pick?-9:HOVER3); GL.uniform1f(LOC.uLine,0);
   if(pick) GL.clearColor(0,0,0,1); else{ const c=THM.cv3; GL.clearColor(c[0],c[1],c[2],1)}
   GL.clear(GL.COLOR_BUFFER_BIT|GL.DEPTH_BUFFER_BIT);
-  if(!pick&&gridBuf){ GL.uniform1f(LOC.uLine,1); bindDraw(gridBuf,GL.LINES); GL.uniform1f(LOC.uLine,0)}
-  if(BUF) bindDraw(BUF,GL.TRIANGLES);
+  GL.uniform1f(LOC.uA,1); if(!pick&&gridBuf){ GL.uniform1f(LOC.uLine,1); bindDraw(gridBuf,GL.LINES); GL.uniform1f(LOC.uLine,0)}
+  GL.uniform1f(LOC.uA,1); if(BUF) bindDraw(BUF,GL.TRIANGLES,0,pick?undefined:BUF.solid);
   if(!pick&&EDG&&$('edges3')&&$('edges3').checked){ GL.uniform1f(LOC.uLine,2); bindDraw(EDG,GL.LINES); GL.uniform1f(LOC.uLine,0)}
+  if(!pick&&BUF&&BUF.solid<BUF.count){ GL.enable(GL.BLEND); GL.blendFuncSeparate(GL.SRC_ALPHA,GL.ONE_MINUS_SRC_ALPHA,GL.ONE,GL.ONE_MINUS_SRC_ALPHA); GL.depthMask(false); GL.uniform1f(LOC.uA,.36); bindDraw(BUF,GL.TRIANGLES,BUF.solid); GL.uniform1f(LOC.uA,1); GL.depthMask(true); GL.disable(GL.BLEND)}
   if(!pick) gizmo()}
 function gizmo(){ const c=$('gz'); if(!c) return; const g=c.getContext('2d'), d=DPR(); if(c.width!==110*d){c.width=110*d;c.height=110*d}
   g.setTransform(d,0,0,d,0,0); g.clearRect(0,0,110,110); const ca=Math.cos(CAM.az),sa=Math.sin(CAM.az),ce=Math.cos(CAM.el),se=Math.sin(CAM.el);

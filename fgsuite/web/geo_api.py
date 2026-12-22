@@ -8,12 +8,15 @@ what is cached already (no lock). Commands that change items answer with a DIFFE
 from __future__ import annotations
 
 from ..core import cad_convert as K
+from ..core.assets import OCC, POLICIES
 from ..core import doctor as DR
 from ..core import edit_ops as EO
 from ..core import trace_ops as TO
 from ..core.cad_select import Selector, selector_key
 from ..core.tolerances import LIMITS, SCREEN, WORLD
+from ..core.asset_library import CATS
 from ..core.type_registry import REGISTRY
+from . import lib_api as LA
 
 PREFIX = {"building": "BLD", "equipment": "EQ", "structure": "ST", "slab": "SL", "pit": "PIT", "roof": "RF", "custom": "CU",
           "vessel": "VS", "pipe": "P", "valve": "V", "reference": "CL"}
@@ -34,7 +37,7 @@ def _diff(st, r) -> dict:
 
 # ============================================================================ routes
 def _registry(st, d):
-    return {"types": REGISTRY.catalog(), "ops": EO.catalog(), "policies": TO.POLICIES,
+    return {"types": REGISTRY.catalog(), "cats": CATS, "exts": {"occ": OCC, "policies": POLICIES}, "ops": EO.catalog(), "policies": TO.POLICIES,
             "tolerances": {"world": WORLD, "screen": SCREEN, "limits": LIMITS}}
 
 
@@ -73,7 +76,10 @@ def _convert(st, d):
     if len(made) > 5000:
         raise ValueError("That would add more than 5000 items: select fewer lines.")
     used = {i.id for i in s.items}
-    for it in made:
+    lib = bool(REGISTRY.get(d["type"]).category)
+    if lib:
+        LA.adopt(s, made)
+    for it in made if not lib else []:
         pre, n = PREFIX.get(it.cls, "CU"), 1
         while f"{pre}{n:03d}" in used:
             n += 1
@@ -135,13 +141,13 @@ def _path(st, d):
 
 ROUTES = {"/api/registry": _registry, "/api/select": _select, "/api/convert": _convert, "/api/edit": _edit,
           "/api/doctor": _doctor, "/api/doctor/fix": _doctor_fix, "/api/trace/auto": _auto, "/api/trace/gaps": _gaps,
-          "/api/trace/path": _path}
+          "/api/trace/path": _path, **LA.ROUTES}
 FAST = {"/api/trace/path"}
-CHANGES = {"/api/convert", "/api/edit", "/api/doctor/fix"}
+CHANGES = {"/api/convert", "/api/edit", "/api/doctor/fix"} | LA.CHANGES
 
 
 def handle(st, path, d) -> dict:
-    if path != "/api/registry" and st.s is None:
+    if path != "/api/registry" and path not in LA.NO_DRAWING and st.s is None:
         raise ValueError("Open a DXF first.")
     if d.get("preview"):        # a tool that cannot do it here is an answer of a live preview, not a failed request
         try:

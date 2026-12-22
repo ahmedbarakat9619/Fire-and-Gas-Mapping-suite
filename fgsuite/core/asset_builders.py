@@ -504,7 +504,7 @@ def drum(k, p, g):
             k.box(x - b / 2, -R * .8, 0, x + b / 2, R * .8, zc - R * .5, "frame")
             k.line(*rect(x - b / 2, -R * .8, x + b / 2, R * .8), (x - b / 2, -R * .8))
     q = [(L / 2 + z, r) for r, z in head_profile(p["head"], R)]
-    k.outline([(-x, -y) for x, y in q] + [(x, -y) for x, y in q[::-1]][1:] + [(x, y) for x, y in q] + [(-x, y) for x, y in q[::-1]][1:-1]
+    k.outline([(x, -y) for x, y in q] + [(x, y) for x, y in q[::-1]][1:] + [(-x, y) for x, y in q] + [(-x, -y) for x, y in q[::-1]][1:]
               if hd > 0 else rect(-L / 2, -R, L / 2, R))
     k.line((-L / 2 - hd, 0), (L / 2 + hd, 0))
     for s in (-1, 1):

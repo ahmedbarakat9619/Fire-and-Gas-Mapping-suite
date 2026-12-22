@@ -77,7 +77,7 @@ function refreshSide(){
   done(7,S.last_export&&S.last_export.ok,S.last_export?(S.last_export.ok?'exported':'check!'):'');
   const leg=Object.entries(CLS_COL).filter(([k])=>!['pipe','valve'].includes(k)||true).map(([k,c])=>`<div><span style="background:${c}"></span>${k}</div>`).join('');
   $('legend').innerHTML=leg+'<div><span style="border:1.5px dashed #9c36b5"></span>candidate</div><div><span style="background:#e64980"></span>closed gap</div><div><span style="background:#c92a2a;border-radius:50%"></span>leak</div>';
-  if(S.last_export) showExport(S.last_export);
+  if(S.last_export) showExport(S.last_export); if(window.expOpts) expOpts();
 }
 async function setRole(l,r){ snapshot(); S.roles[l]=r; await saveLayers()}
 // layer edits are drawn at once; the trace graph is rebuilt when a tool needs it
@@ -89,7 +89,7 @@ async function suggestRun(){ if(!S||!S.open) return toast('Open a DXF first',tru
 async function doExport(){ toast('Exporting ...'); await flushSave(); const j=await api('/api/export',{out_dir:$('outdir').value}); setState(j); toast(j.export.ok?'Export OK - all DXF checks passed':'Export finished with DXF check problems',!j.export.ok)}
 function showExport(r){ const f=r.files, c=r.checks; const link=(k,t)=>f[k]?`<div><a href="/api/file?path=${encodeURIComponent(f[k])}" target="_blank">${t}</a></div>`:'';
   const chk=k=>c[k]?(c[k].ok?'<span class="badge ok">DXF check OK</span>':`<span class="badge bad">check: ${esc(JSON.stringify(c[k]))}</span>`):'';
-  $('exp').innerHTML=link('2d_dxf','2D local DXF')+chk('2d')+link('3d_dxf','3D obstructions DXF')+chk('3d')+` <span class="kv">${c['3d']?c['3d'].items+' items, '+c['3d'].faces+' faces':''}</span>`+link('xlsx','Detect3D items (xlsx)')+link('csv','Items CSV')+link('png','Overlay check (PNG)')+link('session','Session JSON')+`<div class="kv">Folder: ${esc(S.out_dir)}</div>`}
+  $('exp').innerHTML=link('2d_dxf','2D local DXF')+chk('2d')+link('3d_dxf','3D obstructions DXF')+chk('3d')+link('3d_open_dxf','Semi-open and reference items (3D DXF, for viewing only)')+` <span class="kv">${c['3d']?c['3d'].items+' items, '+c['3d'].faces+' faces':''}</span>`+link('xlsx','Detect3D items (xlsx)')+link('csv','Items CSV')+link('png','Overlay check (PNG)')+link('session','Session JSON')+`<div class="kv">Folder: ${esc(S.out_dir)}</div>`}
 async function closeTool(){ if(!confirm('Save the session and close the local tool?')) return; try{await flushSave()}catch(e){}
   try{await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'}
 function esc(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -107,8 +107,8 @@ function setView(v){view=v; for(const [id,k] of [['vt2','2d'],['vts','split'],['
   if(v!=='2d'){openStep(6); gl3dShow()} draw(); setGuide()}
 const isRef=it=>it.kind==='ref'||it.kind==='mark';   // construction lines and markers: never exported
 const fpArea=it=>isRef(it)?0:Math.abs(areaOf(it.fp))-(it.holes||[]).reduce((a,h)=>a+Math.abs(areaOf(h)),0);
-const isSurf=it=>it.kind==='prism'||it.kind==='vcyl'||it.kind==='sphere'||(it.kind==='run'&&it.cls!=='pipe');
-const isPipe=it=>it.kind==='pipe'||it.kind==='valve'||(it.kind==='run'&&it.cls==='pipe');
+const isSurf=it=>it.kind==='asset'&&!['pipe','valve'].includes(it.cls)||it.kind==='prism'||it.kind==='vcyl'||it.kind==='sphere'||(it.kind==='run'&&it.cls!=='pipe');
+const isPipe=it=>it.kind==='asset'&&['pipe','valve'].includes(it.cls)||it.kind==='pipe'||it.kind==='valve'||(it.kind==='run'&&it.cls==='pipe');
 function zr(it){ if(it.kind==='run'){const zs=(it.path||[]).map(p=>p.length>2?p[2]:it.z);return [Math.min(...zs)-it.od/2,Math.max(...zs)+it.od/2]}
   if(it.kind==='ref'){const zs=(it.path||[]).map(p=>p.length>2?p[2]:it.z);return zs.length?[Math.min(...zs),Math.max(...zs)]:[it.z,it.z]} if(it.kind==='mark') return [it.z,it.z];
   if(it.kind==='sphere') return [it.z-it.r,it.z+it.r]; if(it.kind==='pipe') return [it.z-it.od/2,it.z+it.od/2]; if(it.kind==='valve') return [it.z-it.lz/2,it.z+it.lz/2]; return [it.z0,it.z1]}
@@ -142,8 +142,9 @@ function drawNow(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fil
   for(const it of its){ const c=colOf(it); if(isRef(it)){ paintRef(it,sel.has(it.id)?THM.sel:c,sel.has(it.id)?2.4:1.3); continue} itemPath(it);
     if(it.candidate){ctx.fillStyle='#9c36b51a';ctx.fill('evenodd');ctx.setLineDash([5,4]);ctx.strokeStyle='#9c36b5';ctx.lineWidth=1.3*d;ctx.stroke();ctx.setLineDash([])}
     else if(!it.include){ctx.setLineDash([4,4]);ctx.strokeStyle='#adb5bd';ctx.lineWidth=1*d;ctx.stroke();ctx.setLineDash([])}
-    else{ctx.fillStyle=c+(it.mode==='hole'?'33':'55');ctx.fill('evenodd');if(it.mode==='hole')ctx.setLineDash([6,3]);ctx.strokeStyle=c;ctx.lineWidth=1.3*d;ctx.stroke();ctx.setLineDash([])}
+    else{const po=occOf(it)!=='solid'; ctx.fillStyle=c+(it.mode==='hole'?'33':po?'1c':'55'); if(po) ctx.setLineDash([4*d,3*d]);ctx.fill('evenodd');if(it.mode==='hole')ctx.setLineDash([6,3]);ctx.strokeStyle=c;ctx.lineWidth=1.3*d;ctx.stroke();ctx.setLineDash([])}
     if(sel.has(it.id)){ctx.strokeStyle=THM.sel;ctx.lineWidth=2.6*d;ctx.stroke()}
+    if(it.fpx) libSym(it,sel.has(it.id)?THM.sel:it.include?c:'#adb5bd');
     if(it.kind==='run'&&it.path.length>1){ctx.strokeStyle=sel.has(it.id)?THM.sel:'#ffffffcc';ctx.lineWidth=1*d;ctx.setLineDash([6,3,1,3]);poly(it.path,false);ctx.stroke();ctx.setLineDash([]);
       for(let i=1;i<it.path.length;i++){const a=it.path[i-1],b=it.path[i];if(Math.hypot(b[0]-a[0],b[1]-a[1])<1e-6&&Math.abs(b[2]-a[2])>1e-6){ctx.beginPath();ctx.arc(sx(b[0]),sy(b[1]),Math.max(4*d,it.od/2*V.k),0,7);ctx.strokeStyle='#0b7285';ctx.lineWidth=2*d;ctx.stroke()}}}
     if(it.group&&sel.has(it.id)){}
@@ -153,7 +154,7 @@ function drawNow(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle=THM.cv; ctx.fil
         ctx.fillText(it.name,sx(cx),sy(cy)-2*d); ctx.fillStyle=THM.mute; ctx.fillText((it.mode==='hole'?'bottom ':'top ')+(it.mode==='hole'?it.z0:zr(it)[1]).toFixed(2)+' m',sx(cx),sy(cy)+11*d); ctx.textAlign='left'}}}
   if(graph&&['pick','walk'].includes(mode)){ctx.strokeStyle='#e64980';ctx.lineWidth=2.5*d;ctx.beginPath();for(const q of graph.closures){ctx.moveTo(sx(q[0]),sy(q[1]));ctx.lineTo(sx(q[2]),sy(q[3]))}ctx.stroke()}
   const lblLeak=S.leaks.length<12||V.k>60*d;
-  for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),c=l.confirmed?'#c92a2a':'#f08c00';ctx.beginPath();ctx.arc(x,y,(l.confirmed?5:3.5)*d,0,7);
+  for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),rj=leakState(l)==='rejected',c=l.confirmed?'#c92a2a':rj?'#868e96':'#f08c00'; if(rj&&!$('showex').checked&&LKF!=='rejected') continue; ctx.beginPath();ctx.arc(x,y,(l.confirmed?5:3.5)*d,0,7);
     ctx.strokeStyle=c;ctx.lineWidth=1.8*d;ctx.stroke();if(l.confirmed){ctx.fillStyle=c;ctx.fill()} if(l.confirmed||lblLeak){ctx.fillStyle=c;ctx.fillText(l.tag,x+7*d,y-6*d)}}
   ctx.strokeStyle='#c92a2a';ctx.lineWidth=1.5*d;const ox=sx(0),oy=sy(0),dd=12*d;ctx.beginPath();ctx.moveTo(ox-dd,oy);ctx.lineTo(ox+dd,oy);ctx.moveTo(ox,oy-dd);ctx.lineTo(ox,oy+dd);ctx.stroke();ctx.fillStyle='#c92a2a';ctx.fillText('0,0',ox+4,oy+14*d);
   // tool feedback
@@ -364,7 +365,7 @@ function runOutline(path,od){ const r=Math.max(od/2,1e-4); const P=[]; for(const
     else{const d1=u(p[0]-P[i-1][0],p[1]-P[i-1][1]),d2=u(P[i+1][0]-p[0],P[i+1][1]-p[1]);const m=u(-d1[1]-d2[1],d1[0]+d2[0]);nx=m[0];ny=m[1];k=1/Math.max(nx*-d1[1]+ny*d1[0],0.34)}
     L.push([p[0]+nx*r*k,p[1]+ny*r*k]);R.push([p[0]-nx*r*k,p[1]-ny*r*k])}
   return L.concat(R.reverse())}
-function blank(kind,cls){return {id:'',kind,cls,name:'',layer:'(drawn)',include:true,note:'',x1:0,y1:0,x2:0,y2:0,z:0,od:0,nps:'',x:0,y:0,lx:0,ly:0,lz:0,r:0,z0:0,z1:0,pts:[],parent:'',mode:'solid',color:'',src:'',candidate:false,closures:[],path:[],bend:0,group:'',outline:[],ctrl:[],holes:[],closed:false}}
+function blank(kind,cls){return {id:'',kind,cls,name:'',layer:'(drawn)',include:true,note:'',x1:0,y1:0,x2:0,y2:0,z:0,od:0,nps:'',x:0,y:0,lx:0,ly:0,lz:0,r:0,z0:0,z1:0,pts:[],parent:'',mode:'solid',color:'',src:'',candidate:false,asset:'',params:{},rot:0,flip:false,occ:'',policy:'',closures:[],path:[],bend:0,group:'',outline:[],ctrl:[],holes:[],closed:false}}
 function insidePoly(inner,outer){ const xs=outer.map(p=>p[0]),ys=outer.map(p=>p[1]); const b=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)], t=1e-3;
   const cx=inner.reduce((a,p)=>a+p[0],0)/inner.length, cy=inner.reduce((a,p)=>a+p[1],0)/inner.length;
   for(const p of [...inner,[cx,cy]]){ if(p[0]<b[0]-t||p[0]>b[2]+t||p[1]<b[1]-t||p[1]>b[3]+t) return false; if(!pipLocal(p[0],p[1],outer)&&!onEdge(p,outer,t)) return false } return true}
@@ -448,16 +449,18 @@ async function convertTo(ids,shp){ ids=ids.filter(id=>{const i=S.items.find(x=>x
   const keep=new Set(sel); await HIST.transact('Change shape',async()=>{ await flushSave(); setState(await api('/api/items/convert',{ids,shape:shp}))}); sel=new Set([...keep].filter(id=>S.items.some(i=>i.id===id))); renderTable(); draw(); toast(ids.length+' item(s) → '+SHAPE_LBL[shp])}
 function bulkDz(){ const v=+$('bv_dz').value; if(!v) return toast('Type a ΔZ first',true); snapshot(); for(const it of selItems()){ moveIt(it,0,0,v); if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent=''} } changed(); toast('Moved up/down by '+v+' m')}
 function setZ0(it,v){ const [a,b]=zr(it); if(isSurf(it)&&(it.kind==='prism'||it.kind==='vcyl')){const h=it.z1-it.z0;it.z0=v;if(it.mode!=='hole')it.z1=v+h;if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent=''}} else moveIt(it,0,0,v-a)}
-function setH(it,v){ if(it.kind==='prism'||it.kind==='vcyl'){ if(it.mode==='hole') it.z0=it.z1-v; else it.z1=it.z0+v} else if(it.kind==='sphere'){const z0=it.z-it.r;it.r=v/2;it.z=z0+it.r} else if(it.kind==='run'){const z0=zr(it)[0];it.od=v;moveIt(it,0,0,z0-zr(it)[0])}}
+function setH(it,v){ if(it.kind==='asset') assetH(it,v); else if(it.kind==='prism'||it.kind==='vcyl'){ if(it.mode==='hole') it.z0=it.z1-v; else it.z1=it.z0+v} else if(it.kind==='sphere'){const z0=it.z-it.r;it.r=v/2;it.z=z0+it.r} else if(it.kind==='run'){const z0=zr(it)[0];it.od=v;moveIt(it,0,0,z0-zr(it)[0])}}
 
 // ---------------------------------------------------------------- relations (same rules as the server, for instant feedback)
 function resolveLocal(){ const by={}; for(const i of S.items) by[i.id]=i; const st={};
   const visit=(it,d)=>{ if(st[it.id]===2) return; if(st[it.id]===1||d>200){it.parent='';it.mode='solid';return} st[it.id]=1; const p=it.parent?by[it.parent]:null;
-    if(it.parent&&(!p||p===it||!(p.kind==='prism'||p.kind==='vcyl'))){it.parent=''} else if(p){ visit(p,d+1); if(it.parent){ const h=it.z1-it.z0;
-      if(['run','sphere','pipe','valve'].includes(it.kind)){ it.mode='stack'; const dz=p.z1-zr(it)[0]; if(Math.abs(dz)>1e-6) moveIt(it,0,0,dz)}
+    if(it.parent&&(!p||p===it||!['prism','vcyl','asset'].includes(p.kind))){it.parent=''} else if(p){ visit(p,d+1); if(it.parent){ const h=it.z1-it.z0;
+      if(['run','sphere','pipe','valve','asset'].includes(it.kind)){ it.mode='stack'; const dz=p.z1-zr(it)[0]; if(Math.abs(dz)>1e-6) moveIt(it,0,0,dz)}
       else if(it.mode==='stack'){it.z0=+p.z1.toFixed(4);it.z1=+(it.z0+Math.max(h,0)).toFixed(4)} else if(it.mode==='raise'){it.z0=+p.z0.toFixed(4)} else if(it.mode==='hole'){it.z1=+p.z1.toFixed(4)} } }
     if(!it.parent) it.mode='solid'; st[it.id]=2 };
   for(const i of S.items) visit(i,0)}
+// the height of a library item is one of its parameters; the server gives the exact top back
+function assetH(it,v){ const k=['H','h'].find(k=>it.params&&it.params[k]!==undefined); if(!k||!(v>0)){ toast(it.name+': its height comes from its own sizes (see its properties)',true); return false} const d=v-(it.z1-it.z0); it.params={...it.params,[k]:r4(Math.max(.01,+it.params[k]+d))}; it.z1=r4(it.z0+v); return true}
 function descendants(id){const out=new Set([id]);let grow=true;while(grow){grow=false;for(const i of S.items){if(i.parent&&out.has(i.parent)&&!out.has(i.id)){out.add(i.id);grow=true}}}return out}
 
 // ---------------------------------------------------------------- save / undo
@@ -472,9 +475,9 @@ function queueSave(leaksToo){ clearTimeout(saveT); EDITV++; savePending=savePend
 // the server copy replaces the local one only when nothing was edited while it was on its way and nothing is being dragged:
 // a grip holds the item it moves, so a new copy under it would lose the edit
 async function flushSave(){ clearTimeout(saveT); if(SAVING) await SAVING; if(!savePending||!S) return; savePending=null; const v=EDITV; saveMark('saving');
-  SAVING=(async()=>{ const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r),leaks:S.leaks,zones:S.zones||[],levels:S.levels||[],bridges:S.bridges||[]}); S.issues=j.issues; S.export_stale=j.export_stale;
+  SAVING=(async()=>{ const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r),leaks:S.leaks,zones:S.zones||[],levels:S.levels||[],bridges:S.bridges||[]}); S.issues=j.issues; S.export_stale=j.export_stale; S.zone_issues=j.zone_issues;
     $('warns').innerHTML=(j.warnings||[]).map(esc).join('<br>');
-    if(EDITV===v&&!savePending&&!drag&&!(window.glBusy&&glBusy())){ const keepSel=sel; S.items=j.items; for(const it of S.items) it.fp=it.fp||fpOf(it); sel=keepSel; refreshSide(); renderTable(); draw()} })();
+    if(EDITV===v&&!savePending&&!drag&&!(window.glBusy&&glBusy())){ const keepSel=sel; S.items=j.items; S.leaks=j.leaks; S.zones=j.zones; for(const it of S.items) it.fp=it.fp||fpOf(it); sel=keepSel; refreshSide(); renderTable(); draw()} })();
   try{ await SAVING; saveMark(savePending?'dirty':'saved') }catch(e){ savePending=savePending||'items'; saveMark('error'); throw e } finally { SAVING=null } }
 function saveMark(s){ SAVEST=s; if(window.statusBar) statusBar()} let SAVEST='saved';
 function changed(){ resolveLocal(); for(const it of S.items) it.fp=fpOf(it); renderTable(); refreshSide(); draw(); queueSave(false); if(view!=='2d') mesh3dLater(); FG.emit('model',{items:S.items.length})}
@@ -510,13 +513,13 @@ function bulkBar(){ const n=sel.size, clsOpts=(S.classes||[]).map(c=>`<option>${
   if(curTab==='pipe') return `Selected <b>${n}</b>: <button onclick="bulk('include',true)">Include</button><button onclick="bulk('include',false)">Exclude</button><span class="sep"></span>
    CL Z <input type="number" step="0.01" id="bv_cl"><button onclick="bulkNum('cl')">Set</button> size <select id="bv_nps">${Object.keys(NPS).map(k=>`<option>${k}</option>`).join('')}</select><button onclick="bulkNps()">Set</button> bend R <input type="number" step="0.5" id="bv_bend" title="elbow radius in pipe diameters (0 = as drawn)"><button onclick="bulkBend()">Set</button><span class="sep"></span><button onclick="delSel()">Delete</button><button onclick="clearSel()">Clear selection</button>${selTools()}`;
   if(curTab==='leak') return `<button onclick="leakAll(true)">Confirm all</button><button onclick="leakAll(false)">Un-confirm all</button><button onclick="leakDelUnconfirmed()">Delete un-confirmed</button><span class="hint">Only confirmed leak sources are exported.</span>`;
-  return `Candidates from <b>Suggest</b> are not exported until accepted. <button onclick="accept(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Accept selected</button><button onclick="reject(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Reject selected</button><span class="sep"></span><button onclick="accept(new Set(S.items.filter(x=>x.candidate&&x.include).map(x=>x.id)))">Accept all included</button><button onclick="if(confirm('Reject all candidates?'))reject(new Set(S.items.filter(x=>x.candidate).map(x=>x.id)))">Reject all</button>`}
+  return `Candidates from <b>Suggest</b> are not exported until accepted. <button onclick="accept(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Accept selected as they are</button><button class="p" onclick="acceptAs([...sel])">Accept selected as recognised</button><button onclick="reject(new Set([...sel].filter(i=>S.items.find(x=>x.id===i&&x.candidate))))">Reject selected</button><span class="sep"></span><button onclick="accept(new Set(S.items.filter(x=>x.candidate&&x.include).map(x=>x.id)))">Accept all included</button><button onclick="if(confirm('Reject all candidates?'))reject(new Set(S.items.filter(x=>x.candidate).map(x=>x.id)))">Reject all</button>`}
 function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='';$('bulk').innerHTML='';return}
  const keep={}; document.querySelectorAll('#bulk input,#bulk select').forEach(e=>keep[e.id]=e.value); $('bulk').innerHTML=bulkBar(); for(const k in keep){const e=$(k); if(e&&keep[k]!=='') e.value=keep[k]}
  const cb=(i)=>`<td><input type="checkbox" data-f="sel" ${sel.has(i.id)?'checked':''}></td>`;
  const allcb=`<th><input type="checkbox" title="select all rows" onclick="selRows(this.checked)"></th>`;
  const grp=(i)=>`<td><input type="text" data-f="group" value="${esc(i.group||'')}" style="width:54px" placeholder="-"></td>`;
- const shapeSel=(i)=>{ const cur=i.kind==='run'?'hcyl':i.kind; return `<select data-f="shape">${['prism','vcyl','hcyl','sphere'].map(k=>`<option value="${k}" ${k===cur?'selected':''}>${SHAPE_LBL[k]}</option>`).join('')}</select>`};
+ const shapeSel=(i)=>{ if(i.kind==='asset') return esc((LT(i.asset)||{label:i.asset}).label.split(' (')[0]); const cur=i.kind==='run'?'hcyl':i.kind; return `<select data-f="shape">${['prism','vcyl','hcyl','sphere'].map(k=>`<option value="${k}" ${k===cur?'selected':''}>${SHAPE_LBL[k]}</option>`).join('')}</select>`};
  const z=(i)=>`<button onclick="zoomTo('${i.id}')">zoom</button>`;
  if(curTab==='surf'){
   $('th').innerHTML='<tr>'+allcb+'<th>incl.</th><th>ID</th><th>name</th><th>class</th><th>shape</th><th>Z0 bottom</th><th>height</th><th>Z1 top</th><th>relation</th><th>parent</th><th>group</th><th>area m²</th><th>colour</th><th>from</th><th>note</th><th></th></tr>';
@@ -542,18 +545,18 @@ function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='
   $('th').innerHTML='<tr><th>confirmed</th><th>tag</th><th>kind</th><th>X (m)</th><th>Y (m)</th><th>Z (m)</th><th>note</th><th></th></tr>';
   $('tb').innerHTML=S.leaks.map((l,k)=>`<tr data-k="${k}" class="${l.confirmed?'':'off'}"><td><input type="checkbox" data-l="confirmed" ${l.confirmed?'checked':''}></td><td><input type="text" data-l="tag" value="${esc(l.tag)}"></td><td>${esc(l.kind)}</td><td><input type="number" step="0.01" data-l="x" value="${l.x}"></td><td><input type="number" step="0.01" data-l="y" value="${l.y}"></td><td><input type="number" step="0.01" data-l="z" value="${l.z}"></td><td title="${esc(l.note)}">${esc(l.note).slice(0,70)}</td><td><button onclick="zoomXY(${l.x},${l.y})">zoom</button> <button onclick="snapshot();S.leaks.splice(${k},1);changedLeaks()">del</button></td></tr>`).join('')||'<tr><td colspan="8" class="hint">No leak sources yet - use the <b>Leak source</b> tool (step 5).</td></tr>';
  } else {
-  $('th').innerHTML='<tr><th></th><th>ID</th><th>kind</th><th>class</th><th>size</th><th>Z (m)</th><th>note</th><th></th></tr>';
+  $('th').innerHTML='<tr><th></th><th>ID</th><th>kind</th><th>class</th><th>size</th><th>Z (m)</th><th>recognised as</th><th>note</th><th></th></tr>';
   const rows=S.items.filter(i=>i.candidate);
   $('tb').innerHTML=rows.map(i=>{ const xs=i.fp.map(p=>p[0]),ys=i.fp.map(p=>p[1]); const L=(Math.max(...xs)-Math.min(...xs)).toFixed(2),Wd=(Math.max(...ys)-Math.min(...ys)).toFixed(2);
    const zz=(i.kind==='pipe'||i.kind==='valve')?'CL '+i.z.toFixed(2):i.z0.toFixed(2)+' → '+i.z1.toFixed(2);
-   return `<tr data-id="${esc(i.id)}" class="cand ${sel.has(i.id)?'sel':''} ${i.include?'':'off'}">${cb(i)}<td>${esc(i.id)}</td><td>${i.kind}</td><td>${i.cls}</td><td>${L} x ${Wd}</td><td>${zz}</td><td title="${esc(i.note)}">${esc(i.note).slice(0,70)}</td><td><button onclick="accept(new Set(['${i.id}']))">accept</button><button onclick="reject(new Set(['${i.id}']))">reject</button>${z(i)}</td></tr>`}).join('')||'<tr><td colspan="8" class="hint">No candidates. "Suggest" (step 4) proposes items automatically; they wait here for your decision.</td></tr>';
+   return `<tr data-id="${esc(i.id)}" class="cand ${sel.has(i.id)?'sel':''} ${i.include?'':'off'}">${cb(i)}<td>${esc(i.id)}</td><td>${i.kind}</td><td>${i.cls}</td><td>${L} x ${Wd}</td><td>${zz}</td><td title="${esc(i.reason)}">${i.rec_type?`<b>${esc(recT(i))}</b> ${Math.round(i.conf*100)} % <span class="hint">${esc(i.reason)}</span>`:''}</td><td title="${esc(i.note)}">${esc(i.note).slice(0,70)}</td><td>${i.rec_type?`<button class="p" title="as a library item with its own parameters" onclick="acceptAs(['${i.id}'])">as ${esc(recT(i).split(' (')[0].toLowerCase())}</button>`:''}<button onclick="accept(new Set(['${i.id}']))">as it is</button><button onclick="reject(new Set(['${i.id}']))">reject</button>${z(i)}</td></tr>`}).join('')||'<tr><td colspan="9" class="hint">No candidates. "Suggest" (step 4) proposes items automatically; they wait here for your decision.</td></tr>';
  }}
 // one field of one item (table, properties panel and top strip all go through here); returns false if nothing to do
 function setField(it,f,v,el){
- if(f==='include') it.include=!!v; else if(f==='occlude') it.occlude=!!v; else if(f==='name') it.name=String(v); else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
+ if(f==='include') it.include=!!v; else if(f==='occlude') setOcc(it,v?'solid':'porous'); else if(f==='rot'){ if(it.kind!=='asset'||follower(it)) return false; rotIt(it,[it.x,it.y],(toNum(v)-it.rot)*Math.PI/180) } else if(f==='name') it.name=String(v); else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
  else if(f==='bendD'){ if(it.kind==='run') it.bend=+v>0?+(+v*it.od).toFixed(4):0 }
- else if(f==='z'||f==='cl'){ if(it.kind==='run'){ const z0=it.path.length?it.path[0][2]:it.z; moveIt(it,0,0,+v-z0)} else if(it.kind==='pipe'||it.kind==='valve') it.z=+v; else return false }
- else if(['z0','h','z1'].includes(f)&&!(it.kind==='prism'||it.kind==='vcyl')){ if(isPipe(it)&&it.kind!=='run') return false; if(f==='z0') setZ0(it,+v); else if(f==='h') setH(it,+v); else setZ0(it,+v-(zr(it)[1]-zr(it)[0])) }
+ else if(f==='z'||f==='cl'){ if(it.kind==='asset') moveIt(it,0,0,+v-it.z); else if(it.kind==='run'){ const z0=it.path.length?it.path[0][2]:it.z; moveIt(it,0,0,+v-z0)} else if(it.kind==='pipe'||it.kind==='valve') it.z=+v; else return false }
+ else if(['z0','h','z1'].includes(f)&&!(it.kind==='prism'||it.kind==='vcyl')){ if(isPipe(it)&&!['run','asset'].includes(it.kind)) return false; if(it.kind==='asset'&&f==='h') return assetH(it,+v); if(f==='z0') setZ0(it,+v); else if(f==='h') setH(it,+v); else setZ0(it,+v-(zr(it)[1]-zr(it)[0])) }
  else if(f==='nps'){ if(!(it.kind==='pipe'||it.kind==='run')||!v) return false; const old=it.nps; it.nps=v; if(NPS[v]){ const D=it.bend>0&&it.od>0?it.bend/it.od:0; it.od=NPS[v]; if(D) it.bend=+(D*it.od).toFixed(4)} if(old&&it.name.endsWith(' '+old)) it.name=it.name.slice(0,-old.length)+v }
  else if(f==='h'){ if(it.mode==='hole') it.z0=it.z1-(+v); else it.z1=it.z0+(+v) }
  else if(f==='z0'){ const h=it.z1-it.z0; it.z0=+v; if(it.mode!=='hole') it.z1=it.z0+h; if(it.mode==='stack'||it.mode==='raise'){it.mode='solid';it.parent='';toast(it.id+' is now independent (its Z0 was typed)')} }
@@ -561,12 +564,12 @@ function setField(it,f,v,el){
  else if(f==='mode'){ it.mode=v; if(it.mode!=='solid'&&!it.parent){ const p=containing(it.kind==='prism'?it.pts:fpOf(it),it); if(!p){it.mode='solid';toast('It is not inside another surface - choose the parent',true)} else it.parent=p.id} }
  else if(f==='parent'){ it.parent=v; if(it.parent&&it.mode==='solid') it.mode=(it.cls==='pit'&&it.kind==='prism')?'hole':'stack'; if(!it.parent) it.mode='solid' }
  else if(f==='r'){ if(!(it.kind==='vcyl'||it.kind==='sphere')||!(+v>0)) return false; if(it.kind==='sphere'){const zb=it.z-it.r; it.r=+v; it.z=zb+it.r} else it.r=+v }
- else if(f==='x'||f==='y'){ if(it.kind==='vcyl'||it.kind==='sphere'||it.kind==='valve') it[f]=+v; else return false }
+ else if(f==='x'||f==='y'){ if(it.kind==='asset'&&!follower(it)) moveIt(it,f==='x'?+v-it.x:0,f==='y'?+v-it.y:0,0); else if(it.kind==='vcyl'||it.kind==='sphere'||it.kind==='valve') it[f]=+v; else return false }
  else if(f==='od'){ if(!(it.kind==='pipe'||it.kind==='run')||!(+v>0)) return false; it.od=+v; it.nps=''; for(const [k,q] of Object.entries(NPS)) if(Math.abs(q-it.od)<0.003) it.nps=k; if(!it.nps) it.nps='OD '+(it.od*1000).toFixed(0)+' mm' }
  else { it[f]=+v }
  return true}
 $('tb').addEventListener('change',e=>{ const t=e.target; const tr=t.closest('tr'); if(!tr) return;
- if(curTab==='leak'){ const l=S.leaks[+tr.dataset.k]; const f=t.dataset.l; if(!l||!f) return; snapshot(); l[f]=f==='confirmed'?t.checked:(f==='tag'?t.value:+t.value); return changedLeaks()}
+ if(curTab==='leak'){ const l=S.leaks[+tr.dataset.k]; const f=t.dataset.l; if(!l||!f) return; snapshot(); if(f==='confirmed') leakSet(l,t.checked?'confirmed':'pending'); else { l[f]=f==='tag'?t.value:+t.value; if(f!=='tag') l.anchor=''} return changedLeaks()}
  const it=S.items.find(i=>i.id===tr.dataset.id); const f=t.dataset.f; if(!it||!f) return;
  if(f==='sel'){ t.checked?sel.add(it.id):sel.delete(it.id); renderTable(); draw(); return}
  if(f==='shape'){ sel=new Set([it.id]); return convertTo([it.id],t.value)}

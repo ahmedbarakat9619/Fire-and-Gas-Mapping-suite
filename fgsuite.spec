@@ -4,7 +4,7 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
-datas = [("assets/icon.png", "assets"), ("assets/icon.ico", "assets")]
+datas = [("assets/icon.png", "assets"), ("assets/icon.ico", "assets"), ("fgsuite/core/presets.json", "fgsuite/core")]
 datas += collect_data_files("docx")
 datas += collect_data_files("ezdxf")  # fonts / resources used by ezdxf  # default.docx / header / footer templates used by python-docx
 # python-docx resolves templates as "docx/parts/../templates/..."; on POSIX the docx/parts folder must exist
@@ -26,7 +26,7 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=["fgsuite.web.server", "fgsuite.web.study", "fgsuite.web.native", "fgsuite.web.app_page", "fgsuite.web.app_js", "fgsuite.web.app_ws", "fgsuite.core.shapes", "fgsuite.web.page", "fgsuite.web.page_js", "fgsuite.web.page_3d", "fgsuite.web.page_ui", "fgsuite.web.page_draw", "fgsuite.web.page_ws", "fgsuite.core.occlusion", "fgsuite.core.numbers",
-                   "fgsuite.core.tolerances", "fgsuite.core.spatial", "fgsuite.core.geom_ops", "fgsuite.core.trace_ops", "fgsuite.core.cad_select", "fgsuite.core.type_registry", "fgsuite.core.edit_ops", "fgsuite.core.doctor", "fgsuite.web.geo_api", "fgsuite.web.page_core", "fgsuite.web.page_cad",
+                   "fgsuite.core.tolerances", "fgsuite.core.spatial", "fgsuite.core.geom_ops", "fgsuite.core.trace_ops", "fgsuite.core.cad_select", "fgsuite.core.type_registry", "fgsuite.core.edit_ops", "fgsuite.core.doctor", "fgsuite.web.geo_api", "fgsuite.web.page_core", "fgsuite.web.page_cad", "fgsuite.web.lib_api", "fgsuite.web.page_lib", "fgsuite.core.solids", "fgsuite.core.pipe_data", "fgsuite.core.asset_builders", "fgsuite.core.asset_library", "fgsuite.core.assets", "fgsuite.core.presets", "fgsuite.core.recognise_map",
                    "fgsuite.core.cad_convert", "fgsuite.core.surface_graph", "matplotlib.backends.backend_qtagg", "openpyxl.cell._writer", "ezdxf.addons", "ezdxf.recover",
                    "ezdxf.path"],
     excludes=excludes,

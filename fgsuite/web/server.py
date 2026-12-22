@@ -20,6 +20,7 @@ from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from ..core import assets as AS
 from ..core import cad_convert as K
 from .page import PAGE
 from .app_page import APP_PAGE
@@ -75,7 +76,15 @@ class State:
     def item_json(self, it: K.Item) -> dict:
         d = asdict(it)
         d["fp"] = [[round(x, 3), round(y, 3)] for x, y in it.footprint()]
+        if it.kind == "asset":        # what the page draws: outline + symbol lines, moved along until the next save
+            shp, why = AS.safe_shape(it)
+            d["fpx"] = {"fp": d["fp"], "sym": [[[round(q[0], 3), round(q[1], 3)] for q in ln] for ln in shp.symbol] if shp else [],
+                        "n": len(shp.leaks) if shp else 0, "err": why}
         return d
+
+    @staticmethod
+    def leak_json(k) -> dict:
+        return {**asdict(k), "status": K.leak_state(k)}
 
     def summary(self) -> dict:
         s = self.s
@@ -84,12 +93,12 @@ class State:
         return {"open": True, "workdir": self.workdir, "out_dir": self.out_dir, "name": s.name, "source": s.source,
                 "info": s.info, "settings": s.settings, "roles": s.roles, "defaults": s.defaults,
                 "roles_all": K.ROLES, "role_help": K.ROLE_HELP, "units_all": list(K.C.UNITS),
-                "items": [self.item_json(it) for it in s.items], "leaks": [asdict(l) for l in s.leaks],
+                "items": [self.item_json(it) for it in s.items], "leaks": [self.leak_json(l) for l in s.leaks],
                 "zones": s.zones, "bridges": s.bridges, "last_export": self.last_export, "classes": K.SURFACE_CLASSES, "modes": K.MODES,
                 "levels": s.levels, "scale": s.cad_settings().transform().scale, "locked": s.locked, "issues": K.all_issues(s),
                 "export_stale": bool(self.last_export) and self.export_sig != K.signature(s),
                 "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR, "kinds": K.KINDS, "kind_help": K.KIND_HELP,
-                "version": TOOL_VERSION}
+                "zone_issues": K.zone_issues(s), "export": s.options(), "version": TOOL_VERSION}
 
     def default_out(self):
         return os.path.join(self.workdir, (self.s.name if self.s else "drawing") + "_Detect3D")
@@ -109,10 +118,19 @@ class State:
             try:
                 old = K.Session.load(sess)
                 if os.path.abspath(old.source) == self.s.source:
-                    old.info = self.s.info
+                    keep = {k: old.info[k] for k in ("export_sig", "last_export") if k in old.info}
+                    old.info = {**self.s.info, **keep}
                     self.s = old
+                    self.recall_export()
             except Exception:  # noqa: BLE001
                 pass
+
+    def recall_export(self):
+        """The last export of this session, so that files older than the model are still reported after a restart."""
+        r = self.s.info.get("last_export")
+        ok = isinstance(r, dict) and all(os.path.exists(p) for p in (r.get("files") or {"": ""}).values())
+        self.last_export = r if ok else None
+        self.export_sig = self.s.info.get("export_sig", "") if ok else ""
 
     def autosave(self):
         if self.s:
@@ -383,7 +401,9 @@ def make_handler(st: State):
                             st.out_dir = os.path.abspath(d["out_dir"])
                         res = K.export_all(s, st.out_dir)
                         st.last_export = res
-                        st.export_sig = K.signature(s)
+                        st.export_sig = s.info["export_sig"] = K.signature(s)
+                        s.info["last_export"] = {k: res[k] for k in ("ok", "files", "checks")}
+                        st.autosave()
                         out = st.summary()
                         out["export"] = res
                         return self._json(out)
@@ -392,6 +412,7 @@ def make_handler(st: State):
                         st.s = K.Session.load(p)
                         st.graphs = {}
                         st.out_dir = os.path.dirname(os.path.abspath(p))
+                        st.recall_export()
                     else:
                         return self._json({"error": "not found"}, 404)
                     st.autosave()
@@ -401,7 +422,7 @@ def make_handler(st: State):
     return H
 
 
-TOOL_VERSION = "6.1"
+TOOL_VERSION = "6.2"
 
 
 class _Server(ThreadingHTTPServer):

@@ -11,6 +11,7 @@ from .page_core import JS_CORE
 from .page_draw import JS_DRAW
 from .page_js import JS_MAIN
 from .page_ui import JS_UI
+from .page_lib import JS_LIB
 from .page_ws import JS_WS
 
 HTML = r"""<!DOCTYPE html>
@@ -138,7 +139,7 @@ a{color:var(--acc)}
 .keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;font-size:12.5px;margin:8px 0;max-height:62vh;overflow:auto}.keys h4,#sp_checks h4{margin:8px 0 5px}.keys div div{margin:3px 0}
 #sbar{grid-column:1/4;grid-row:4;display:flex;align-items:center;gap:9px;padding:0 10px;background:var(--panel);border-top:1px solid var(--line);font:11.5px Consolas,monospace;white-space:nowrap;overflow:hidden}#sbar .dim{color:var(--mute)}#sbar .grow{flex:1}#sbar .st{font-weight:700;color:var(--acc);min-width:56px}#sbar button{padding:1px 6px;font:10.5px "Segoe UI";color:var(--mute)}#sbar button.on{color:var(--acc)}#sbar button.w{color:var(--warn);font-weight:700}#sbar label{display:flex;gap:4px;align-items:center;margin:0;font-size:11px}#sbar select{padding:0 3px;width:auto;max-width:130px;font-size:11px}.bad2{color:var(--bad);font-weight:700}
 .ly{display:flex;align-items:center;gap:5px;padding:3px 8px;border-bottom:1px solid var(--line);font-size:12px}.ly.off .nm{opacity:.45}.ly i{width:10px;height:10px;border-radius:3px;flex:none}.ly .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ly .z{font:10.5px Consolas;color:var(--mute)}.ly .ib{padding:2px 4px;font-size:11px}.ly select{width:88px;padding:1px 3px}.rng{display:flex;align-items:center;gap:8px;margin:0}.rng input{flex:1}
-#sp_layers{padding:0}#sp_leaks{padding:0}.ck{border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:7px;padding:7px 9px;margin:6px 0;font-size:12px}.ck b{display:block}.ck button{margin:5px 5px 0 0;padding:2px 8px}.ck.w{border-left-color:var(--warn)}.ck.b{border-left-color:var(--bad)}.ck.ok{border-left-color:var(--ok);background:none}.ck details{overflow-wrap:anywhere}
+#sp_layers{padding:0}#sp_lib{padding:0}.ar2{color:var(--mute);font-size:11px;font-weight:400}.lcat{border-bottom:1px solid var(--line)}.lch{display:flex;width:100%;gap:8px;align-items:center;border:0;background:none;padding:8px 12px;font-weight:600;font-size:12.5px;text-align:start}.lch .ar2{margin-left:auto}.lch b{font:11px Consolas,monospace;color:var(--mute)}.lch:hover{background:var(--raised)}.lcb{padding:2px 10px 10px}.lgr{display:grid;grid-template-columns:1fr 1fr;gap:5px}.lgr button,.lp>button:first-child{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 8px;text-align:start;white-space:normal;line-height:1.25;font-size:12px;min-width:0}.lgr small,.lp small{color:var(--mute);font-size:11px}.lgr button.on,.lp button.on{border-color:var(--acc);background:var(--acc-s)}.lp{display:flex;gap:4px;margin-bottom:4px}.lp>button:first-child{flex:1}.lpa{margin:6px 0 4px;flex-wrap:wrap}.lh{margin:10px 0 5px;font-size:12px}.ops .op{display:flex;gap:3px;align-items:center;margin:3px 0;font-size:11px;color:var(--mute)}.ops .op input{width:44px;min-width:0;padding:2px 4px}.ops .op select{width:auto;padding:2px 3px}.seg2{gap:3px}.seg2 button{flex:1;padding:3px 4px;font-size:11.5px}.seg2 button.on{border-color:var(--acc);color:var(--acc)}.props input.bad{border-color:var(--bad)}#sp_leaks{padding:0}.ck{border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:7px;padding:7px 9px;margin:6px 0;font-size:12px}.ck b{display:block}.ck button{margin:5px 5px 0 0;padding:2px 8px}.ck.w{border-left-color:var(--warn)}.ck.b{border-left-color:var(--bad)}.ck.ok{border-left-color:var(--ok);background:none}.ck details{overflow-wrap:anywhere}
 .bx{font:11.5px Consolas,monospace;color:var(--ink);margin-top:3px;user-select:text}
 #errb{position:fixed;top:0;left:0;right:0;z-index:60;display:none;gap:10px;align-items:center;padding:8px 14px;background:var(--bad);color:#fff}#errb span{flex:1}#prog{position:fixed;inset:0;z-index:55;display:none;align-items:center;justify-content:center;background:rgba(10,15,22,.4)}#prog>div{background:var(--panel);border-radius:12px;padding:18px 22px;width:min(420px,90vw)}#prog .bar{height:8px;background:var(--raised);border-radius:4px;margin-top:10px;overflow:hidden}#progb{height:100%;background:var(--acc);transition:width .25s}
 .spx{width:5px;cursor:col-resize;flex:none;background:var(--line);touch-action:none}.spx:hover,#sp_y:hover{background:var(--acc)}#sp_x{position:absolute;left:-3px;top:0;bottom:0;background:none;z-index:4}#sp_y{height:4px;cursor:row-resize;background:var(--line);flex:none;touch-action:none}#side{position:relative;min-width:0}
@@ -211,8 +212,8 @@ a{color:var(--acc)}
  <div class="tw"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
 </section>
 </section>
-<aside id="side"><div class="spx" id="sp_x"></div><div id="stabs"><button id="sb_items" class="on" onclick="sideTab('items')">Items</button><button id="sb_leaks" onclick="sideTab('leaks')">Zones</button><button id="sb_layers" onclick="sideTab('layers')">Layers</button><button id="sb_checks" onclick="sideTab('checks')">Checks <b id="sc_checks"></b></button><button id="sb_steps" onclick="sideTab('steps')">Setup</button></div>
-<div class="sp on" id="sp_items"></div><div class="sp" id="sp_leaks"></div><div class="sp" id="sp_layers"></div><div class="sp" id="sp_checks"></div><div class="sp" id="sp_steps">
+<aside id="side"><div class="spx" id="sp_x"></div><div id="stabs"><button id="sb_items" class="on" onclick="sideTab('items')">Items</button><button id="sb_lib" onclick="sideTab('lib')">Library</button><button id="sb_leaks" onclick="sideTab('leaks')">Zones</button><button id="sb_layers" onclick="sideTab('layers')">Layers</button><button id="sb_checks" onclick="sideTab('checks')">Checks <b id="sc_checks"></b></button><button id="sb_steps" onclick="sideTab('steps')">Setup</button></div>
+<div class="sp on" id="sp_items"></div><div class="sp" id="sp_lib"></div><div class="sp" id="sp_leaks"></div><div class="sp" id="sp_layers"></div><div class="sp" id="sp_checks"></div><div class="sp" id="sp_steps">
  <div class="step open" id="st1"><div class="hd" onclick="openStep(1)"><span class="n">1</span>Open drawing<span class="st" id="st1s"></span></div><div class="bd">
   <div class="ar">افتح ملف DXF من الجهاز (المسار كامل) أو ارفعه، أو كمّل جلسة محفوظة.</div>
   <label>DXF file on this PC (full path)</label>
@@ -289,7 +290,7 @@ a{color:var(--acc)}
  <div class="step" id="st7"><div class="hd" onclick="openStep(7)"><span class="n">7</span>Export<span class="st" id="st7s"></span></div><div class="bd">
   <label>Output folder</label><input type="text" id="outdir">
   <div class="row" style="margin-top:6px"><button class="p" onclick="doExport()">Export 2D + 3D</button></div>
-  <div id="exp" style="margin-top:8px"></div>
+  <div id="expopt" style="margin-top:8px"></div><div id="exp" style="margin-top:8px"></div>
   <p class="hint">2D local DXF, 3D obstructions DXF (3DFACE), Detect3D items xlsx (CAD Creation boxes, a "use 3D DXF import" list, leak sources), CSV, overlay PNG, session JSON. Candidates and excluded items are not exported.</p>
  </div></div>
 </div></aside>
@@ -308,11 +309,12 @@ a{color:var(--acc)}
 /*JS_UI*/
 /*JS_DRAW*/
 /*JS_CAD*/
+/*JS_LIB*/
 /*JS_WS*/
 </script></body></html>
 """
 
 PAGE = HTML.replace("/*JS_CORE*/", JS_CORE.replace("if(typeof module!=='undefined') module.exports=FGCore;", "")) \
     .replace("/*JS_TOL*/", "const TOL_SRV=" + json.dumps({"world": WORLD, "screen": SCREEN, "limits": LIMITS}) + ";") \
-    .replace("/*JS_CAD*/", JS_CAD).replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI) \
+    .replace("/*JS_CAD*/", JS_CAD).replace("/*JS_LIB*/", JS_LIB).replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI) \
     .replace("/*JS_DRAW*/", JS_DRAW).replace("/*JS_WS*/", JS_WS)

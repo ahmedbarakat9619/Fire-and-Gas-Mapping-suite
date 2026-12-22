@@ -47,6 +47,15 @@ def variants(t):
 
 
 # ================================================================ geometry
+def crossings(P):
+    """Pairs of edges of a ring that cross each other (a bow-tie outline fills and exports wrongly)."""
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    n, E = len(P), [(P[i], P[(i + 1) % len(P)]) for i in range(len(P))]
+    return [(i, j) for i in range(n) for j in range(i + 2, n) if (j + 1) % n != i
+            and side(*E[i], E[j][0]) * side(*E[i], E[j][1]) < -1e-9 and side(*E[j], E[i][0]) * side(*E[j], E[i][1]) < -1e-9]
+
+
 @pytest.mark.parametrize("key", SOLID)
 def test_every_type_and_choice_is_made_of_closed_solids(key):
     t = REGISTRY.get(key)
@@ -58,7 +67,8 @@ def test_every_type_and_choice_is_made_of_closed_solids(key):
         K.resolve_relations(s)
         for it in its:
             assert not K.item_issues(it), (key, v, K.item_issues(it))
-            assert len(it.footprint()) >= 3
+            fp = it.footprint()
+            assert len(fp) >= 3 and not crossings(fp), (key, v, "the plan outline crosses itself")
             for faces, part in K.item_shells(s, it):
                 r = mesh_report(faces)
                 assert r["closed"] and r["volume"] > 0 and not r["degenerate"], (key, v, part and part.prim[0], r)
@@ -437,3 +447,16 @@ def test_null_zone_rules_of_the_study():
     p.zones = [Zone(name="A", x1=10, y1=10)]
     p.null_zones = [NullZone(name="orphan"), NullZone(name="far", parent_id=p.zones[0].id, x0=50, x1=60)]
     assert len(null_zone_issues(p)) == 2
+
+
+@pytest.mark.parametrize("key", [k for k in SOLID if REGISTRY.get(k).place in ("point", "axis")])
+def test_the_plan_is_as_large_as_the_solid_seen_from_above(key):
+    """The outline is what the 2D DXF and the page show: it must span the same plan as the 3D body."""
+    for it in make(key, {}):
+        s = sess([it])
+        P = [q for faces, _ in K.item_shells(s, it) for f in faces for q in f]
+        fp = it.footprint()
+        for ax in (0, 1):
+            a, b = (min(q[ax] for q in P), max(q[ax] for q in P)), (min(q[ax] for q in fp), max(q[ax] for q in fp))
+            size = max(a[1] - a[0], .1)
+            assert abs(a[0] - b[0]) < .35 * size + .1 and abs(a[1] - b[1]) < .35 * size + .1, (key, ax, a, b)
