@@ -22,7 +22,7 @@ const isCross=byDrag=>PREF.selhow==='in'?false:PREF.selhow==='cross'?true:byDrag
 let ULC=null, ULB=null, ULJ=null, ULT=0, ULSPARE=null; const ULM=.2;   // margin around the window
 function ulKey(){ return [JSON.stringify(S.roles),PREF.cad,PREF.ac!==false,SOLO,document.documentElement.dataset.theme,$('showtx').checked].join('|')}
 function ulChunks(key){ if(ULC&&ULC.g===G&&ULC.key===key) return ULC; const by=new Map(), b=geoBB||[0,0,1,1], N=10, cw=(b[2]-b[0])/N||1, ch=(b[3]-b[1])/N||1; let seg=0;
-  for(const [li,f] of G.polys){ const l=G.layers[li]; if(!layerOn(l)) continue; const r=S.roles[l]||'auto', raw=PREF.cad&&G.colors&&G.colors[l]?G.colors[l]:ROLE_COL[r], c=PREF.ac===false?raw:readable(raw,THM.cv,r==='annotation'&&!PREF.cad?1.35:2), z=r==='annotation'?0:r==='auto'?1:2;
+  for(const [li,f] of G.polys){ const l=G.layers[li]; if(!layerOn(l)) continue; const r=S.roles[l]||'auto', raw=PREF.cad&&G.colors&&G.colors[l]?G.colors[l]:ROLE_COL[r], c=PREF.ac===false?raw:readable(raw,THM.cv,r==='annotation'&&!PREF.cad?1.35:3), z=r==='annotation'?0:r==='auto'?1:2;
     let x0=f[0],x1=f[0],y0=f[1],y1=f[1]; for(let i=2;i<f.length;i+=2){ const x=f[i],y=f[i+1]; if(x<x0)x0=x; else if(x>x1)x1=x; if(y<y0)y0=y; else if(y>y1)y1=y}
     const k=z+c+Math.floor(((x0+x1)/2-b[0])/cw)+','+Math.floor(((y0+y1)/2-b[1])/ch); let q=by.get(k); if(!q||q.n>6000){ if(q) by.set(k+'#'+by.size,q); q={c,z,p:new Path2D(),b:[x0,y0,x1,y1],n:0}; by.set(k,q)}
     q.p.moveTo(f[0],f[1]); for(let i=2;i<f.length;i+=2) q.p.lineTo(f[i],f[i+1]); q.n+=f.length/2; seg+=f.length/2; if(x0<q.b[0])q.b[0]=x0; if(y0<q.b[1])q.b[1]=y0; if(x1>q.b[2])q.b[2]=x1; if(y1>q.b[3])q.b[3]=y1}

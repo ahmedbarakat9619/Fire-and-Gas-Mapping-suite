@@ -413,6 +413,10 @@ def _elevation(v):
         return math.nan, math.nan
 
 
+def _same_z(a, b) -> bool:
+    return all(p == q or p != p and q != q or abs(p - q) <= 1e-6 * (1 + abs(p)) for p, q in zip(a, b))
+
+
 def _far_end(z):
     """The end of an elevation range that is further from zero (a line that climbs away counts as stray)."""
     if isinstance(z, float):
@@ -632,8 +636,8 @@ class DrawingIndex:
         cap = CURVE_TOL * max(x[2] - x[0], x[3] - x[1]) if rough else None
         polys, layers, closed, circles = [], [], [], []
         self.types, self.handles, self.blocks, elev = [], [], [], []   # of every polyline
-        seen, n = set(), max(len(flat), 1)
-        self.duplicates = self.zero_length = self.hatches = 0
+        seen, n = {}, max(len(flat), 1)
+        self.duplicates = self.zero_length = self.hatches = self.stacked = 0
         for k, v in enumerate(flat):
             if k % 2000 == 0:
                 prog(65 + int(30 * k / n), "building the geometry")
@@ -654,7 +658,9 @@ class DrawingIndex:
                     self.log["HATCH"] += 1
                 continue
             segs = segments([v], cap=cap)
-            if not segs and t != "POINT":
+            if not segs and t in ("LWPOLYLINE", "POLYLINE") and len(v) < 2:
+                self.zero_length += 1          # a polyline of one point: nothing is lost
+            elif not segs and t != "POINT":
                 self.log[t] += 1
             for lay, pts in segs:
                 if len(pts) < 2:
@@ -667,16 +673,20 @@ class DrawingIndex:
                     self.zero_length += 1
                     continue
                 key = (lay, q.tobytes() if (q[0, 0], q[0, 1]) <= (q[-1, 0], q[-1, 1]) else q[::-1].tobytes())
+                z = _elevation(v)
                 if key in seen:   # drawn twice, also when the second one runs the other way
-                    self.duplicates += 1
+                    if _same_z(z, seen[key]):
+                        self.duplicates += 1
+                    else:
+                        self.stacked += 1      # tiers of a rack: the plan needs the line once
                     continue
-                seen.add(key)
+                seen[key] = z
                 polys.append(q)
                 layers.append(lay)
                 self.types.append(t)
                 self.handles.append(root[k][0])
                 self.blocks.append(root[k][1])
-                elev.append(_elevation(v))
+                elev.append(z)
                 closed.append(t in ("CIRCLE", "SOLID", "TRACE", "3DFACE") or bool(getattr(v, "closed", False))
                               or bool(getattr(v, "is_closed", False)) or
                               (len(q) > 3 and abs(q[0, 0] - q[-1, 0]) + abs(q[0, 1] - q[-1, 1]) < 1e-9 * (1 + abs(q).max())))
@@ -708,10 +718,18 @@ class DrawingIndex:
         """Items away from the common elevation of the drawing: they are flattened to the plan (DXF units)."""
         import numpy as np
         ok = np.isfinite(z)
-        self.z_common = float(np.median(z[ok])) if ok.any() else 0.0
+        self.z_common = 0.0
+        if ok.any():      # the elevation most items have (the one nearest to 0 on a tie), never a value between two of them
+            v, n = np.unique(np.round(z[ok], 6), return_counts=True)
+            self.z_common = float(min(v[n == n.max()], key=abs)) + 0.0        # no "-0"
         tol = 1e-6 * (1 + abs(self.z_common))
         self.z_stray = np.nonzero(ok & (np.abs(z - self.z_common) > tol))[0]
         self.z_range = (float(z[ok].min()), float(z[ok].max())) if ok.any() else (0.0, 0.0)
+
+    def locked_layers(self) -> list:
+        """Names (as the lines carry them) of the layers that are locked in the file and hold something."""
+        used = {str(l).lower(): str(l) for l in self.layers}
+        return sorted(used[l.dxf.name.lower()] for l in self.doc.layers if l.is_locked() and l.dxf.name.lower() in used)
 
     def warnings(self) -> list:
         """What the user should know about this file: [{code, level, text, names}]."""
@@ -742,14 +760,17 @@ class DrawingIndex:
         if self.duplicates or self.zero_length:
             add("cleaned", "info", f"Cleaned on reading: {self.duplicates} duplicate and {self.zero_length} zero-length "
                 "item(s).")
+        if self.stacked:
+            add("stacked", "info", f"{self.stacked} item(s) lie exactly over another one at a different height (tiers of a rack ...). "
+                "The plan holds that line once.")
         if len(self.z_stray):
             add("stray_z", "info", f"{len(self.z_stray)} item(s) are not on the common elevation Z = {self.z_common:g} "
                 f"(Z from {self.z_range[0]:g} to {self.z_range[1]:g} in drawing units). They are used flat on the plan, "
                 "so their ends still meet.", [str(self.layers[i]) for i in self.z_stray[:2000]])
-        lk = [l.dxf.name for l in self.doc.layers if l.is_locked() and l.dxf.name.lower() in used]
+        lk = self.locked_layers()
         if lk:
-            add("locked_layers", "info", f"{len(lk)} layer(s) are locked in AutoCAD. They can be traced here; lock them in "
-                "the layer manager to leave them out.", lk)
+            add("locked_layers", "info", f"{len(lk)} layer(s) are locked in AutoCAD: shown, but not picked or traced. "
+                "Unlock them in the layer manager when you need them.", lk)
         if self.log:
             add("unread", "warn", "Not read: " + ", ".join(f"{k} x{v}" for k, v in self.log.most_common(12)) +
                 ". Explode them in AutoCAD if they matter.")

@@ -429,7 +429,7 @@ def make_handler(st: State):
     return H
 
 
-TOOL_VERSION = "6.3"
+TOOL_VERSION = "6.4"
 
 
 class _Server(ThreadingHTTPServer):

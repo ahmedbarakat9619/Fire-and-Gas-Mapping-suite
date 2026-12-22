@@ -50,13 +50,15 @@ _KW = [  # (role, keywords) - first match wins; matched against the upper-case l
     ("hide", ("DEFPOINTS", "VIEWPORT", "VPORT", "TITLE", "BORDER", "FRAME", "XREF", "LOGO", "REVISION")),
     ("annotation", ("TEXT", "TXT", "DIM", "ANNO", "HATCH", "NOTE", "GRID", "AXIS", "CENTER", "CENTRE", "LEADER",
                     "TAG", "BUBBLE", "SYMB", "NORTH", "ARROW", "FENCE", "BOUNDARY", "LIMIT", "ROAD", "MATCH",
-                    "CLOUD", "COORD", "LEGEND", "TABLE")),
-    ("piping", ("PIP", "PIPE", "VALVE", "VLV", "FLANGE", "FLG", "LINE-", "P_", "INST")),
+                    "CLOUD", "COORD", "LEGEND", "TABLE", "نصوص", "أبعاد", "ابعاد", "محاور", "ملاحظات", "حدود", "منطقة", "مسار",
+                    "طريق", "أسوار")),
+    ("piping", ("PIP", "PIPE", "VALVE", "VLV", "FLANGE", "FLG", "LINE-", "P_", "INST", "مواسير", "ماسورة", "أنابيب", "انابيب", "صمام", "محبس", "محابس")),
     ("equipment", ("EQUIP", "EQPT", "EQP", "VESSEL", "TANK", "DRUM", "PUMP", "COMP", "SKID", "EXCH", "FILTER",
-                   "HEATER", "SEPARATOR", "SCRUB", "COLUMN", "TRAP", "PACKAGE", "MACH")),
-    ("building", ("BUILD", "BLDG", "WALL", "ROOM", "SHELTER", "HOUSE", "CABIN", "KIOSK", "SUBSTATION")),
+                   "HEATER", "SEPARATOR", "SCRUB", "COLUMN", "TRAP", "PACKAGE", "MACH", "تانك", "خزان", "معدات", "مضخ", "طلمب", "ضاغط", "وعاء")),
+    ("building", ("BUILD", "BLDG", "WALL", "ROOM", "SHELTER", "HOUSE", "CABIN", "KIOSK", "SUBSTATION", "مبنى", "مبني", "مباني", "جدار",
+                  "جدران", "حائط", "حوائط", "غرفة", "غرف")),
     ("structure", ("STRUCT", "STEEL", "CONC", "PLATFORM", "RACK", "SUPPORT", "SLEEPER", "FOUND", "PIT", "DYKE",
-                   "BUND", "STAIR", "LADDER", "GRATING")),
+                   "BUND", "STAIR", "LADDER", "GRATING", "خرسان", "هيكل", "منصة", "سلالم")),
 ]
 LAYER_3D = {"pipe": "D3D_PIPES", "valve": "D3D_VALVES", "equipment": "D3D_EQUIPMENT", "building": "D3D_BUILDINGS",
             "structure": "D3D_STRUCTURES", "vessel": "D3D_VESSELS", "slab": "D3D_SLABS", "pit": "D3D_PITS",
@@ -353,6 +355,7 @@ def open_drawing(path: str, progress=None) -> Session:
     names = sorted(set(info.layers) | set(count))
     s.roles = {l: "hide" if l.lower() in hidden or l.endswith(C.HATCH_SUFFIX) else guess_role(l) for l in names}
     warn = idx.warnings()
+    s.locked = idx.locked_layers()          # shown but not picked or traced until the user unlocks them
     x0, y0, x1, y1 = *info.extmin, *info.extmax
     k = C.UNITS[info.suggested_units]
     if max(abs(x0), abs(y0), abs(x1), abs(y1)) * k > C.FAR_ORIGIN_M + max(x1 - x0, y1 - y0) * k:

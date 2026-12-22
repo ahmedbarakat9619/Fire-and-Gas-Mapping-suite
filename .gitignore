@@ -10,3 +10,4 @@ tests/fixtures_private/
 *.private.*
 tests/data_private/
 release/
+tmp_stress_dxfs/

@@ -21,6 +21,8 @@
 
 ### الواجهة الموحدة (v6)
 
+> **الجديد في 6.4:** استيراد أدق للرسمات الصعبة: الطبقات المقفولة في AutoCAD بتفتح مقفولة (ظاهرة ومابتتتبعش لحد ما تفك القفل)، أدوار الرف اللي فوق بعض مابقتش تتحسب تكرار، أسماء الطبقات العربي بتتصنف لوحدها، ورسايل الرسمة القديمة بتتمسح لما تفتح غيرها. ومعاه 12 رسمة اختبار صعبة تتولد بأمر واحد.
+>
 > **الجديد في 6.3:** واجهة جديدة للرسم: مسقط و3D وقطاع متزامنين، شجرة للموديل، جداول قابلة للتعديل، 3 ثيمات، تقسيمات شاشة جاهزة، وأوامر AutoCAD بالكتابة. التفاصيل في [docs/WEB_CONVERTER.md](docs/WEB_CONVERTER.md).
 >
 > **الجديد في 6.2:** مكتبة عناصر جاهزة (حوائط، خزانات، معدات، مواسير، محابس، مناطق) بمقاساتها، قوالب تحفظها بنفسك، نقط تسريب مقترحة تعتمدها أو ترفضها، وتصدير مظبوط لـ Detect3D. التفاصيل في [docs/WEB_CONVERTER.md](docs/WEB_CONVERTER.md).
@@ -123,6 +125,19 @@ FGS_PRIVATE_FIXTURES=/path/to/fixtures_private python -m pytest -q tests
 ```
 
 Without it the private tests are skipped (CI runs only the public, synthetic tests).
+
+### Stress drawings
+
+Twelve synthetic drawings (UTM coordinates, five units, nested mirrored blocks, micro gaps, dirty CAD, Arabic, curves, sloped pipes and
+racks, vessels on legs, 20,000+ items, R12, a mini plant) and `expected_manifest.json` with the right answers:
+
+```bash
+python tests/generate_stress_dxfs.py --out tmp_stress_dxfs --include-dense   # same seed, same bytes
+python -m pytest -q tests/test_stress_fixtures.py                            # checks the program against the manifest
+python -m pytest -q -s tests -m slow                                         # load / pick / snap times on the big one
+```
+
+To look at one: `FG_Mapping_Suite.exe --web tmp_stress_dxfs\12_combined_mini_plant.dxf` (or Open in the app).
 
 ### Run from source
 

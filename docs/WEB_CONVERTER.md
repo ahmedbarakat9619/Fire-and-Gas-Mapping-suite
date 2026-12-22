@@ -77,6 +77,13 @@
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
 
+### الجديد في الإصدار 6.4: استيراد الرسمات الصعبة
+
+- **الطبقات المقفولة** في AutoCAD بتفتح مقفولة هنا كمان: ظاهرة، ومابتتحددش ومابتتتبعش. فك القفل من Layers لما تحتاجها.
+- **الارتفاع المشترك** للرسمة هو الارتفاع اللي عليه أكتر العناصر. والخطوط اللي فوق بعض على ارتفاعات مختلفة (أدوار الرف) بتتقال لوحدها، مش «تكرار».
+- **أسماء الطبقات العربي** (مواسير، تانك، مبنى، جدار، منطقة، مسار...) بتاخد الدور المناسب تلقائي.
+- **ملحوظة:** الرسمة بتتقري كمسقط. ارتفاع المواسير المرسومة 3D مش بيتنقل للماسورة، اكتبه (CL / BOP / TOP وميل الخط).
+
 ### الجديد في الإصدار 6.3: واجهة الاستوديو
 
 **العرض:** `2D Plan` و`Split` و`3D Orbit` و`Elevation` من الشريط العلوي. الماوس على عنصر في أي مكان (المسقط، الـ3D، الشجرة، الجدول) ينوّره في الباقي. كليك على صف في الجدول يحدد العنصر ويقرّب عليه في الـ2D والـ3D.
@@ -249,6 +256,14 @@
 `python -m fgsuite.web` (or `FG_Mapping_Suite.exe --web`) starts a local web tool (127.0.0.1 only, standard library
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
+
+### New in v6.4: difficult drawings
+
+- **Locked layers** of the DXF start locked: shown, not picked and not traced. Unlock them under Layers when you need them.
+- The **common elevation** of a drawing is the one most items have. Lines that lie over each other at different heights (rack tiers) are reported as such, no longer as duplicates. A polyline with a single point counts as zero length.
+- **Arabic layer names** (مواسير، تانك، مبنى، جدار، منطقة، مسار ...) get their role automatically.
+- Messages about a drawing disappear when another drawing is opened. Dark CAD colours are lifted to a contrast of 3:1.
+- The drawing is read as a plan: heights of pipes drawn in 3D are not taken over; type the elevation (CL / BOP / TOP) and the end elevation.
 
 ### New in v6.3: the studio interface
 
