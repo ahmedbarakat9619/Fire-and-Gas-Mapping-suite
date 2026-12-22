@@ -2,6 +2,7 @@
 
 * Decimal comma or point, thousands separators, Arabic-Indic digits, the Unicode minus sign.
 * Unit suffixes: mm, cm, dm, m, in / ", ft / ', yd (Arabic: مم سم م).
+* Simple arithmetic in every length box: ``3.2+0.45``, ``2.5m+300mm``, ``(1.2+0.3)*2``, ``12ft/3``, ``1-1/2"``.
 * Levels read from drawing texts: a number written with a unit uses that unit; a number with 2+ decimals is a level
   in metres ("EL 100.500"); a whole number above ``RAW_UNITS_ABOVE`` is in drawing units ("H=2500" on a mm drawing).
 """
@@ -46,9 +47,99 @@ def parse_length(text, default: str = "m") -> float:
         f = to_float(m.group(1))
         return (abs(f) * 0.3048 + to_float(m.group(2)) * 0.0254) * (-1 if m.group(1).startswith("-") else 1)
     m = re.fullmatch(rf"({NUM}){UNIT}", t)
-    if not m:
-        raise ValueError(f"'{text}' is not a length")
-    return to_float(m.group(1)) * LENGTH_UNITS[m.group(2) or default]
+    if m:
+        return to_float(m.group(1)) * LENGTH_UNITS[m.group(2) or default]
+    m = re.fullmatch(r"([+\-]?)(?:(\d+)[- ])?(\d+)/(\d+)\s*(?:\"|in)", t)
+    if m and int(m.group(4)):  # 1/2" and 1-1/2"
+        v = (int(m.group(2) or 0) + int(m.group(3)) / int(m.group(4))) * 0.0254
+        return -v if m.group(1) == "-" else v
+    v, dim = _evaluate(t, text, default)
+    return v if dim else v * LENGTH_UNITS[default]
+
+
+def parse_number(text) -> float:
+    """A plain number or simple arithmetic without units (angles, counts, factors)."""
+    v, dim = _evaluate(normalise(text).lower(), text, "m")
+    if dim:
+        raise ValueError(f"'{text}' is not a plain number")
+    return v
+
+
+_TOKEN = re.compile(rf"\s*(?:(\d{{1,3}}(?:[ \u00a0]\d{{3}})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+){UNIT}|([-+*/×÷()]))")
+
+
+def _evaluate(t: str, shown, default: str):
+    """(value, 1 = metres / 0 = plain number) of a small expression: + - * / and brackets, units on any number.
+    A plain number added to a length is in the ``default`` unit; a length times a length is refused."""
+    bad = ValueError(f"'{shown}' is not a length")
+    toks, i = [], 0
+    while i < len(t):
+        m = _TOKEN.match(t, i)
+        if not m or m.end() == i:
+            raise bad
+        if m.group(3):
+            toks.append({"×": "*", "÷": "/"}.get(m.group(3), m.group(3)))
+        else:
+            u = m.group(2)
+            toks.append((to_float(m.group(1)) * (LENGTH_UNITS[u] if u else 1.0), 1 if u else 0))
+        i = m.end()
+    if not toks or len(toks) > 60:
+        raise bad
+    k = 0
+
+    def peek():
+        return toks[k] if k < len(toks) else None
+
+    def factor():
+        nonlocal k
+        q = peek()
+        k += 1
+        if isinstance(q, tuple):
+            return q
+        if q in ("+", "-"):
+            v, d = factor()
+            return (-v if q == "-" else v), d
+        if q == "(":
+            r = total()
+            if peek() != ")":
+                raise bad
+            k += 1
+            return r
+        raise bad
+
+    def term():
+        nonlocal k
+        v, d = factor()
+        while peek() in ("*", "/"):
+            op = peek()
+            k += 1
+            w, e = factor()
+            if op == "*":
+                if d and e:
+                    raise bad
+                v, d = v * w, d or e
+            else:
+                if w == 0 or e and not d:
+                    raise bad
+                v, d = v / w, d - e
+        return v, d
+
+    def total():
+        nonlocal k
+        v, d = term()
+        while peek() in ("+", "-"):
+            op = peek()
+            k += 1
+            w, e = term()
+            if d != e:  # one side has a unit: the other is in the default unit
+                v, w = (v, w * LENGTH_UNITS[default]) if d else (v * LENGTH_UNITS[default], w)
+                d = 1
+            v = v + w if op == "+" else v - w
+        return v, d
+    r = total()
+    if k != len(toks):
+        raise bad
+    return r
 
 
 def level_metres(number: str, unit: str | None, unit_scale: float) -> float:

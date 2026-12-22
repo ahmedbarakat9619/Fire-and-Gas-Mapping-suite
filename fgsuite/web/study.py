@@ -241,7 +241,7 @@ class Study:
             if it.parent and it.mode in ("raise", "hole") and it.kind == "prism" and it.include and not it.candidate:
                 kids.setdefault(it.parent, []).append(it)
         for it in sess.items:
-            if not it.include or it.candidate:
+            if not it.include or it.candidate or it.kind in K.REF_KINDS:
                 continue
             if it.kind == "run" and it.cls == "pipe" or it.kind == "pipe":
                 P = (it.run_path() if it.kind == "run" else [(it.x1, it.y1, it.z), (it.x2, it.y2, it.z)])
@@ -382,7 +382,7 @@ def obstacles_of(it, kids=()) -> list:
         plain = len(rings) == 1 and sorted(fr[0]) == [[0, 0], [0, 1], [1, 0], [1, 1]]
         return [boxed(x0, y0, x0 + w, y0 + h, z0, z1, nm, **({} if plain else {"shape": "prism", "rings": fr}))]
     if it.kind == "prism":
-        out = prism([it.pts] + [k.pts for k in kids], z0, z1)
+        out = prism([it.pts] + [k.pts for k in kids] + [h for h in it.holes if len(h) >= 3], z0, z1)
         for k in kids:  # under the bottom of a pit the parent is still solid
             if k.mode == "hole" and k.z0 > z0:
                 out += prism([k.pts], z0, k.z0, name + " under " + k.name)

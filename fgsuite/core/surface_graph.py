@@ -441,6 +441,7 @@ class PlanarGraph:
         self.snap, self.gap = float(snap), float(gap)
         self.segs = S
         self.n_input = len(S)
+        self.overlaps = 0
         if not len(S):
             self.nodes = np.zeros((0, 2))
             self.edges = np.zeros((0, 2), np.int64)
@@ -527,7 +528,9 @@ class PlanarGraph:
         u, v = node_of[:m], node_of[m:]
         ok = u != v
         e = np.stack([np.minimum(u[ok], v[ok]), np.maximum(u[ok], v[ok])], 1)
+        m0 = len(e)
         e = np.unique(e, axis=0) if len(e) else e.reshape(0, 2)
+        self.overlaps = m0 - len(e)     # pieces of lines drawn on top of other lines (counted once)
         self.nodes = nodes
         self.edges = e.astype(np.int64)
         self.closure = np.zeros(len(e), bool)
@@ -906,7 +909,7 @@ class PlanarGraph:
         deg = self.degree()
         return {"segments": int(self.n_input), "nodes": int(len(self.nodes)), "edges": int(len(self.edges)),
                 "faces": int((self.face_area > 1e-6).sum()) if self.n_faces else 0,
-                "closures": int(self.closure.sum()), "dangling": int((deg == 1).sum())}
+                "closures": int(self.closure.sum()), "overlaps": int(self.overlaps), "dangling": int((deg == 1).sum())}
 
     def intersections(self, limit=20000):
         P = self.nodes[self.node_int]

@@ -129,6 +129,45 @@ def layer_states(doc) -> tuple[set, set]:
     return frozen, off
 
 
+def _block_parts(ins, depth, log, frozen) -> list:
+    """Entities of a block reference at their place. Blocks inside the block are taken apart first, in the axes of the
+    block, and moved afterwards: ezdxf turns a nested INSERT into a new INSERT, which is wrong when it is rotated under
+    different X / Y scales and when it is an array under any scale."""
+    from ezdxf.entities import Ellipse
+    from ezdxf.math import NonUniformScalingError
+    blk = ins.block()
+    if blk is None or not any(e.dxftype() == "INSERT" for e in blk):
+        return list(ins.virtual_entities())
+    m, out = ins.matrix44(), []
+
+    def place(e, deep=0):
+        try:
+            e.transform(m)
+            out.append(e)
+        except NonUniformScalingError:
+            if e.dxftype() in ("ARC", "CIRCLE") and abs(e.dxf.radius) > 1e-12:
+                out.append(Ellipse.from_arc(e).transform(m))
+            elif hasattr(e, "virtual_entities") and deep < 4:
+                for v in e.virtual_entities():
+                    place(v, deep + 1)
+            elif log is not None:
+                log[e.dxftype()] += 1
+        except Exception:  # noqa: BLE001 - one entity that cannot be moved: reported, the rest of the block is kept
+            if log is not None:
+                log[e.dxftype()] += 1
+    for e in blk:
+        t = e.dxftype()
+        if t == "ATTDEF":
+            continue
+        for v in (list(flatten(e, depth + 1, log, frozen)) if t == "INSERT" else [e]):
+            try:
+                place(v.copy())
+            except Exception:  # noqa: BLE001 - not copyable (proxies)
+                if log is not None:
+                    log[v.dxftype()] += 1
+    return out
+
+
 def flatten(entity, depth: int = 0, log=None, frozen=frozenset()):
     """Yield primitive entities, exploding INSERTs recursively (nested blocks, block arrays, attribute texts).
 
@@ -145,7 +184,7 @@ def flatten(entity, depth: int = 0, log=None, frozen=frozenset()):
         try:
             parts = list(entity.multi_insert()) if entity.mcount > 1 else [entity]
             for ins in parts:
-                for v in list(ins.virtual_entities()) + list(ins.attribs):
+                for v in _block_parts(ins, depth, log, frozen) + list(ins.attribs):
                     if lay.lower() in frozen or v.dxf.get("layer", "0") == "0":
                         v.dxf.layer = lay
                     yield from flatten(v, depth + 1, log, frozen)
@@ -351,6 +390,36 @@ def _hatch_outlines(h):
             yield pts + [pts[0]] if pts[0] != pts[-1] else pts
 
 
+def _elevation(v):
+    """(lowest, highest) Z of an entity in drawing units, nan when it has none."""
+    try:
+        t = v.dxftype()
+        if t == "LINE":
+            z = (v.dxf.start.z, v.dxf.end.z)
+        elif t in ("CIRCLE", "ARC"):
+            z = (v.ocs().to_wcs(v.dxf.center).z,)
+        elif t == "ELLIPSE":
+            z = (v.dxf.center.z,)
+        elif t == "LWPOLYLINE":
+            z = (v.ocs().to_wcs((0, 0, v.dxf.get("elevation", 0))).z,)
+        elif t == "POLYLINE":
+            z = [p.dxf.location.z for p in v.vertices] or (0.0,)
+        elif t == "SPLINE":
+            z = [p[2] for p in (v.control_points if len(v.control_points) else v.fit_points)] or (0.0,)
+        else:
+            z = [v.dxf.get(k)[2] for k in ("vtx0", "vtx1", "vtx2") if v.dxf.get(k) is not None] or (0.0,)
+        return float(min(z)), float(max(z))
+    except Exception:  # noqa: BLE001 - only information
+        return math.nan, math.nan
+
+
+def _far_end(z):
+    """The end of an elevation range that is further from zero (a line that climbs away counts as stray)."""
+    if isinstance(z, float):
+        return z
+    return z[0] if abs(z[0]) > abs(z[1]) else z[1]
+
+
 def _standard_extrusion(e) -> bool:
     ex = e.dxf.get("extrusion", None)
     return ex is None or (abs(ex[0]) < 1e-9 and abs(ex[1]) < 1e-9 and ex[2] > 0)
@@ -517,6 +586,7 @@ class DrawingIndex:
         msp = list(self.doc.modelspace())
         prog(30, "reading the blocks")
         flat, texts, n = [], [], max(len(msp), 1)
+        root = []                  # per flat entity: (handle, block name) of the model space entity it comes from
         for k, e in enumerate(msp):
             if k % 500 == 0:
                 prog(30 + int(35 * k / n), "reading the entities")
@@ -537,12 +607,12 @@ class DrawingIndex:
                     except Exception:  # noqa: BLE001
                         self.log["unreadable text"] += 1
                     continue
-                if t == "HATCH":
-                    flat.append(v)
-                elif t in UNSUPPORTED:
+                if t in UNSUPPORTED:
                     self.log[t] += 1
-                elif t not in ANNOTATION_TYPES:
+                elif t == "HATCH" or t not in ANNOTATION_TYPES:
                     flat.append(v)
+                    root.append((str(e.dxf.get("handle", "") or f"#{k}"),
+                                 str(e.dxf.get("name", "")) if e.dxftype() == "INSERT" else ""))
         # size of the drawing first (from the defining points, no curves needed) -> chord error of the curves
         rough = []
         for v in flat:
@@ -561,6 +631,7 @@ class DrawingIndex:
         x = core_extents(rough)[0]
         cap = CURVE_TOL * max(x[2] - x[0], x[3] - x[1]) if rough else None
         polys, layers, closed, circles = [], [], [], []
+        self.types, self.handles, self.blocks, elev = [], [], [], []   # of every polyline
         seen, n = set(), max(len(flat), 1)
         self.duplicates = self.zero_length = self.hatches = 0
         for k, v in enumerate(flat):
@@ -574,6 +645,10 @@ class DrawingIndex:
                         layers.append(v.dxf.get("layer", "0") + HATCH_SUFFIX)
                         closed.append(True)
                         circles.append(None)
+                        self.types.append(t)
+                        self.handles.append(root[k][0])
+                        self.blocks.append(root[k][1])
+                        elev.append(np.nan)
                         self.hatches += 1
                 except Exception:  # noqa: BLE001
                     self.log["HATCH"] += 1
@@ -591,13 +666,17 @@ class DrawingIndex:
                 if float(np.ptp(q, 0).max()) <= 1e-12 * (1 + float(np.abs(q).max())):
                     self.zero_length += 1
                     continue
-                key = (lay, q.tobytes())
-                if key in seen:
+                key = (lay, q.tobytes() if (q[0, 0], q[0, 1]) <= (q[-1, 0], q[-1, 1]) else q[::-1].tobytes())
+                if key in seen:   # drawn twice, also when the second one runs the other way
                     self.duplicates += 1
                     continue
                 seen.add(key)
                 polys.append(q)
                 layers.append(lay)
+                self.types.append(t)
+                self.handles.append(root[k][0])
+                self.blocks.append(root[k][1])
+                elev.append(_elevation(v))
                 closed.append(t in ("CIRCLE", "SOLID", "TRACE", "3DFACE") or bool(getattr(v, "closed", False))
                               or bool(getattr(v, "is_closed", False)) or
                               (len(q) > 3 and abs(q[0, 0] - q[-1, 0]) + abs(q[0, 1] - q[-1, 1]) < 1e-9 * (1 + abs(q).max())))
@@ -612,6 +691,7 @@ class DrawingIndex:
                 c = _plan_circle(v)
                 if c is not None:
                     self.arcs.append((c[0], c[1], c[2], v.dxf.get("layer", "0")))
+        self._stray_z(np.array([_far_end(z) for z in elev], float) if elev else np.zeros(0))
         self.texts = texts  # (text, x, y, height, rotation, layer) in drawing units
         if polys:
             self.bbox = np.array([[q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max()] for q in polys])
@@ -623,6 +703,15 @@ class DrawingIndex:
         self.stray = core_extents(bb)[1]
         self._cache = {}
         prog(100, "done")
+
+    def _stray_z(self, z):
+        """Items away from the common elevation of the drawing: they are flattened to the plan (DXF units)."""
+        import numpy as np
+        ok = np.isfinite(z)
+        self.z_common = float(np.median(z[ok])) if ok.any() else 0.0
+        tol = 1e-6 * (1 + abs(self.z_common))
+        self.z_stray = np.nonzero(ok & (np.abs(z - self.z_common) > tol))[0]
+        self.z_range = (float(z[ok].min()), float(z[ok].max())) if ok.any() else (0.0, 0.0)
 
     def warnings(self) -> list:
         """What the user should know about this file: [{code, level, text, names}]."""
@@ -653,6 +742,14 @@ class DrawingIndex:
         if self.duplicates or self.zero_length:
             add("cleaned", "info", f"Cleaned on reading: {self.duplicates} duplicate and {self.zero_length} zero-length "
                 "item(s).")
+        if len(self.z_stray):
+            add("stray_z", "info", f"{len(self.z_stray)} item(s) are not on the common elevation Z = {self.z_common:g} "
+                f"(Z from {self.z_range[0]:g} to {self.z_range[1]:g} in drawing units). They are used flat on the plan, "
+                "so their ends still meet.", [str(self.layers[i]) for i in self.z_stray[:2000]])
+        lk = [l.dxf.name for l in self.doc.layers if l.is_locked() and l.dxf.name.lower() in used]
+        if lk:
+            add("locked_layers", "info", f"{len(lk)} layer(s) are locked in AutoCAD. They can be traced here; lock them in "
+                "the layer manager to leave them out.", lk)
         if self.log:
             add("unread", "warn", "Not read: " + ", ".join(f"{k} x{v}" for k, v in self.log.most_common(12)) +
                 ". Explode them in AutoCAD if they matter.")

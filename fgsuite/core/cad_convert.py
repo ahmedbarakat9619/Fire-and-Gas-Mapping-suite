@@ -62,14 +62,17 @@ COLOR_3D = {"D3D_PIPES": 4, "D3D_VALVES": 1, "D3D_EQUIPMENT": 30, "D3D_BUILDINGS
             "D3D_VESSELS": 5, "D3D_SLABS": 253, "D3D_PITS": 6, "D3D_ROOFS": 2, "D3D_CUSTOM": 3}
 CLS_COLOR = {"pipe": "#1971c2", "valve": "#d7263d", "equipment": "#f08c00", "building": "#495057",
              "structure": "#868e96", "vessel": "#2f9e44", "slab": "#a9a18c", "pit": "#9c36b5", "roof": "#e8590c",
-             "custom": "#7048e8"}
+             "custom": "#7048e8", "reference": "#0c8599"}
 SURFACE_CLASSES = ("building", "equipment", "structure", "slab", "pit", "roof", "custom")
-KINDS = ("prism", "vcyl", "run", "sphere", "pipe", "valve")
+KINDS = ("prism", "vcyl", "run", "sphere", "pipe", "valve", "ref", "mark")
+REF_KINDS = ("ref", "mark")   # construction lines and point markers: help to draw, never exported, never an obstruction
 KIND_HELP = {"prism": "any plan outline extruded from Z0 to Z1 (walls, slabs, skids, steps, pits)",
              "vcyl": "vertical cylinder (vessel, column, tank, riser)",
              "run": "pipe / tube along any 3D path: elbows, risers, sloped legs; also horizontal cylinders",
              "sphere": "sphere (spherical vessel, ball)",
-             "pipe": "straight pipe (centre line + OD)", "valve": "valve / fitting box"}
+             "pipe": "straight pipe (centre line + OD)", "valve": "valve / fitting box",
+             "ref": "construction line (reference only: not exported, blocks nothing)",
+             "mark": "point marker (reference only)"}
 
 
 def layer_for(cls: str) -> str:
@@ -151,6 +154,10 @@ class Item:
     group: str = ""          # items of one configuration move / select / hide together
     outline: list = field(default_factory=list)  # traced outline kept when the shape is changed (to go back)
     occlude: bool = True     # False: open item (grating, fence, open rack) - modelled, but detectors see through it
+    # exact outline of a prism / ref with arcs and its openings (see geom_ops: Geometry IR)
+    ctrl: list = field(default_factory=list)      # [[x, y, bulge], ...]; pts / path = its flattened form ([] = straight)
+    holes: list = field(default_factory=list)     # [[[x, y], ...], ...] openings through the full height of a prism
+    closed: bool = False     # ref: the line is a closed loop
     lock: bool = False       # cannot be selected / changed on the canvas until unlocked
 
     @classmethod
@@ -177,6 +184,10 @@ class Item:
                     for t in range(24)]
         if self.kind == "run":
             return SH.run_outline(self.run_path(), self.od)
+        if self.kind == "ref":
+            return [(p[0], p[1]) for p in self.path]
+        if self.kind == "mark":
+            return [(self.x, self.y)]
         return [tuple(p) for p in self.pts]
 
     def run_path(self):
@@ -190,6 +201,11 @@ class Item:
             return min(zs) - self.od / 2, max(zs) + self.od / 2
         if self.kind == "sphere":
             return self.z - self.r, self.z + self.r
+        if self.kind == "ref":
+            zs = [p[2] if len(p) > 2 else self.z for p in self.path] or [self.z]
+            return min(zs), max(zs)
+        if self.kind == "mark":
+            return self.z, self.z
         if self.kind in ("pipe",):
             return self.z - self.od / 2, self.z + self.od / 2
         if self.kind == "valve":
@@ -219,6 +235,7 @@ class Session:
     leaks: list = field(default_factory=list)         # list[Leak]
     zones: list = field(default_factory=list)         # [{id,name,kind: zone|null,x0,y0,x1,y1,z0,z1,hazards}]
     locked: list = field(default_factory=list)        # drawing layers that are shown but never snapped / traced
+    bridges: list = field(default_factory=list)       # [[x1, y1, x2, y2], ...] gaps of the drawing closed by the user
     levels: list = field(default_factory=list)        # named work levels [{name, z}]
     info: dict = field(default_factory=dict)
 
@@ -230,7 +247,7 @@ class Session:
     @classmethod
     def from_json(cls, d: dict) -> "Session":
         s = cls()
-        for k in ("source", "name", "settings", "roles", "defaults", "zones", "levels", "locked", "info"):
+        for k in ("source", "name", "settings", "roles", "defaults", "zones", "levels", "locked", "bridges", "info"):
             if k in d:
                 setattr(s, k, d[k])
         s.items = [Item.from_dict(x) for x in d.get("items", [])]
@@ -691,7 +708,8 @@ def trace_key(s: Session, snap: float, gap: float, purpose: str = "faces"):
     st = s.cad_settings()
     return (purpose, s.source, os.path.getmtime(s.source) if os.path.exists(s.source) else 0, tuple(st.window or ()),
             st.units, round(st.origin_x, 6), round(st.origin_y, 6), round(st.rot_deg, 6),
-            tuple(sorted(trace_layers_skipped(s, purpose))), round(snap, 6), round(gap, 6))
+            tuple(sorted(trace_layers_skipped(s, purpose))), round(snap, 6), round(gap, 6),
+            tuple(tuple(round(v, 5) for v in b) for b in s.bridges))
 
 
 def trace_segments(s: Session, purpose: str = "faces"):
@@ -705,7 +723,8 @@ def trace_segments(s: Session, purpose: str = "faces"):
     c, s_ = math.cos(math.radians(tf.rot_deg)), math.sin(math.radians(tf.rot_deg))
     R_ = np.array([[c, s_], [-s_, c]]) * tf.scale
     o = np.array([tf.origin_x, tf.origin_y])
-    return SG.polylines_to_segments([(idx.polys[i] - o) @ R_ for i in ids])
+    S = SG.polylines_to_segments([(idx.polys[i] - o) @ R_ for i in ids])
+    return np.concatenate([S, np.asarray(s.bridges, float).reshape(-1, 4)]) if s.bridges else S
 
 
 def _visible_ids(idx, skip, window, pad_frac=0.0):
@@ -829,11 +848,15 @@ def merge_items(s: Session, ids) -> list:
     its = [i for i in s.items if i.id in ids and i.kind == "prism"]
     if len(its) < 2:
         raise ValueError("Select two or more surfaces (outlines) to merge.")
-    rings = SG.union([i.pts for i in its])
+    rings, holes = SG.union([i.pts for i in its]), []
     if len(rings) != 1:
         raise ValueError("These surfaces do not touch each other: they cannot be merged into one.")
+    if any(i.holes for i in its):  # an opening stays open unless another surface covers it
+        from . import geom_ops as GO
+        holes = [h for _, hs in GO.boolean([(i.pts, i.holes) for i in its], [], "union") for h in hs]
     a, gone = its[0], {i.id for i in its[1:]}
-    a.pts, a.outline, a.closures = rings[0], [], []
+    a.pts, a.outline, a.closures, a.ctrl = rings[0], [], [], []
+    a.holes = [[[round(v, 4) for v in p] for p in h] for h in holes]
     a.z0, a.z1 = min(i.z0 for i in its), max(i.z1 for i in its)
     for i in s.items:
         if i.parent in gone:
@@ -846,15 +869,18 @@ def merge_items(s: Session, ids) -> list:
 
 
 def split_item(s: Session, it: Item, pieces) -> list:
-    """Replace surface ``it`` by its pieces (same class / heights / relation); children follow their piece."""
+    """Replace surface ``it`` by its pieces (outlines, or (outline, holes)): same class / heights / relation;
+    children follow their piece."""
     from dataclasses import replace
     i = s.items.index(it)
     used = {x.id for x in s.items}
     out = []
-    for k, pts in enumerate(pieces):
+    for k, pc in enumerate(pieces):
+        pts, holes = pc if isinstance(pc, tuple) and len(pc) == 2 and pc[0] and hasattr(pc[0][0], "__len__") else (pc, [])
         nid = it.id if k == 0 else _next_id(used, it.id + "-")
         used.add(nid)
-        out.append(replace(it, id=nid, name=it.name if k == 0 else f"{it.name}-{k + 1}", pts=pts, src="split",
+        out.append(replace(it, id=nid, name=it.name if k == 0 else f"{it.name}-{k + 1}", pts=[[round(v, 4) for v in p] for p in pts],
+                           holes=[[[round(v, 4) for v in p] for p in h] for h in holes], ctrl=[], outline=[], src="split",
                            closures=[], note=(it.note + "; " if it.note else "") + f"split piece {k + 1}/{len(pieces)}"))
     s.items[i:i + 1] = out
     for c in s.items:  # re-attach children to the piece that holds them
@@ -917,16 +943,14 @@ def set_units(s: Session, units: str):
     old = s.cad_settings().transform()
     s.settings["units"] = units
     new = s.cad_settings().transform()
-    if s.items or s.leaks:  # keep study items on the drawing
-        _remap_study(s, old, new)
+    _remap_study(s, old, new)  # keep the study (items, leaks, zones, bridges) on the drawing
 
 
 def set_rotation(s: Session, rot_deg: float):
     old = s.cad_settings().transform()
     s.settings["rot_deg"] = float(rot_deg)
     new = s.cad_settings().transform()
-    if s.items or s.leaks:
-        _remap_study(s, old, new)
+    _remap_study(s, old, new)
 
 
 def _shift_study(s, dx, dy):
@@ -948,10 +972,12 @@ def _transform_study(s, f, k=1.0, rot=0.0):
         c = [f(x, y) for x in (z["x0"], z["x1"]) for y in (z["y0"], z["y1"])]
         z["x0"], z["x1"] = min(p[0] for p in c), max(p[0] for p in c)
         z["y0"], z["y1"] = min(p[1] for p in c), max(p[1] for p in c)
+    s.bridges = [[round(v, 5) for v in (*f(b[0], b[1]), *f(b[2], b[3]))] for b in s.bridges]
 
 
-def transform_item(it: Item, f, k: float = 1.0, rot: float = 0.0):
+def transform_item(it: Item, f, k: float = 1.0, rot: float = 0.0, mirror: bool = False):
     """Every plan coordinate of an item through ``f(x, y)``; plan sizes x ``k``. Heights are typed metres: kept.
+    ``mirror``: f turns left into right (arcs bend the other way).
 
     The ONE place that knows which fields hold coordinates (frame changes, move, rotate)."""
     def F(x, y):
@@ -964,6 +990,8 @@ def transform_item(it: Item, f, k: float = 1.0, rot: float = 0.0):
     it.outline = [list(F(p[0], p[1])) for p in it.outline]
     it.path = [[*F(p[0], p[1]), round(p[2] if len(p) > 2 else it.z, 4)] for p in it.path]
     it.closures = [[*F(c[0], c[1]), *F(c[2], c[3])] for c in it.closures]
+    it.holes = [[list(F(p[0], p[1])) for p in h] for h in it.holes]
+    it.ctrl = [[*F(p[0], p[1]), (-p[2] if mirror else p[2]) if len(p) > 2 else 0.0] for p in it.ctrl]
     if k != 1.0:
         for n in ("od", "r", "lx", "ly", "bend"):
             setattr(it, n, getattr(it, n) * k)
@@ -1026,7 +1054,7 @@ class _W3D:
 
 
 def _exported(it: Item) -> bool:
-    return it.include and not it.candidate
+    return it.include and not it.candidate and it.kind not in REF_KINDS
 
 
 def resolve_relations(s: Session) -> list:
@@ -1133,8 +1161,9 @@ def surface_mesh(s: Session) -> list:
                 if it.z1 <= it.z0:
                     continue
                 ch = kids.get(it.id, [])
-                holes = [[tuple(p) for p in c.pts] for c in ch]
-                if not ch and SG.self_crossing(pts):  # reported by item_issues; still a valid solid meanwhile
+                own = [[tuple(p) for p in h] for h in it.holes if len(h) >= 3]
+                holes = [[tuple(p) for p in c.pts] for c in ch] + own
+                if not holes and SG.self_crossing(pts):  # reported by item_issues; still a valid solid meanwhile
                     for q in SG.untangle(pts):
                         q = [tuple(p) for p in q]
                         walls(q, it.z0, it.z1, F)
@@ -1143,6 +1172,8 @@ def surface_mesh(s: Session) -> list:
                     out.append({"id": it.id, "cls": it.cls, "layer": lay, "faces": F})
                     continue
                 walls(pts, it.z0, it.z1, F)
+                for h in own:
+                    walls(h, it.z0, it.z1, F, inward=True)
                 for c in ch:  # step walls where a lowered part meets this surface
                     if c.mode == "raise" and c.z1 < it.z1 - 1e-9:
                         walls([tuple(p) for p in c.pts], max(c.z1, it.z0), it.z1, F, inward=True)
@@ -1165,7 +1196,10 @@ def item_issues(it: Item) -> list:
 
     def add(code, text, fix=""):
         out.append({"code": code, "text": text, "fix": fix})
-    if it.kind == "prism":
+    if it.kind == "ref":
+        if len(it.path) < 2:
+            add("degenerate", "The construction line has no length.", "delete")
+    elif it.kind == "prism":
         pts = SG.simplify(it.pts) if len(it.pts) >= 3 else []
         if len(pts) < 3 or not SG.self_crossing(pts) and abs(SG.area(pts)) < MIN_SIZE_M ** 2:
             add("degenerate", "The outline has no area.", "delete")
@@ -1203,8 +1237,9 @@ def signature(s: Session) -> str:
     d = {"items": [asdict(i) for i in s.items if i.include and not i.candidate],
          "leaks": [asdict(k) for k in s.leaks if k.confirmed], "zones": s.zones,
          "frame": [s.settings.get(k) for k in ("units", "origin_x", "origin_y", "rot_deg", "window")]}
+    d["items"] = [i for i in d["items"] if i["kind"] not in REF_KINDS]
     for i in d["items"]:  # looks only
-        for k in ("color", "lock", "note", "outline", "closures", "group", "src"):
+        for k in ("ctrl", "closed", "color", "lock", "note", "outline", "closures", "group", "src"):
             i.pop(k, None)
     return hashlib.sha1(json.dumps(d, sort_keys=True, default=str).encode("utf8")).hexdigest()[:16]
 
@@ -1234,7 +1269,7 @@ def repair_item(s: Session, it: Item) -> str:
         if not pieces:
             return ""
         if len(pieces) == 1:
-            it.pts, it.outline = pieces[0], []
+            it.pts, it.outline, it.ctrl = pieces[0], [], []
             return f"{it.id}: outline repaired"
         return f"{it.id}: split into {len(split_item(s, it, pieces))} clean surfaces"
     return ""
@@ -1344,8 +1379,9 @@ def item_rows(s: Session, it: Item):
                      it.y + it.ly / 2, it.z + it.lz / 2, "", "", lay, ""])
     else:
         cut = any(c.parent == it.id and c.mode in ("raise", "hole") and _exported(c) for c in s.items)
-        if it.mode == "hole" or cut or not SG.is_axis_rect(it.pts):
-            why = ("pit / opening" if it.mode == "hole" else "has cut-outs (steps / pits)" if cut else
+        if it.mode == "hole" or cut or it.holes or not SG.is_axis_rect(it.pts):
+            why = ("pit / opening" if it.mode == "hole" else "has openings" if it.holes else
+                   "has cut-outs (steps / pits)" if cut else
                    "not an axis-aligned rectangle")
             d3.append([it.name, "use 3D DXF import", "", "", it.z0, "", "", it.z1, "", round(it.z1 - it.z0, 3),
                        lay, f"{why}: modelled in the 3D obstructions DXF ({len(it.pts)} vertices)"])
@@ -1405,6 +1441,7 @@ def convert_item(it: Item, shape: str) -> Item:
     The traced outline is kept, so a surface changed to a cylinder and back is its original outline again."""
     if it.kind == "prism" and it.pts:
         it.outline = [list(p) for p in it.pts]
+    it.ctrl = []
     pts = it.outline if it.outline else it.footprint()
     z0, z1 = it.zrange()
     if shape == "prism" and it.outline:
@@ -1426,7 +1463,6 @@ def overlay_png(s: Session, path: str, title: str = "") -> str:
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib.figure import Figure
-    from matplotlib.patches import Polygon
     g = viewer_geometry(s, limit=40000)
     fig = Figure(figsize=(12, 9), dpi=110)
     ax = fig.add_subplot(111)
@@ -1436,8 +1472,12 @@ def overlay_png(s: Session, path: str, title: str = "") -> str:
         if not _exported(it):
             continue
         c = it.color or CLS_COLOR.get(it.cls, "#7048e8")
-        ax.add_patch(Polygon(it.footprint(), closed=True, fc=c, ec=c, alpha=0.45, lw=0.6,
-                             ls="--" if it.mode == "hole" else "-"))
+        from matplotlib.patches import PathPatch
+        from matplotlib.path import Path as MPath
+        rings = [it.footprint()] + (it.holes if it.kind == "prism" else [])
+        V = [tuple(p) for r in rings for p in [*r, r[0]]]
+        K_ = [k for r in rings for k in [MPath.MOVETO] + [MPath.LINETO] * (len(r) - 1) + [MPath.CLOSEPOLY]]
+        ax.add_patch(PathPatch(MPath(V, K_), fc=c, ec=c, alpha=0.45, lw=0.6, ls="--" if it.mode == "hole" else "-"))
     for lk in s.leaks:
         c = "#c92a2a" if lk.confirmed else "#f08c00"
         ax.plot([lk.x], [lk.y], marker="*" if lk.confirmed else "o", color=c, ms=8, mfc=c if lk.confirmed else "none")
