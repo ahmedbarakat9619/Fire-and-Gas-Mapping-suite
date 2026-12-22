@@ -1695,6 +1695,7 @@ def overlay_png(s: Session, path: str, title: str = "") -> str:
     only; leak points: star = confirmed, ring = waiting for the engineer, cross = rejected."""
     import matplotlib
     matplotlib.use("Agg")
+    from matplotlib.collections import LineCollection
     from matplotlib.figure import Figure
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch, PathPatch, Rectangle
@@ -1702,8 +1703,9 @@ def overlay_png(s: Session, path: str, title: str = "") -> str:
     g = viewer_geometry(s, limit=40000)
     fig = Figure(figsize=(12, 9), dpi=110)
     ax = fig.add_subplot(111)
-    for _, flat in g["polys"]:
-        ax.plot(flat[0::2], flat[1::2], color="#adb5bd", lw=0.4)
+    # one collection for the whole drawing: tens of thousands of separate lines take most of the export time
+    ax.add_collection(LineCollection([list(zip(flat[0::2], flat[1::2])) for _, flat in g["polys"]],
+                                     colors="#adb5bd", linewidths=0.4, zorder=2, capstyle="projecting"))
     used, how, o = {}, set(), s.options()
     for it in s.items:
         if not _exported(it):
@@ -1747,6 +1749,7 @@ def overlay_png(s: Session, path: str, title: str = "") -> str:
         ax.plot([p[0] for p in w], [p[1] for p in w], "g--", lw=0.8)
         xs, ys = [p[0] for p in g["window"]], [p[1] for p in g["window"]]
         ax.set_xlim(min(xs), max(xs)); ax.set_ylim(min(ys), max(ys))  # noqa: E702
+    ax.autoscale_view()                       # only where no window fixed the limits
     key = [Patch(fc=c, ec=c, alpha=0.45, label=n) for n, c in used.items()]
     key += [Patch(fc="none", ec="#495057", hatch="////", label="open: seen through")] if "open" in how else []
     key += [Line2D([], [], color="#495057", ls=":", label="reference only")] if "ref" in how else []
