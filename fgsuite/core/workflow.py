@@ -8,6 +8,7 @@ from __future__ import annotations
 from . import fluids as F
 from . import placement as PL
 from . import refdata as R
+from .integrity import results_for
 from .model import Project
 from .ranking import HAZARDS, HAZARD_AR, HAZARD_EN, rank_zone
 
@@ -133,9 +134,11 @@ def _coverage(p: Project, add, ranks, cov):
             add("todo", f"{nm_e}: coverage not calculated", f"{nm_a}: التغطية لسه ما اتحسبتش", ref)
         elif c.get("achieved") is None:
             add("warn", f"{nm_e}: the graded volume is empty", f"{nm_a}: الحجم المصنّف فاضي", ref)
+        elif c.get("source") == "Detect3D" and c["verdict"] == "FAIL":
+            add("info", f"{nm_e}: see the Detect3D result", f"{nm_a}: شوف نتيجة Detect3D", ref)      # counted once, at the Detect3D step
         else:
             part = c["verdict"] == "MARGINAL"
-            add("ok" if part or c["verdict"] == "PASS" else "todo", f"{nm_e}: {c['achieved']:.0%} of {c['target']:.0%}" + (" - accepted, EGPC §8.5" if part else ""),
+            add("ok" if part or c["verdict"] == "PASS" else "todo", f"{nm_e}: {c['achieved']:.0%} of {c['target']:.0%}" + (" - accepted, EGPC §8.5" if part else "") + (" (Detect3D)" if c.get("source") == "Detect3D" else ""),
                 f"{nm_a}: ‏{c['achieved']:.0%} من {c['target']:.0%}" + (" — مقبول، EGPC §8.5" if part else ""), ref)
         for t in (c or {}).get("blocked") or []:
             add("todo", f"{t}: something solid stands in the beam - move it or raise it", f"{t}: فيه جسم صلب في مسار الشعاع — حرّكه أو ارفعه", ref)
@@ -155,11 +158,15 @@ def _coverage(p: Project, add, ranks, cov):
         add("warn", f"Outside every zone: {_few(lost)}", f"بره كل المناطق: {_few(lost)}", "")
 
 
-def _d3d(p: Project, add, ranks, stale):
+def _d3d(p: Project, add, ranks, stale, cov=None):
     graded = [(z, h) for z in p.zones for h in HAZARDS if ranks[z.id][h].grade != "N/A"]
-    from .integrity import results_for
     have = [(z, h) for z, h in graded if results_for(p, z.id, h)]
     old = [(z, h) for z, h in graded if (z, h) not in have and results_for(p, z.id, h, False)]
+    for z, h in have:
+        c = cov[f"{z.id}|{h}"]
+        if c["verdict"] == "FAIL":
+            add("todo", f"{z.name} / {HAZARD_EN[h]}: Detect3D gives {c['achieved']:.0%} of {c['target']:.0%} - improve the layout and run it again",
+                f"{z.name} / {HAZARD_AR[h]}: ‏Detect3D طلّع {c['achieved']:.0%} من {c['target']:.0%} — حسّن التوزيع وشغّله تاني", "import")
     for z, h in old:
         add("todo", f"{z.name} / {HAZARD_EN[h]}: the Detect3D result is out of date (zone, detectors, solids or target size changed since)",
             f"{z.name} / {HAZARD_AR[h]}: نتيجة Detect3D قديمة (المنطقة أو الكواشف أو العوائق أو حجم الهدف اتغيروا بعدها)", "import")
@@ -235,12 +242,30 @@ def deliverables(p: Project, cov: dict | None = None) -> list[dict]:
     return [{"key": k, "en": en, "ar": ar, "ws": ws, "ok": ok[k]} for k, en, ar, ws in R.DELIVERABLES]
 
 
+def governing(p: Project, cov: dict | None) -> dict:
+    """The coverage that decides, for every graded hazard: the valid Detect3D result where there is one (it comes from the full
+    3D model), else the calculation of the suite. Screen, report, register and drawing all read this."""
+    from .report import verdict
+    from .report_content import _result_for
+    out = dict(cov or {})
+    k2 = p.philosophy.two_oo_n()
+    for z in p.zones:
+        for h, r in rank_zone(p, z).items():
+            if r.grade == "N/A" or not results_for(p, z.id, h):
+                continue
+            _src, one, two, _c0 = _result_for(p, z, h)
+            v = two if k2 else one
+            out[f"{z.id}|{h}"] = {**out.get(f"{z.id}|{h}", {}), "achieved": v, "target": r.target, "verdict": verdict(v, r.target, r.min_acceptable), "source": "Detect3D"}
+    return out
+
+
 def guide(p: Project, cov: dict | None = None, stale: bool = False) -> dict:
     """Every step with its checks, and the next thing to do. ``cov``: {"zone|hazard": {"achieved", "target", "verdict"}}."""
     ranks = {z.id: rank_zone(p, z) for z in p.zones}
+    cov = governing(p, cov)
     steps, nxt = [], None
     run = {"project": lambda a: _basis(p, a), "plant": lambda a: _model(p, a), "ranking": lambda a: _risk(p, a, ranks),
-           "layout": lambda a: _coverage(p, a, ranks, cov), "d3d": lambda a: _d3d(p, a, ranks, stale), "eff": lambda a: _eff(p, a, cov),
+           "layout": lambda a: _coverage(p, a, ranks, cov), "d3d": lambda a: _d3d(p, a, ranks, stale, cov), "eff": lambda a: _eff(p, a, cov),
            "just": lambda a: _just(p, a), "report": lambda a: _report(p, a, cov)}
     for sid, en, ar, sen, sar, ref in STEPS:
         items: list = []

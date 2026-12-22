@@ -14,7 +14,7 @@ const fmt=(v,n=2)=>v==null||v===''||isNaN(v)?'-':(+v).toFixed(n);
 const pct=v=>v==null||v===''||isNaN(v)?'-':'\u2066'+(100*v).toFixed(1)+' %\u2069';
 const phL=ph=>ph?(LANG==='ar'&&REF.phase_ar&&REF.phase_ar[ph]?REF.phase_ar[ph].split(' (')[0]:ph.replace('_',' ')):'';
 const uid=()=>Math.random().toString(16).slice(2,10);
-const GRADE_COL={'A*':'#c92a2a','A':'#e8590c','B':'#f08c00','C':'#2f9e44','N/A':'#868e96'};
+const GRADE_COL={'A*':'#9b1c1c','A':'#c2410c','B':'#a16207','C':'#237a35','N/A':'#868e96'};
 const VERD_COL={PASS:'#2b8a3e',MARGINAL:'#e67700',FAIL:'#d6336c'};
 const VERD_AR={PASS:'مقبول',MARGINAL:'حدّي',FAIL:'غير مقبول'};
 const HZ=['fire','gas','toxic'], HZ_L={fire:['Fire','حريق'],gas:['Flammable gas','غاز قابل للاشتعال'],toxic:['Toxic gas','غاز سام']};
@@ -52,13 +52,16 @@ let ASK=null; function ask(text,yes,no,input){ if(ASK) ASK(null); return new Pro
   for(const [n,v] of [[yes,1],[no,0]]){ const b=document.createElement('button'); b.className='btn sm'+(v?' pri':''); b.textContent=n; b.onclick=()=>done(i?(v?i.value.trim():null):!!v); r.appendChild(b)} e.appendChild(r); $('toasts').appendChild(e); document.addEventListener('keydown',key,true); (i||r.firstChild).focus()})}
 
 // ---------------------------------------------------------------- files
-async function newStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/new',{})); go('home')}
-async function demoStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/demo',{})); invalidate(); go('home'); toast(L('Demo study loaded','تم تحميل مثال'))}
-async function openStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return;
-  if(REF.native_dialogs){ const j=await api('/study/open',{}); if(j.cancelled) return; UNDO=[];REDO=[]; setStudy(j); invalidate(); go('home'); return toast(L('Opened ','تم فتح ')+PATH,'ok')}
+const sure=(t,yes)=>modal(esc(t),`<p>${L('What was not saved is lost.','اللي ما اتحفظش هيضيع.')} ${esc((P&&P.info.name)||'')}</p>`,[[L('Keep the present study','خلي الدراسة الحالية'),null],[yes,true,'pri']]);
+// another study is on the table: its own drawing, or none
+async function otherStudy(path,body){ await flushDrawing().catch(()=>{}); const j=await api(path,body||{}); if(j.cancelled) return null; UNDO=[]; REDO=[]; CADBG=null; const f=$('drawframe'); if(f) f.remove(); if(WSX.draw) WSX.draw.built=null; setStudy(j); invalidate(); go('home'); cadBackground().then(()=>{ if(WSX[WS]&&WSX[WS].V) WSX[WS].V.paint()}); return j}
+async function newStudy(){ if(DIRTY&&!await sure(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'))) return; await otherStudy('/study/new')}
+async function demoStudy(){ if(DIRTY&&!await sure(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'))) return; await otherStudy('/study/demo'); toast(L('Demo study loaded','تم تحميل مثال'))}
+async function openStudy(){ if(DIRTY&&!await sure(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'))) return;
+  if(REF.native_dialogs){ const j=await otherStudy('/study/open'); if(!j) return; return toast(L('Opened ','تم فتح ')+PATH,'ok')}
   $('fileup').click()}
 $('fileup').addEventListener('change',async e=>{ const f=e.target.files[0]; if(!f) return; const txt=await f.text(); e.target.value='';
-  try{ const pj=JSON.parse(txt); UNDO=[];REDO=[]; setStudy(await api('/study/upload',{project:pj})); invalidate(); go('home'); toast(L('Opened ','تم فتح ')+f.name,'ok')}catch(err){toast(L('Not a study file','الملف ليس ملف دراسة'),'err')}});
+  try{ const pj=JSON.parse(txt); await otherStudy('/study/upload',{project:pj}); toast(L('Opened ','تم فتح ')+f.name,'ok')}catch(err){toast(L('Not a study file','الملف ليس ملف دراسة'),'err')}});
 async function saveStudy(as){ await push(); const j=await api('/study/save',{as:!!as}); if(j.cancelled) return; setStudy(j); toast(L('Saved: ','تم الحفظ: ')+j.saved,'ok')}
 async function quitApp(){ if(DIRTY){ const a=await ask(L('Save the study before closing?','حفظ الدراسة قبل الإغلاق؟'),L('Save','حفظ'),L('Close without saving','إغلاق بدون حفظ')); if(a===null) return; if(a) await saveStudy()}
   try{ await push()}catch(e){} try{ await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'; HB&&clearInterval(HB)}

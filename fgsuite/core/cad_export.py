@@ -34,13 +34,13 @@ def detector_range_m(project, d) -> float:
 LAYERS = [("FG_FLAME_DETECTOR", 1), ("FG_FLAME_FOV", 1), ("FG_FLAME_RANGE", 11), ("FG_GAS_OPEN_PATH", 6), ("FG_GAS_POINT", 5),
           ("FG_TOXIC", 94), ("FG_LEAK_SOURCES", 30), ("FG_TEXT", 7), ("FG_TEXT_FIRE", 1), ("FG_TEXT_GAS", 5), ("FG_TEXT_TOXIC", 94),
           ("FG_ZONE", 7), ("FG_ZONE_FIRE", 1), ("FG_ZONE_GAS", 5), ("FG_ZONE_TOXIC", 94), ("FG_NULL_ZONE", 8), ("FG_EQUIPMENT", 8),
-          ("FG_DIM", 8), ("FG_BASE_POINT", 3), ("FG_SHEET", 7), ("FG_VIEWPORT", 8)]
+          ("FG_DIM", 8), ("FG_DIM_FIRE", 8), ("FG_DIM_GAS", 8), ("FG_DIM_TOXIC", 8), ("FG_BASE_POINT", 3), ("FG_SHEET", 7), ("FG_VIEWPORT", 8)]
 WEIGHT = {"FG_FLAME_DETECTOR": 35, "FG_GAS_POINT": 35, "FG_TOXIC": 35, "FG_GAS_OPEN_PATH": 35, "FG_ZONE_FIRE": 50, "FG_ZONE_GAS": 50,
           "FG_ZONE_TOXIC": 50, "FG_ZONE": 50, "FG_SHEET": 35}
 HAZ_OF = {"flame": "FIRE", "point_gas": "GAS", "opgd": "GAS", "toxic": "TOXIC"}
-OF_HAZARD = {"fire": ("FG_FLAME_DETECTOR", "FG_FLAME_FOV", "FG_FLAME_RANGE", "FG_TEXT_FIRE", "FG_ZONE_FIRE"),
-             "gas": ("FG_GAS_OPEN_PATH", "FG_GAS_POINT", "FG_TEXT_GAS", "FG_ZONE_GAS"),
-             "toxic": ("FG_TOXIC", "FG_TEXT_TOXIC", "FG_ZONE_TOXIC")}
+OF_HAZARD = {"fire": ("FG_FLAME_DETECTOR", "FG_FLAME_FOV", "FG_FLAME_RANGE", "FG_TEXT_FIRE", "FG_ZONE_FIRE", "FG_DIM_FIRE"),
+             "gas": ("FG_GAS_OPEN_PATH", "FG_GAS_POINT", "FG_TEXT_GAS", "FG_ZONE_GAS", "FG_DIM_GAS"),
+             "toxic": ("FG_TOXIC", "FG_TEXT_TOXIC", "FG_ZONE_TOXIC", "FG_DIM_TOXIC")}
 KINDS = {"fire": ("flame",), "gas": ("point_gas", "opgd"), "toxic": ("toxic",)}
 INSUNITS = {"mm": 4, "cm": 5, "m": 6, "in": 1, "ft": 2}
 SCALES = (20, 25, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 5000, 10000)
@@ -78,10 +78,13 @@ class _Plan:
         xs, ys = [q[0] for q in pts], [q[1] for q in pts]
         self.box = (min(xs), min(ys), max(xs), max(ys))
         w, h = (max(xs) - min(xs)) / self.k * 1000, (max(ys) - min(ys)) / self.k * 1000     # mm in nature
-        self.scale = next((s for s in SCALES if w / s <= VIEW[0] - 60 and h / s <= VIEW[1] - 60), SCALES[-1])
+        self.scale = next((s for s in SCALES if w / s <= VIEW[0] - 40 and h / s <= VIEW[1] - 40), SCALES[-1])
         self.mm = self.scale / 1000 * self.k               # one millimetre on paper, in drawing units
         pad = 20 * self.mm
         self.lab = Labels((self.box[0] - pad, self.box[2] + pad, self.box[1] - pad, self.box[3] + pad), self.mm, steps=(3.5, 7, 12, 20, 30, 42), wide=.85)
+        b = self.P(0, 0)                                   # the text of the base point is there already
+        for i in range(12):
+            self.lab.block(b[0] + (3 + 4 * i) * self.mm, b[1] - 3.5 * self.mm, 2)
         if background:
             self._background()
         self._zones()
@@ -114,7 +117,19 @@ class _Plan:
                 self.poly(pts, "FG_BACKGROUND", close=False)
 
     def _zones(self):
-        names, boxes = {}, set()
+        names, sizes = {}, {}
+        for z in self.p.zones:                             # zones of one hazard: each its own size, or the overall size of many
+            sizes.setdefault(z.hazards, set()).add(tuple(round(v, 2) for v in (z.x0, z.y0, z.x1, z.y1)))
+        for h, boxes in sizes.items():
+            lay = "FG_DIM" if h == "all" else f"FG_DIM_{h.upper()}"
+            if len(boxes) > 4:
+                boxes = {(min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))}
+            done = []
+            for b in sorted(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])):
+                n = sum(1 for q in done if q[0] < b[2] and b[0] < q[2] and q[1] < b[3] and b[1] < q[3])     # only zones over each other step out
+                self._dim((b[0], b[1]), (b[2], b[1]), -(8 + 7 * n), lay)
+                self._dim((b[2], b[1]), (b[2], b[3]), -(8 + 7 * n), lay)
+                done.append(b)
         for z in self.p.zones:
             lay = "FG_ZONE" if z.hazards == "all" else f"FG_ZONE_{z.hazards.upper()}"
             self.rect(z.x0, z.y0, z.x1, z.y1, lay, linetype="DASHED")
@@ -128,24 +143,22 @@ class _Plan:
             self.txt(name, off(2, 7 + 4 * n), h=2.5, lay=lay, rot=r)
             for i in range(int(len(name) * 2.1 / 4) + 1):   # tags stay clear of it
                 self.lab.block(*off(3 + 4 * i, 8 + 4 * n), 2)
-            size = (round(z.x0, 2), round(z.y0, 2), round(z.x1, 2), round(z.y1, 2))
-            if size not in boxes:
-                boxes.add(size)
-                self._dim((z.x0, z.y0), (z.x1, z.y0), -(8 + 7 * (len(boxes) - 1)))
-                self._dim((z.x1, z.y0), (z.x1, z.y1), -(8 + 7 * (len(boxes) - 1)))
         for q in self.p.null_zones:
             self.rect(q.x0, q.y0, q.x1, q.y1, "FG_NULL_ZONE", linetype="DASHDOT")
             c, e = self.P(q.x0, q.y0), self.P(q.x1, q.y1)
             self.m.add_line(c, e, dxfattribs={"layer": "FG_NULL_ZONE", "linetype": "DASHDOT"})
             self.txt(f"NULL-ZONE {q.name}", ((c[0] + e[0]) / 2, (c[1] + e[1]) / 2), h=1.8, lay="FG_NULL_ZONE", align="MIDDLE_CENTER")
 
-    def _dim(self, a, b, off_mm):
+    def _dim(self, a, b, off_mm, lay="FG_DIM"):
         L = math.dist(a, b)
         if L * self.k / self.mm < 12:
             return
         s = {"dimtxt": 2.2 * self.mm, "dimasz": 2.0 * self.mm, "dimexo": 1.5 * self.mm, "dimexe": 1.5 * self.mm, "dimgap": .8 * self.mm,
              "dimtxsty": "FG", "dimclrd": 8, "dimclre": 8, "dimclrt": 7, "dimtad": 1, "dimscale": 1.0, "dimblk": ""}
-        self.m.add_aligned_dim(p1=self.P(*a), p2=self.P(*b), distance=off_mm * self.mm, text=f"{L:.2f} m", override=s, dxfattribs={"layer": "FG_DIM"}).render()
+        self.m.add_aligned_dim(p1=self.P(*a), p2=self.P(*b), distance=off_mm * self.mm, text=f"{L:.2f} m", override=s, dxfattribs={"layer": lay}).render()
+        p, q = self.P(*a), self.P(*b)                       # tags stay clear of the dimension text
+        ux, uy = (q[0] - p[0]) / (L * self.k), (q[1] - p[1]) / (L * self.k)
+        self.lab.block((p[0] + q[0]) / 2 - uy * off_mm * self.mm, (p[1] + q[1]) / 2 + ux * off_mm * self.mm, 7)
 
     def _equipment(self):
         from .occlusion import outline_rings
@@ -177,6 +190,7 @@ class _Plan:
 
     def detectors(self):
         u, spots = self.mm, {}
+        short = len(self.p.detectors) > 100               # the rest is in the schedule
         for d in self.p.detectors:
             self.n[d.kind] += 1
             c = self.P(d.x, d.y)
@@ -206,7 +220,7 @@ class _Plan:
             for d, _c in ds:                               # detectors above each other share one label
                 more = (f" PATH {math.dist((d.x, d.y, d.z), (d.x2, d.y2, d.z2)):.1f} m" if d.kind == "opgd" else
                         f" AZ {d.pan_deg % 360:.0f} TILT {d.tilt_deg:.0f}" if d.kind == "flame" else "")
-                rows.append(f"{d.tag} EL {d.z:+.2f}{more}")
+                rows.append(d.tag if short else f"{d.tag} EL {d.z:+.2f}{more}")
             self.lab.add(*ds[0][1], "\n".join(rows), f"FG_TEXT_{hz}", 1.8)
 
     def _flame(self, d, c, lay):
@@ -244,7 +258,12 @@ class _Plan:
         for lay in self.doc.layouts:                       # dash length on paper, whatever LTSCALE the target drawing has
             for e in lay:
                 if e.dxf.hasattr("linetype") and e.dxf.linetype not in ("CONTINUOUS", "BYLAYER"):
-                    e.dxf.ltscale = 8 * (self.mm if lay.name == "Model" else 1.0)
+                    e.dxf.ltscale = 3.5 * (self.mm if lay.name == "Model" else 1.0)
+        self.doc.header["$PSLTSCALE"] = 0
+        for n in self.doc.layout_names():                   # and the same dash in every viewport
+            lay = self.doc.layouts.get(n)
+            if n != "Model":
+                lay.dxf.layout_flags = lay.dxf.get("layout_flags", 1) & ~1
         self.doc.saveas(path)
         au = ezdxf.readfile(path).audit()
         if au.errors or au.fixes:
@@ -305,6 +324,15 @@ NOTES = ["Dimensions and coordinates are in metres; X, Y from the base point of 
          "Flame detector sectors show the aim only. The effective range for the design fire is on layer FG_FLAME_RANGE (off).",
          "Final positions are confirmed on site: access for testing, vibration, free field of view and free beams.",
          "Read with the F&G mapping study report."]
+
+
+def _once(*parts) -> str:
+    """The names of the project without the ones another name already holds."""
+    out = []
+    for q in parts:
+        if q and not any(q.lower() in o.lower() for o in out):
+            out.append(q)
+    return " - ".join(out)
 
 
 def _wrap(s, n):
@@ -395,7 +423,7 @@ def _strip(pl, lay, no, total, title, hazard, results, status):
             xx += w
         b += 13
         line((x0, b), (X1, b))
-    for name, val, h in (("DRAWING TITLE", title, 4.0), ("PROJECT", " - ".join(dict.fromkeys(q for q in (i.name, i.facility, i.unit) if q)), 3.0), ("CLIENT", i.client or "-", 3.0)):
+    for name, val, h in (("DRAWING TITLE", title, 4.0), ("PROJECT", _once(i.name, i.facility, i.unit), 3.0), ("CLIENT", i.client or "-", 3.0)):
         rows = _wrap(str(val), int((STRIP - 6) / (h * .85))) or ["-"]
         hh = 6 + len(rows[:3]) * h * 1.7
         t(name, x0 + 1.5, b + hh - 3.2, 1.7)

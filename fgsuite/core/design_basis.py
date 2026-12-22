@@ -134,9 +134,22 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     from . import fluids as F
     from .coverage import zone_detectors_for
     need = [h for h in ("gas", "toxic") if zr[h].grade != "N/A"]
-    placed = [d for h in need for d in zone_detectors_for(project, zone, h)]
+    placed = [d for d in project.detectors if d.zone_id == zone.id and d.kind in ("opgd", "point_gas", "toxic")] or \
+             [d for h in need for d in zone_detectors_for(project, zone, h)]
     beams, points = sum(d.kind == "opgd" for d in placed), sum(d.kind == "point_gas" for d in placed)
-    for fp in F.zone_fluids(project, zone) if need else ():
+    fluids = F.zone_fluids(project, zone) if need else []
+    if need == ["toxic"]:                          # the sensor answers to the toxic component, not to the gas that carries it
+        from .placement import mount_height, toxic_gases
+        comp = [q for q in (F.get(project, g) for g in toxic_gases(project, zone) or ["H2S"]) if q]
+        h, why_en, why_ar = mount_height(project, zone, "toxic")
+        for fp in comp:
+            out.append(Decision(f"Gas detector technology ({fp.name})", "Electrochemical / gas-specific toxic point detector",
+                                f"{fp.name} (IDLH {fp.idlh_ppm:g} ppm) is harmful at ppm level, far below what infrared or catalytic heads can measure: "
+                                f"gas-specific point detectors. Mounted at about {h:g} m: {why_en}.",
+                                f"{fp.name} (IDLH {fp.idlh_ppm:g} ppm) ضار بتركيزات ppm، أقل بكتير من اللي كواشف IR أو Catalytic تقيسه: كواشف نقطية مخصصة للغاز. "
+                                f"الارتفاع حوالي {h:g} م: {why_ar}.", "EGPC Annex A.4, 8.2.2.2; ISA B.5.2", zn))
+        fluids = [] if comp else fluids
+    for fp in fluids:
         f, rd = fp.name, fp.rel_density
         cold = fp.buoyancy == "cold"
         place_en = ("Cold vapour of a liquid spill is denser than air at first: detectors low and high." if cold else
@@ -171,6 +184,10 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
             else:
                 why_en = "Open-path IR gives wider coverage along walkways/perimeter. "
                 why_ar = "كاشف المسار المفتوح يعطي تغطية أوسع على الممرات والمحيط. "
+            if beams > 1:
+                why_en += ("Parallel beams closer than 3 m have their transmitters at opposite ends against cross-talk; the least separation "
+                           "given by the manufacturer applies. ")
+                why_ar += "الشعاعات المتوازية الأقرب من 3 م مرسلاتها في طرفين متعاكسين عشان ما تأثرش على بعض، مع الالتزام بأقل مسافة من المصنّع. "
             en = f"{f} (MW {fp.mw:g}, RD {rd:.2f}): IR detectable, fails safe in 100 % v/v (EGPC A.3). " + why_en + place_en
             ar = f"{f} (MW {fp.mw:g}): يُكتشف بالأشعة تحت الحمراء ويعمل في تركيز 100% (EGPC A.3). " + why_ar + place_ar
         else:
@@ -182,7 +199,13 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     from . import zone_rules as ZR
     if zone.hazards in ("gas", "toxic"):
         vr = ZR.gas_vertical(project, zone)
-        if vr.basis != "none":
+        if zone.hazards == "toxic":
+            out.append(Decision("Toxic zone vertical extent", f"{zone.floor_z:g} - {zone.ceiling_z:g} m",
+                                "Toxic mapping protects people: the volume where they walk, work and escape is graded (EGPC 8.2.2.2), about 2.5 m above "
+                                "every walking level. Platforms in regular use need their own zone.",
+                                "خرايط الغاز السام بتحمي الناس: الحجم المتغطي هو مكان المشي والشغل والهروب (EGPC 8.2.2.2)، حوالي 2.5 م فوق كل منسوب مشي. "
+                                "المنصات المستخدمة باستمرار محتاجة منطقة خاصة بيها.", "EGPC 8.2.2.2; ISA B.5.2", zn))
+        elif vr.basis != "none":
             out.append(Decision("Gas zone vertical extent", f"{vr.z0:g} - {vr.z1:g} m (set {zone.floor_z:g} - "
                                 f"{zone.ceiling_z:g} m)", vr.why_en, vr.why_ar, "ISA B.5.2-12; EGPC 8.2.2", zn))
     elif zone.hazards == "fire":

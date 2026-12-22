@@ -44,6 +44,7 @@ class State:
         self.server = None
         self.study = SY.Study(self.workdir)
         self.study.drawing_state = self
+        self.pending = ""
         self.progress = {"pct": 100, "msg": ""}  # of the drawing being opened (read by /api/progress)
         self.export_sig = ""
         self.last_ping = time.time()
@@ -108,7 +109,22 @@ class State:
         return os.path.join(self.workdir, (self.s.name if self.s else "drawing") + "_Detect3D")
 
     # ------------------------------------------------------------------ actions
+    def close_drawing(self, then: str = ""):
+        """Put the drawing away (its session is saved on disk after every change); ``then`` opens when the tool is shown."""
+        self.s, self.graphs, self.last_export, self.export_sig, self.pending = None, {}, None, "", then
+
+    def ready(self):
+        """The open session; the drawing of a study that was just opened is read on the first need."""
+        if self.s is None and self.pending:
+            src, self.pending = self.pending, ""
+            try:
+                self.open(src)
+            except Exception:  # noqa: BLE001 - moved or damaged file: the tool stays empty
+                self.s = None
+        return self.s
+
     def open(self, path: str):
+        self.pending = ""
         self.progress = {"pct": 1, "msg": "starting"}
         try:
             self.s = K.open_drawing(path, lambda pct, msg="": self.progress.update(pct=pct, msg=msg))
@@ -168,7 +184,7 @@ def make_handler(st: State):
             return self.rfile.read(n) if n else b""
 
         def _need(self):
-            if st.s is None:
+            if st.ready() is None:
                 raise ValueError("Open a DXF first.")
             return st.s
 
@@ -190,6 +206,7 @@ def make_handler(st: State):
                 if u.path == "/api/progress":
                     return self._json(st.progress)
                 if u.path == "/api/state":
+                    st.ready()
                     return self._json(st.summary())
                 if u.path == "/api/geometry":
                     return self._json(K.viewer_geometry(self._need(), hidden="all" in q))

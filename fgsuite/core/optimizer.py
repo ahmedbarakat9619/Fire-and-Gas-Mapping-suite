@@ -22,6 +22,9 @@ from .model import Detector, Project, Zone
 
 
 BEAM = "Open path IR (OPGD)"
+BEAM_PITCH = 1.0   # m, least distance of parallel beams at one level; the manufacturer's value goes in d3d_settings["beam_pitch_m"]
+CROSS_TALK = 3.0   # m, neighbours closer than this get their transmitters at opposite ends
+LOW_LAYER = 2.0    # m above the floor where the cold vapour of a spill lies first
 BEAM_COST = 2.5  # an open-path pair is worth it when it does the work of this many point detectors
 BEAM_COST_CONGESTED = 3.5  # between the machines of a congested area steel, scaffolding and people cut beams (ISA B.5.2)
 
@@ -155,28 +158,43 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     used = np.zeros(len(cands), bool)
     at = np.array([(c.x, c.y, c.z) for c in cands], float).reshape(-1, 3)
     # two detectors on one spot are blinded by the same obstruction and are no independent vote
+    pitch = float(project.d3d_settings.get("beam_pitch_m") or BEAM_PITCH)
     apart = min(3.0, max(zone.x1 - zone.x0, zone.y1 - zone.y0) / 6) if hazard == "fire" else 1.0
 
     def close(d):  # one flame detector above the other counts as one spot, gas detectors at two heights do not
-        q = np.array([c.kind == d.kind for c in cands]) & (np.hypot(at[:, 0] - d.x, at[:, 1] - d.y) < apart)
+        near = pitch - .01 if d.kind == "opgd" else apart
+        q = np.array([c.kind == d.kind for c in cands]) & (np.hypot(at[:, 0] - d.x, at[:, 1] - d.y) < near)
         if hazard != "fire":
             q &= np.abs(at[:, 2] - d.z) < apart
             if d.kind == "opgd":
-                q &= np.array([math.hypot(c.x2 - d.x2, c.y2 - d.y2) < apart for c in cands])
+                q &= np.array([math.hypot(c.x2 - d.x2, c.y2 - d.y2) < near for c in cands])
         return q
 
     if len(cands):
         for d in project.detectors:
             used |= close(d)
+    # cold vapour (LNG, ammonia): the layer on the floor reaches the target first, with detectors that hang in it
+    low = np.zeros(n, bool)
+    if hazard != "fire" and any(f.buoyancy == "cold" for f in F.zone_fluids(project, zone)) and zone.ceiling_z - zone.floor_z > LOW_LAYER + 1:
+        low = pts[:, 2] <= zone.floor_z + LOW_LAYER
+    low_c = at[:, 2] <= zone.floor_z + LOW_LAYER if len(cands) else np.zeros(0, bool)
     for step in range(max_new):
         if cov(counts) >= target or len(cands) == 0:
             break
         need = counts < voting_k  # points that still gain from another detector
+        first = bool(low.any()) and float((counts[low] >= voting_k).mean()) < target and bool((low_c & ~used).any())
+        if first:
+            need = need & low
         gains = (masks & need[None, :]).sum(axis=1).astype(float)
         left = voting_k * n * max(target - cov(counts), 0) + 1  # gain that still counts: near the target a point is enough
         gains = np.minimum(gains, left) / cost
         gains[used] = -1
+        if first:
+            gains[~low_c] = -1
         best = int(np.argmax(gains))
+        if first and gains[best] <= 0:
+            low[:] = False                         # nothing more to win on the floor
+            continue
         if gains[best] <= 0:
             break
         used[best] = True
@@ -186,6 +204,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         history.append((len(chosen), cov(counts)))
         if progress:
             progress(60 + int(40 * (step + 1) / max_new))
+    _alternate(chosen, [d for d in project.detectors if d.kind == "opgd"])
     prefix = {"fire": "FD", "gas": "GD", "toxic": "TD"}[hazard]
     existing = {d.tag for d in project.detectors}
     for c in chosen:
@@ -197,6 +216,20 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         c.zone_id = zone.id
         existing.add(c.tag)
     return chosen, history
+
+
+def _alternate(new: list, have: list):
+    """A receiver must not look into the transmitter of the beam beside it: turn every second beam round."""
+    done = list(have)
+    way = lambda d: math.atan2(d.y2 - d.y, d.x2 - d.x)  # noqa: E731
+    for d in sorted((q for q in new if q.kind == "opgd"), key=lambda q: (q.z, q.y + q.x)):
+        near = [q for q in done if abs(q.z - d.z) < 1 and abs(math.sin(way(q) - way(d))) < .05
+                and abs((q.x - d.x) * math.sin(way(d)) - (q.y - d.y) * math.cos(way(d))) < CROSS_TALK]
+        if near:
+            q = min(near, key=lambda q: math.hypot((q.x + q.x2 - d.x - d.x2) / 2, (q.y + q.y2 - d.y - d.y2) / 2))
+            if math.cos(way(q) - way(d)) > 0:
+                d.x, d.y, d.z, d.x2, d.y2, d.z2 = d.x2, d.y2, d.z2, d.x, d.y, d.z
+        done.append(d)
 
 
 AIM_TILTS = (-10.0, -20.0, -30.0, -45.0, -60.0)

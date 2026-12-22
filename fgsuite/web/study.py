@@ -104,7 +104,7 @@ class Study:
         place = {z.id: {hz: {"model": PL.best_model(p, z, hz), **dict(zip(("z", "why_en", "why_ar"), PL.mount_height(p, z, hz)))}
                         for hz in HAZ if z.covers(hz)} for z in p.zones}
         cov = self.known_coverage()
-        return {"gas_alt": {z.id: rank_zone(p, z, not ign)["gas"].grade for z in p.zones if z.covers("gas")}, "place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "d3d_stale": [i for i, x in enumerate(p.d3d_results) if stale(p, x)], "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
+        return {"governs": {k: v for k, v in WF.governing(p, None).items()}, "gas_alt": {z.id: rank_zone(p, z, not ign)["gas"].grade for z in p.zones if z.covers("gas")}, "place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "d3d_stale": [i for i, x in enumerate(p.d3d_results) if stale(p, x)], "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
                 "drawing": link, "method": method, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
 
     def readiness(self, ranking) -> list:
@@ -241,7 +241,24 @@ class Study:
                          "history": [[k, _r(c)] for k, c in hist], "ids": [x.id for x in got],
                          "one": self._alarm_only_count(w, z, hz, r["target"], got) if need == 2 and len(got) >= 8 else None})
         self.progress["auto_layout"] = 100
-        return {"new": [asdict(x) for x in new], "changes": list(changes.values()), "rows": rows}
+        idle = self._idle_existing(w) if any(x.existing for x in w.detectors) else []
+        return {"idle": idle, "new": [asdict(x) for x in new], "changes": list(changes.values()), "rows": rows}
+
+    def _idle_existing(self, w) -> list:
+        """Tags of existing detectors that see (almost) nothing of any graded volume."""
+        from ..core.coverage import build_grid, detector_mask
+        from ..core.occlusion import project_solids
+        from ..core.ranking import rank_zone
+        fam, solids, best = {"fire": ("flame",), "gas": ("point_gas", "opgd"), "toxic": ("toxic",)}, project_solids(w), {}
+        for z in w.zones:
+            for hz, r in rank_zone(w, z).items():
+                mine = [x for x in w.detectors if x.existing and x.kind in fam[hz]] if r.grade != "N/A" else []
+                if mine:
+                    g = build_grid(w, z, None)
+                    pts = g.pts[g.graded]
+                    for x in mine if len(pts) else ():
+                        best[x.tag] = max(best.get(x.tag, 0.0), float(detector_mask(w, z, x, hz, pts, solids).mean()))
+        return sorted(t for t, v in best.items() if v < .01)
 
     def _alarm_only_count(self, w, z, hz, target, got):
         """How many new detectors the same target takes when one detector is enough (1ooN, alarm): shown next to a big 2ooN count."""
@@ -630,6 +647,16 @@ def _safe(s: str) -> str:
 
 
 # ============================================================================ request dispatcher
+def _drawing_of(st: Study, tool):
+    """The drawing tool shows the drawing of this study, or none: never the plan of the study before."""
+    if tool is None:
+        return
+    src = (st.p.d3d_settings.get("drawing") or {}).get("source") or (st.p.cad or {}).get("source") or ""
+    if tool.s is not None and src and os.path.abspath(tool.s.source) == os.path.abspath(src):
+        return
+    tool.close_drawing(src if src and os.path.exists(src) else "")
+
+
 def handle(st: Study, drawing_state, method: str, path: str, d: dict):
     """Returns a JSON-able object. Raises ValueError for user errors."""
     from ..core import detect3d as D3
@@ -647,10 +674,12 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             return st.state()
         if path == "/study/new":
             st.set_project(Project())
+            _drawing_of(st, drawing_state)
             return st.state(with_refs=True)
         if path == "/study/demo":
             from ..core.examples import well_bay_demo
             st.set_project(well_bay_demo(), dirty=True)
+            _drawing_of(st, drawing_state)
             return st.state(with_refs=True)
         if path == "/study/open":
             fp = (d.get("path") or "").strip().strip('"')
@@ -659,6 +688,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                 if not fp:
                     return {"cancelled": True}
             st.set_project(Project.load(fp), fp)
+            _drawing_of(st, drawing_state)
             st.autosave()
             return st.state(with_refs=True)
         if path == "/study/save":
@@ -679,6 +709,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             return {"saved": fp, **st.state()}
         if path == "/study/upload":  # .fgs content from the browser
             st.set_project(Project.from_dict(d["project"]), "", True)
+            _drawing_of(st, drawing_state)
             return st.state(with_refs=True)
         if path == "/study/coverage":
             return st.coverage(d["zone"], d["hazard"], d.get("level"))
@@ -689,7 +720,10 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             return st.auto_layout(d)
         if path == "/study/application":
             from ..core import applications as APP
+            linked = bool(p.d3d_settings.get("drawing") or p.cad)      # a drawing opened just now, for this study, stays
             st.set_project(APP.build(d["key"], d.get("options")), dirty=True)
+            if linked:
+                _drawing_of(st, drawing_state)
             st.autosave()
             return st.state(with_refs=True)
         if path == "/study/optimise":
@@ -823,14 +857,14 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                 native.open_path(out)
             return {"file": out, "result": {k: v for k, v in r.items() if isinstance(v, (int, float, str, bool))}}
         if path == "/study/from_drawing":
-            sess = drawing_state.s if drawing_state is not None else None
+            sess = drawing_state.ready() if drawing_state is not None else None
             n = st.from_drawing(sess, d)
             st.autosave()
             return {"synced": n, **st.state()}
         if path == "/study/drawing_link":
             return st.drawing_link()
         if path == "/study/auto_cad":
-            if drawing_state is None or drawing_state.s is None:
+            if drawing_state is None or drawing_state.ready() is None:
                 raise ValueError("Open the drawing in the Drawing workspace first (it gives the study its DXF, units, "
                                  "window and origin).")
             if not p.cad:

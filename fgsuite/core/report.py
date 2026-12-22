@@ -6,6 +6,7 @@ import os
 import tempfile
 
 from docx import Document
+from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
@@ -35,6 +36,38 @@ def _shade(cell, hex_fill):
     tcPr.append(shd)
 
 
+def _field(par, code: str, shown: str):
+    """A Word field (page number, contents); returns the run."""
+    run = par.add_run()
+    for kind, text in (("begin", None), (None, code), ("separate", None), ("text", shown), ("end", None)):
+        if kind == "text":
+            e = OxmlElement("w:t")
+            e.text = text
+        elif kind is None:
+            e = OxmlElement("w:instrText")
+            e.set(qn("xml:space"), "preserve")
+            e.text = f" {text} "
+        else:
+            e = OxmlElement("w:fldChar")
+            e.set(qn("w:fldCharType"), kind)
+        run._r.append(e)
+    return run
+
+
+def _fill_contents(doc, run):
+    """The headings are listed already; Word adds the page numbers when the field is updated (F9)."""
+    t = run._r.find(qn("w:t"))
+    lines = [("" if p.style.name.endswith("1") else "      ") + p.text for p in doc.paragraphs if p.style.name in ("Heading 1", "Heading 2")]
+    for i, line in enumerate(lines):
+        e = OxmlElement("w:t")
+        e.set(qn("xml:space"), "preserve")
+        e.text = line
+        t.addprevious(e)
+        if i + 1 < len(lines):
+            t.addprevious(OxmlElement("w:br"))
+    run._r.remove(t)
+
+
 def _table(doc, header, rows, widths=None, font=8):
     t = doc.add_table(rows=1, cols=len(header))
     t.style = "Table Grid"
@@ -56,6 +89,23 @@ def _table(doc, header, rows, widths=None, font=8):
             if isinstance(v, str) and v in ("PASS", "FAIL", "MARGINAL"):
                 run.bold = True
                 _shade(cells[i], {"PASS": "C6EFCE", "FAIL": "FFC7CE", "MARGINAL": "FFEB9C"}[v])
+    for i, tr in enumerate(t.rows):                 # rows stay whole, the header comes again on every page
+        pr = tr._tr.get_or_add_trPr()
+        for tag in ("w:cantSplit",) + (("w:tblHeader",) if i == 0 else ()):
+            pr.append(OxmlElement(tag))
+    if not widths:                                  # by content: the longest word fits, the rest by length
+        room = (doc.sections[-1].page_width - doc.sections[-1].left_margin - doc.sections[-1].right_margin) / 360000
+        em = font * .0353 * .56
+        cols = [[str(h)] + [str(r[i]) if i < len(r) and r[i] is not None else "" for r in rows] for i, h in enumerate(header)]
+        low = [max(max((len(w) for w in q.split()), default=1) for q in c) * em + .45 for c in cols]
+        want = [min(max(len(q) for q in c), 60) * em + .45 for c in cols]
+        if sum(low) >= room:
+            widths = [v * room / sum(low) for v in low]
+        else:
+            more = [max(w - v, 0) for w, v in zip(want, low)]
+            f = min((room - sum(low)) / sum(more), 1) if sum(more) else 0
+            widths = [v + f * m for v, m in zip(low, more)]
+            widths = [w * room / sum(widths) for w in widths]
     if widths:
         t.autofit = False
         for i, w in enumerate(widths):
@@ -123,13 +173,25 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     hdr = sec.header.paragraphs[0]
     hdr.text = f"{info.name}  |  Fire & Gas Mapping Study  |  {info.doc_no}  Rev. {info.revision}{'  |  PRELIMINARY' if prelim else ''}"
     hdr.runs[0].font.size = Pt(8)
+    foot = sec.footer.paragraphs[0]
+    foot.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for txt, code in (("Page ", "PAGE"), (" of ", "NUMPAGES")):
+        foot.add_run(txt).font.size = Pt(8)
+        _field(foot, code, "1").font.size = Pt(8)
+
+    def turn(wide):
+        """The next pages lie on their side (long tables) or stand up again."""
+        s = doc.add_section(WD_SECTION.NEW_PAGE)
+        s.orientation = WD_ORIENT.LANDSCAPE if wide else WD_ORIENT.PORTRAIT
+        a, b = sorted((s.page_width, s.page_height))
+        s.page_width, s.page_height = (b, a) if wide else (a, b)
 
     # ------------------------------------------------------------------ cover
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = p.add_run("\n\nFIRE AND GAS DETECTION MAPPING STUDY\n")
     r.bold, r.font.size, r.font.color.rgb = True, Pt(22), NAVY
-    r = p.add_run(f"{info.name}\n{info.facility}  {('- ' + info.unit) if info.unit else ''}\n\n")
+    r = p.add_run(f"{info.name}\n" + " - ".join(q for q in dict.fromkeys((info.facility, info.unit)) if q and q.lower() not in info.name.lower()) + "\n\n")
     r.font.size = Pt(14)
     r = p.add_run("Performed in accordance with EGPC-PSM-GL-017 and ISA-TR84.00.07-2018\n\n")
     r.italic = True
@@ -151,6 +213,10 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         (info.revision, _dt.date.today().isoformat(), "Preliminary, for review" if prelim else "For approval", info.prepared_by, info.checked_by, info.approved_by)],
         widths=[1.5, 2.6, 5.4, 2.5, 2.5, 2.5], font=8)
     doc.add_page_break()
+    toc = doc.add_paragraph()
+    toc.add_run("Contents").bold = True
+    toc = _field(doc.add_paragraph(), 'TOC \\o "1-2" \\h \\z \\u', "")
+    doc.add_page_break()
 
     # ------------------------------------------------------------------ 1 summary
     H1("Summary, Conclusions and Recommendations")
@@ -170,7 +236,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                       else "No fire and gas detection is required for the risk defined in this study.", style="List Bullet")
     src3 = sum(1 for q in rows_ if q[4] == "Detect3D")
     if rows_:
-        doc.add_paragraph(f"{src3} of {len(rows_)} results come from Detect3D; the others are the preliminary calculation of this suite."
+        doc.add_paragraph(("All coverage figures come from Detect3D." if src3 == len(rows_) else
+                           f"{src3} of {len(rows_)} coverage figures come from Detect3D; the rest are the preliminary calculation of this suite.")
                           if src3 else "All coverage figures are the preliminary calculation of this suite; no Detect3D result has been entered.", style="List Bullet")
     if any(r_.grade == "A*" for q in ranks.values() for r_ in q.values()):
         doc.add_paragraph("At least one hazard is grade A*: detection alone may not be sufficient, a quantitative risk assessment or additional prevention "
@@ -335,6 +402,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
            widths=[1.8, 3, 3, 7.2, 2.5], font=7)
 
     # ------------------------------------------------------------------ 8 detectors
+    turn(True)
     H1("Detector Schedule and Layout (EGPC §9.2 items 7-8)")
     doc.add_paragraph("Coordinates are in metres in the frame of the study. Azimuth is given in both conventions: counter-clockwise from East (Detect3D before "
                       "2.60, AutoCAD) / clockwise from North (Detect3D 2.60 and later). Tilt is negative below the horizontal.")
@@ -345,7 +413,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                   f"receiver at ({d.x2:.1f}, {d.y2:.1f}, {d.z2:.1f})" if d.kind == "opgd" else "-")
         rows.append((d.tag, R.DETECTOR_SYMBOL.get(d.kind, ""), d.model, z.name if z else "-", f"{d.x:.2f}", f"{d.y:.2f}", f"{d.z:.2f}", orient,
                      set_points(project, d), duty(project, d), ("Existing" if d.existing else "New") + (f". {d.comments}" if d.comments else "")))
-    _table(doc, ["Tag", "Symbol", "Model", "Zone", "X", "Y", "Elev.", "Azimuth E / N (deg), tilt", "Set points low / high", "Duty", "Status"], rows, font=6.5)
+    _table(doc, ["Tag", "Symbol", "Model", "Zone", "X", "Y", "Elev.", "Azimuth E / N (deg), tilt", "Set points low / high", "Duty", "Status"], rows, font=7)
+    turn(False)
     counts = {}
     for d in project.detectors:
         counts[d.kind] = counts.get(d.kind, 0) + 1
@@ -501,6 +570,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     H1("References")
     for i, ref in enumerate(R.REFERENCES, 1):
         doc.add_paragraph(f"[{i}] {ref}")
+    _fill_contents(doc, toc)
     doc.save(path)
     if progress:
         progress(100)

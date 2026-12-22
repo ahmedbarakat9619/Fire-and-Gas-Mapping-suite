@@ -11,7 +11,7 @@ from .model import Detect3DResult, Project, Zone
 
 
 def _r(v):
-    return round(float(v), 2) + 0.0
+    return None if v is None else round(float(v), 2) + 0.0      # 25 from the browser and 25.0 from Python are one value
 
 
 def fingerprint(p: Project, z: Zone, hazard: str) -> str:
@@ -21,13 +21,13 @@ def fingerprint(p: Project, z: Zone, hazard: str) -> str:
     dets = []
     for d in zone_detectors_for(p, z, hazard):
         aim = (d.pan_deg % 360, d.tilt_deg, d.range_m, d.hfov, d.vfov) if d.kind == "flame" else (d.x2, d.y2, d.z2) if d.kind == "opgd" else ()
-        dets.append([d.kind, *[_r(v) for v in (d.x, d.y, d.z, *aim)], d.alarm_low, d.alarm_high])
+        dets.append([d.kind, *[_r(v) for v in (d.x, d.y, d.z, *aim, d.alarm_low, d.alarm_high)]])
     box = [_r(v) for v in (z.x0, z.y0, z.x1, z.y1, z.floor_z, z.ceiling_z)]
     nulls = sorted([_r(v) for v in (n.x0, n.y0, n.z0, n.x1, n.y1, n.z1)] for n in p.zone_null_zones(z.id))
     eqs = [] if z.graded_mode == "zone" else sorted([_r(v) for v in (e.x, e.y, e.elevation, e.length, e.width, e.height)] for e in p.zone_equipment(z.id))
-    limits = {"fire": [], "gas": [ph.opgd_alarm_lelm, ph.opgd_action_lelm], "toxic": []}[hazard]
+    limits = {"fire": [], "gas": [_r(ph.opgd_alarm_lelm), _r(ph.opgd_action_lelm)], "toxic": []}[hazard]
     solids = [[type(s).__name__, *[_r(v) for v in (*s.lo, *s.hi)]] for s in project_solids(p).items]
-    blob = [box, nulls, z.graded_mode, eqs, ph.graded_buffer_m, _r(size), limits, sorted(dets, key=str), sorted(solids, key=str)]
+    blob = [box, nulls, z.graded_mode, eqs, _r(ph.graded_buffer_m), _r(size), limits, sorted(dets, key=str), sorted(solids, key=str)]
     return hashlib.sha1(json.dumps(blob).encode()).hexdigest()[:16]
 
 

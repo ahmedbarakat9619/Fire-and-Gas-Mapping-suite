@@ -410,6 +410,7 @@ class ImportSummary:
     rows: dict = field(default_factory=dict)  # Detect3D zone, fire | gas -> every row of it
     targets: list = field(default_factory=list)  # TargetResult
     warnings: list = field(default_factory=list)
+    moved: list = field(default_factory=list)     # detectors of the study that stand or look elsewhere in the files
 
 
 def scan(paths: list, project: Project) -> ImportSummary:
@@ -479,6 +480,26 @@ def to_study_frame(project: Project, dets: list):
             d.pan_deg = round(t.inv_pan(d.pan_deg), 3)
 
 
+def layout_differences(project: Project, dets: list, tol_m: float = 0.1, tol_deg: float = 2.0) -> list[str]:
+    """Detectors of the same name that stand or look elsewhere in Detect3D."""
+    mine, out = {d.tag: d for d in project.detectors if d.tag}, []
+    turn = lambda a, b: abs((a - b + 180) % 360 - 180)  # noqa: E731
+    for d in dets:
+        o = mine.get(d.tag)
+        if o is None:
+            continue
+        far = max(abs(d.x - o.x), abs(d.y - o.y), abs(d.z - o.z))
+        if d.kind == o.kind == "opgd":
+            a = max(far, abs(d.x2 - o.x2), abs(d.y2 - o.y2), abs(d.z2 - o.z2))
+            b = max(abs(d.x - o.x2), abs(d.y - o.y2), abs(d.z - o.z2), abs(d.x2 - o.x), abs(d.y2 - o.y), abs(d.z2 - o.z))
+            far = min(a, b)                        # transmitter and receiver may be swapped
+        if far > tol_m:
+            out.append(f"{d.tag} at {d.x:g}, {d.y:g}, {d.z:g} (study {o.x:g}, {o.y:g}, {o.z:g})")
+        elif d.kind == o.kind == "flame" and max(turn(d.pan_deg, o.pan_deg), abs(d.tilt_deg - o.tilt_deg)) > tol_deg:
+            out.append(f"{d.tag} aims {d.pan_deg % 360:g} / {d.tilt_deg:g} deg (study {o.pan_deg % 360:g} / {o.tilt_deg:g})")
+    return out
+
+
 def _detector_warnings(s: ImportSummary, project: Project):
     names = [d.tag for d in s.detectors]
     dup = sorted({n for n in names if names.count(n) > 1})
@@ -494,6 +515,10 @@ def _detector_warnings(s: ImportSummary, project: Project):
         gone = [d.tag for d in project.detectors if d.kind in fams and d.tag not in set(names)]
         if gone:
             s.warnings.append("Study detectors not found in the exports: " + ", ".join(gone))
+    s.moved = layout_differences(project, s.detectors)
+    if s.moved:
+        s.warnings.append("The layout in Detect3D is not the layout of the study: " + "; ".join(s.moved[:6]) + (f" (+{len(s.moved) - 6})" if len(s.moved) > 6 else "")
+                          + ". The coverage belongs to the Detect3D positions: import the layout too, or correct Detect3D and run it again.")
     kinds = {}
     for d in s.detectors:
         kinds[d.kind] = kinds.get(d.kind, 0) + 1
@@ -541,7 +566,13 @@ def apply(project: Project, s: ImportSummary, zone_choice: dict | None = None, l
         if not zid:
             continue
         zrows = s.rows.get((row.zone, "gas" if row.hazard == "toxic" else row.hazard)) or [row]
-        counts["coverage"] += store(project, [coverage_to_result(row_for(project, zrows, zid, hz), zid, src, s.version)])
+        res = coverage_to_result(row_for(project, zrows, zid, hz), zid, src, s.version)
+        counts["coverage"] += store(project, [res])
+        if layout_mode == "skip" and s.detectors:   # calculated with other positions than those of the study: kept, but not as a current result
+            fam = {"fire": ("flame",), "toxic": ("toxic",)}.get(res.hazard, ("point_gas", "opgd"))
+            if layout_differences(project, [d for d in s.detectors if d.kind in fam]):
+                res.sig = "other-layout"
+                counts["other_layout"] = counts.get("other_layout", 0) + 1
     # targets (replace same family)
     if s.targets:
         fams = {t.family for t in s.targets}
