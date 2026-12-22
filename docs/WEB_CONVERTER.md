@@ -77,6 +77,43 @@
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
 
+### الجديد في الإصدار 6.3: واجهة الاستوديو
+
+**العرض:** `2D Plan` و`Split` و`3D Orbit` و`Elevation` من الشريط العلوي. الماوس على عنصر في أي مكان (المسقط، الـ3D، الشجرة، الجدول) ينوّره في الباقي. كليك على صف في الجدول يحدد العنصر ويقرّب عليه في الـ2D والـ3D.
+
+**القطاع:** في `Elevation` اختار الاتجاه S / N / E / W، وعلّم Section، واسحب الخط الأحمر في المسقط.
+
+**شريحة الارتفاع (Z slice):** زر `Z` تحت المسقط. اللي بره الشريحة بيختفي ومابيتحددش، وده بيسهّل الشغل تحت الـ decks.
+
+**مكعب الاتجاهات** في الـ3D: كليك على وش أو ركن. وتحته Perspective / Parallel. وطريقة العرض: Shaded + edges أو Wireframe أو X-Ray أو لون حسب حجب الرؤية.
+
+**الشمال:** Layers، وModel (شجرة بالفئة أو الدور أو المنطقة، واسحب العنصر لفئة أو دور تاني)، وProposals (نسبة الثقة، قبول ورفض فردي أو جماعي، والمرفوض يرجع)، وDoctor (المشاكل أول بأول مع إصلاح بكليك).
+
+**اليمين:** Properties وBox Pt وF&G وPresets وSetup. لو حددت كذا عنصر، القيم المختلفة بتظهر Mixed، واللي تكتبه بيتطبق عليهم كلهم.
+
+**الجداول تحت:** CAD Creation، Box Point 1/2 (بيتعدل من الجدول)، Piping & Valves، Leak Sources، Proposals، Activity log. فيهم بحث، وترتيب بكليك على العنوان، وإخفاء أعمدة، ونسخ لـ Excel.
+
+**الثيمات:** Dark CAD وLight Paper وBlueprint. لون خطوط الـ DXF بيتظبط لوحده عشان يبان على الخلفية.
+
+**التقسيمات:** Digitize 2D وSplit 2D/3D وModel 3D وLeak Audit وCompact (1366×768). بتتحفظ لوحدها، وReset the layout يرجّعها.
+
+**أوامر AutoCAD:** اكتب الاختصار وأنت واقف على الرسمة:
+
+| اكتب | الأمر | اكتب | الأمر |
+|---|---|---|---|
+| `L` `PL` | خط | `M` `CO` | تحريك / نسخ |
+| `REC` | مستطيل | `RO` `MI` `SC` | لف / عكس / تكبير |
+| `C` `A` | دايرة / قوس | `J` | ضم |
+| `TR` `EX` | Trim / Extend | `F` + Enter (أو `FI`) | Fillet |
+| `O` | Offset | `CH` | Chamfer |
+| `TRACE` `TP` | تتبع مساحة / ماسورة | `BP` | صندوق بنقطتين |
+| `Z E` | عرض الكل | `U` `REDO` | تراجع / إعادة |
+| `E` + Enter | مسح المحدد | | |
+
+الاختصارات مابتشتغلش وأنت بتكتب في خانة. **اللي اتغير عن 6.2:** `O` بقى Offset (اللف بقى `RO`)، و`U` بقى تراجع (الـ Fillet بقى `F` ثم Enter). `F` لوحدها لسه بتعرض الكل.
+
+**من غير شبابيك منبثقة:** الأسئلة والتحذيرات كروت في الركن وفيها زرار الحل.
+
 ### الجديد في الإصدار 6.2: مكتبة العناصر
 
 **التبويب Library:** ابحث بالعربي أو الإنجليزي، اختار العنصر، اكتب مقاساته، وشوف شكله على الرسمة قبل ما تكليك. فيه عناصر بنقطة، وعناصر بكليكتين (طرفين المحور)، وعناصر على خط (حوائط، أسوار، مواسير)، وعناصر بمساحة (أرضيات، حفر، مناطق). `R` يلف 90° و`Shift+R` يلف 15°.
@@ -212,6 +249,20 @@
 `python -m fgsuite.web` (or `FG_Mapping_Suite.exe --web`) starts a local web tool (127.0.0.1 only, standard library
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
+
+### New in v6.3: the studio interface
+
+- **Views:** 2D Plan, Split, 3D Orbit and Elevation. Hover and selection are shared by the plan, 3D, model tree and tables; a click on a row zooms to the item in both views.
+- **Section and Z slice:** in Elevation choose the side, tick Section and drag the red line in the plan. `Z` under the plan shows one height range only; what is outside cannot be picked.
+- **3D:** view cube, perspective / parallel, and four display modes (shaded, wireframe, X-ray, colour by occlusion).
+- **Left panel:** Layers, Model tree (by category, deck or zone; drag to reassign), Proposals (confidence, single or batch accept / reject, restore), Doctor (live findings with one-click fixes).
+- **Right panel:** Properties, Box Pt, F&G, Presets, Setup. Different values of a multiple selection are shown as *Mixed*; a typed value goes to all.
+- **Tables:** CAD Creation, Box Point 1/2 (editable), Piping & Valves, Leak Sources, Proposals, Activity log; search, sort, hidden columns, copy as TSV / CSV.
+- **Themes:** Dark CAD, Light Paper, Blueprint. Drawing colours are adjusted so that every line stands out.
+- **Layouts:** Digitize 2D, Split 2D/3D, Model 3D, Leak Audit, Compact (1366×768). Kept between sessions; "Reset the layout" restores one.
+- **AutoCAD aliases**, typed over the drawing: `L PL REC C A TR EX O M CO RO MI SC J FI CH TRACE TP BP Z E U REDO`, and `F` or `E` followed by Enter (fillet, erase). They are ignored in input boxes.
+- **Changed keys:** `O` is offset (rotate is `RO`), `U` is undo (fillet is `F` + Enter). `F` alone still zooms to everything.
+- Questions and warnings are cards with action buttons, not browser dialogs.
 
 ### New in v6.2: the asset library
 

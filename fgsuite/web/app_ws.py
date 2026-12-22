@@ -325,7 +325,7 @@ WSX.d3d={build(el){ const S=P.d3d_settings;
    onDelete:s=>{P.d3d_results=P.d3d_results.filter((r,i)=>!s.has(String(i)))}})},
  update(){ this.T&&this.T.render()}};
 async function d3dExport(what){ await push(); try{ const j=await api('/study/d3d/export',{what}); if($('d3_out')) $('d3_out').innerHTML=fileLink(j.file); toast(L('Written: ','اتكتب: ')+j.file,'ok')}catch(e){} }
-async function d3dScan(){ let paths=[]; if(!REF.native_dialogs){ const p=prompt(L('Full paths of the Detect3D export files (separate with ;)','المسارات الكاملة لملفات Detect3D (افصل بـ ;)')); if(!p) return; paths=p.split(';').map(s=>s.trim().replace(/^"|"$/g,'')).filter(Boolean)}
+async function d3dScan(){ let paths=[]; if(!REF.native_dialogs){ const p=await ask(L('Full paths of the Detect3D export files (separate with ;)','المسارات الكاملة لملفات Detect3D (افصل بـ ;)'),L('OK','موافق'),L('Cancel','إلغاء'),''); if(!p) return; paths=p.split(';').map(s=>s.trim().replace(/^"|"$/g,'')).filter(Boolean)}
   let s; try{ s=await api('/study/d3d/scan',{paths})}catch(e){return} if(s.cancelled) return;
   const zrows=[]; const seen=new Set(); for(const c of s.coverage){ const k=c.row.hazard+'|'+c.row.zone; if(seen.has(k)) continue; seen.add(k); zrows.push(c)}
   const html=`<p><b>${esc(s.project_name||'')}</b> · Detect3D ${esc(s.version)} · ${L('azimuth','الزاوية')}: ${esc(s.azimuth)}</p><p class="hint ltr">${s.files.map(esc).join('<br>')}</p>
@@ -387,7 +387,7 @@ WSX.report={build(el){ el.innerHTML=`<h1>${L('Report','التقرير')}</h1><p 
  derived(){this.update()}};
 async function reportWord(){ await push(); try{ const j=await api('/study/report/word',{maps:$('rp_maps')?$('rp_maps').checked:true,images:$('rp_imgs')?$('rp_imgs').checked:true,open:$('rp_open')?$('rp_open').checked:false}); if($('rp_out')) $('rp_out').innerHTML=fileLink(j.file); toast(L('Report written','التقرير اتكتب'),'ok')}catch(e){} }
 async function reportReg(){ await push(); try{ const j=await api('/study/report/register',{open:$('rp_open')?$('rp_open').checked:false}); if($('rp_out')) $('rp_out').innerHTML=fileLink(j.file); toast(L('Register written','السجل اتكتب'),'ok')}catch(e){} }
-async function tplPick(){ await push(); let path=''; if(!REF.native_dialogs){ path=prompt(L('Full path of the company .docx template','المسار الكامل لقالب الشركة .docx'))||''; if(!path) return}
+async function tplPick(){ await push(); let path=''; if(!REF.native_dialogs){ path=await ask(L('Full path of the company .docx template','المسار الكامل لقالب الشركة .docx'),L('OK','موافق'),L('Cancel','إلغاء'),'')||''; if(!path) return}
   try{ const j=await api('/study/report/template/inspect',{path}); if(j.cancelled) return; mark(); setStudy(j); render();
    const m=j.template.mapping||[]; $('rp_tm').innerHTML=`<div class="hint">${L('Detected fields','الحقول المكتشفة')}:</div>`+m.map(r=>`<div class="hint ltr">${esc(r[0])} → ${esc(r[1])}</div>`).join('')}catch(e){} }
 async function tplBuild(){ await push(); try{ const j=await api('/study/report/template/build',{open:$('rp_open')?$('rp_open').checked:false,images:true}); if($('rp_out')) $('rp_out').innerHTML=fileLink(j.file); toast(L('Report written in the template','التقرير اتكتب في القالب'),'ok')}catch(e){} }

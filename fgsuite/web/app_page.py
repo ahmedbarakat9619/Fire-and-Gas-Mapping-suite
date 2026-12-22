@@ -107,6 +107,7 @@ table.t td.ro{color:var(--mute);padding:4px 8px}table.t td.c{text-align:center}
 #pal .it.on{background:var(--pri-s)}#pal .it small{color:var(--mute);margin-inline-start:auto}
 #toasts{position:fixed;bottom:16px;inset-inline-end:16px;display:flex;flex-direction:column;gap:8px;z-index:60}
 .toast{background:#18212b;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:480px;white-space:pre-wrap;animation:tin .18s ease-out}
+.toast.ask{border:1px solid #4dabf7;min-width:280px}.toast.ask input{width:100%;margin-top:8px}.askb{display:flex;gap:8px;margin-top:10px}
 .toast.err{background:#c92a2a}.toast.ok{background:#2b8a3e}
 @keyframes tin{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
 kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font:11px Consolas,monospace;background:var(--panel2);color:var(--mute)}

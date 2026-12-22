@@ -158,7 +158,7 @@ a{color:var(--acc)}
 #chips{flex-wrap:wrap;overflow:visible!important}#chips .chip{padding:1px 6px;font-size:11px}.pills{display:flex;gap:4px;flex-wrap:wrap}.pills button{padding:2px 8px;border-radius:12px;font-size:11.5px}
 .cf{display:inline-block;min-width:34px;text-align:center;border-radius:9px;padding:0 5px;font-size:10.5px;font-weight:700;background:var(--raised)}.cf.h{color:var(--ok)}.cf.m{color:var(--warn)}.cf.l{color:var(--bad)}.pr{padding:6px 9px;border-bottom:1px solid var(--line);font-size:12px;cursor:pointer}.pr:hover{background:var(--panel2)}.pr.sel{background:var(--hi)}.pr .l1{display:flex;align-items:center;gap:6px}.pr .l1 b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pr small{color:var(--mute);display:block}.pr .pa{display:flex;gap:4px;margin-top:4px}.pr .pa button{padding:1px 8px;font-size:11.5px}
 input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{user-select:text;font:11.5px Consolas,monospace}.bxt th{position:static}
-.ly select{width:78px;font-size:11px;padding:1px 2px}.ly .ib svg.i{width:13px;height:13px}
+.ly .ib:not(.on):not([data-la=eye]){display:none}.ly:hover .ib{display:inline-flex!important}.ly .z{min-width:0}.ly select{width:74px;font-size:11px;padding:1px 2px}.ly .ib svg.i{width:13px;height:13px}
 /* ---- drawer ---- */
 .tabs button{flex:none}.tabs input[type=text]{flex:0 1 150px;min-width:60px;width:150px;height:24px;align-self:center}#ctxsel{display:none}.idle #lstack{display:none!important}.tabs .ib{align-self:center;font-size:12px}#th th[data-s]{cursor:pointer}#th th[data-s]:hover{color:var(--ink)}#bottom .lv{font-size:11px;font-weight:700}
 /* ---- overlays ---- */

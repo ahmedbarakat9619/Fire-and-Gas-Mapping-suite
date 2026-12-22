@@ -44,19 +44,24 @@ async function push(){ clearTimeout(saveT); const body={project:P}; try{ const j
 function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); P=JSON.parse(UNDO.pop()); commit({now:true}); render()}
 function redo(){ if(!REDO.length) return; UNDO.push(snap()); P=JSON.parse(REDO.pop()); commit({now:true}); render()}
 
+// ---------------------------------------------------------------- questions: a card in the corner, the page stays usable
+let ASK=null; function ask(text,yes,no,input){ if(ASK) ASK(null); return new Promise(res=>{ const e=document.createElement('div'); e.className='toast ask'; e.setAttribute('role','alertdialog'); const t=document.createElement('div'); t.textContent=text; e.appendChild(t); let i=null; if(input!==undefined){ i=document.createElement('input'); i.type='text'; i.dir='ltr'; i.value=input; e.appendChild(i)}
+  const r=document.createElement('div'); r.className='askb'; const done=v=>{ ASK=null; e.remove(); document.removeEventListener('keydown',key,true); res(v)}, key=q=>{ if(q.key==='Escape'){ q.preventDefault(); q.stopPropagation(); done(null)} if(q.key==='Enter'&&i&&document.activeElement===i){ q.preventDefault(); done(i.value.trim())} }; ASK=done;
+  for(const [n,v] of [[yes,1],[no,0]]){ const b=document.createElement('button'); b.className='btn sm'+(v?' pri':''); b.textContent=n; b.onclick=()=>done(i?(v?i.value.trim():null):!!v); r.appendChild(b)} e.appendChild(r); $('toasts').appendChild(e); document.addEventListener('keydown',key,true); (i||r.firstChild).focus()})}
+
 // ---------------------------------------------------------------- files
-async function newStudy(){ if(DIRTY&&!confirm(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/new',{})); go('project'); toast(L('New study','دراسة جديدة'))}
-async function demoStudy(){ if(DIRTY&&!confirm(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/demo',{})); render(); toast(L('Demo study loaded','تم تحميل مثال'))}
-async function openStudy(){ if(DIRTY&&!confirm(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'))) return;
+async function newStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/new',{})); go('project'); toast(L('New study','دراسة جديدة'))}
+async function demoStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return; UNDO=[];REDO=[]; setStudy(await api('/study/demo',{})); render(); toast(L('Demo study loaded','تم تحميل مثال'))}
+async function openStudy(){ if(DIRTY&&!await ask(L('Discard the unsaved changes?','تجاهل التعديلات غير المحفوظة؟'),L('Discard','تجاهل'),L('Keep','رجوع'))) return;
   if(REF.native_dialogs){ const j=await api('/study/open',{}); if(j.cancelled) return; UNDO=[];REDO=[]; setStudy(j); render(); return toast(L('Opened ','تم فتح ')+PATH,'ok')}
   $('fileup').click()}
 $('fileup').addEventListener('change',async e=>{ const f=e.target.files[0]; if(!f) return; const txt=await f.text(); e.target.value='';
   try{ const pj=JSON.parse(txt); UNDO=[];REDO=[]; setStudy(await api('/study/upload',{project:pj})); render(); toast(L('Opened ','تم فتح ')+f.name,'ok')}catch(err){toast(L('Not a study file','الملف ليس ملف دراسة'),'err')}});
 async function saveStudy(as){ await push(); const j=await api('/study/save',{as:!!as}); if(j.cancelled) return; setStudy(j); toast(L('Saved: ','تم الحفظ: ')+j.saved,'ok')}
-async function quitApp(){ if(DIRTY&&confirm(L('Save the study before closing?','حفظ الدراسة قبل الإغلاق؟'))) await saveStudy();
+async function quitApp(){ if(DIRTY){ const a=await ask(L('Save the study before closing?','حفظ الدراسة قبل الإغلاق؟'),L('Save','حفظ'),L('Close without saving','إغلاق بدون حفظ')); if(a===null) return; if(a) await saveStudy()}
   try{ await push()}catch(e){} try{ await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'; HB&&clearInterval(HB)}
 window.addEventListener('beforeunload',e=>{ if(DIRTY){e.preventDefault();e.returnValue=''} });
-async function pick(kind,title,filters,initial){ const j=await api('/study/pick',{kind,title,filters,initial}); if(!j.native){ return prompt(title+L(' (full path)',' (المسار كامل)'),initial||'')||''} return j.path||''}
+async function pick(kind,title,filters,initial){ const j=await api('/study/pick',{kind,title,filters,initial}); if(!j.native){ return await ask(title+L(' (full path)',' (المسار كامل)'),L('OK','موافق'),L('Cancel','إلغاء'),initial||'')||''} return j.path||''}
 function fileLink(f){ return `<div class="row" style="margin:4px 0"><span class="ltr hint" style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(f)}</span><button class="btn sm" onclick="openFile('${encodeURIComponent(f)}')">${L('Open','فتح')}</button><a class="btn sm" href="/api/file?path=${encodeURIComponent(f)}" download>${L('Download','تنزيل')}</a></div>`}
 async function openFile(f){ const j=await api('/study/open_path',{path:decodeURIComponent(f)}); if(!j.opened) window.open('/api/file?path='+f,'_blank')}
 

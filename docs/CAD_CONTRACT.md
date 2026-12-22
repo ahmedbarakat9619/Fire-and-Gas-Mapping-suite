@@ -1,4 +1,4 @@
-# Contract of the CAD engine (v6.2)
+# Contract of the CAD engine (v6.3)
 
 What an asset library, a Detect3D exporter or a new Studio UI can rely on. Nothing here needs a change of the engine.
 
@@ -102,6 +102,17 @@ winding, stray_z, orphan, hole_outside, crossing`, plus the file report of the i
 | `FG.core` | pure geometry (`geo`), numbers (`num`), `PathDraft`, `CommandStack`, `ToolMachine`; runs in node too |
 | `FG.on(event, fn)` | `tool {from, to, tool}`, `history {type, label}`, `selection {items, lines}`, `model {items}`, `command {label, items, removed}`, `bridges {n}` |
 
+### Interface modules (order of loading: ..., `JS_WS`, `JS_VIEW`, `JS_SHELL`)
+
+| Module | Holds |
+|---|---|
+| `page_view.py` | drawing layers (`draw()` all, `drawTop()` overlay only), cached DXF picture, `setHover(id, from)`, `ping(x, y, z)`, `hid(item)`, display modes `setDisp`, camera `camPreset`, section `secTo`, Z slice `zsSet` |
+| `page_shell.py` | tool rail `RG` / `railAdd(group, name)`, panels `sideTab(name)`, tree, proposals, tables `openTab(name)`, layouts `layout(name)`, `notify(text, {kind, actions})`, `askBar(text, ok)` (a promise), aliases `ALIAS` |
+
+`FG.registerTool` with `group` puts the button in the rail group whose title starts with that word (Trace, Draw, Structures,
+Equipment, Piping, Modify, Leak, Measure). A new alias is one entry in `ALIAS`: `XY: ['tool', 'Label']` or `XY: [function, 'Label']`.
+Extra routes: `GET /api/box` (all Box Point rows, item id first) and `POST /api/select {how: "run", ids}` (connected run).
+
 ## 6. Tolerances (`fgsuite.core.tolerances`)
 
 `WORLD` in metres (snap 0.01, gap 0.05, gap_search 1.0, curve 0.002, simplify 0.005, ...), `SCREEN` in CSS pixels (pick 8, snap 12,
@@ -112,10 +123,10 @@ grab 9, close 10, polar 9, track 7, click 4), `LIMITS` for time and size guards.
 | Key | Command | Key | Command |
 |---|---|---|---|
 | `V` | select | `X` / `Shift+X` | trim / extend |
-| `P` `W` `E` | pick inside, walk edge, closed entity | `U` / `Shift+U` | fillet / chamfer |
-| `L` `A` | polyline, arc | `Y` | offset |
+| `P` `W` `E` | pick inside, walk edge, closed entity | `U` / `Shift+U` | undo / chamfer |
+| `L` `A` | polyline, arc | `O` or `Y` | offset |
 | `G` `R` `C` `B` `H` | polygon, rectangle, circle, wall, drum | `J` | join / merge |
 | `T` `Q` `K` | trace pipe, pipe route, centre line | `M` / `Shift+C` | move / copy |
-| `Tab` | next item under the cursor / next number box | `O` / `Shift+M` | rotate / mirror |
+| `Tab` | next item under the cursor / next number box | `Shift+M` | mirror |
 | `Esc` | cancel the step, then leave the tool | `Ctrl+K` / `?` | all commands / all keys |
 | `F3` `F8` `F9` `F10` | snap, ortho, grid, polar | `Ctrl+Z` / `Ctrl+Y` | undo / redo |
