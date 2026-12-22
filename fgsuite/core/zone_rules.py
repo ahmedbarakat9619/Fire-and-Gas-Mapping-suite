@@ -40,6 +40,13 @@ def _source_heights(project: Project, zone: Zone) -> list[float]:
 
 
 def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGIN) -> VerticalRule:
+    if zone.hazards == "toxic":                    # people, not the cloud: where they walk, work and escape
+        top = round(zone.floor_z + 2.5, 3)
+        return VerticalRule(zone.floor_z, top, "people",
+                            f"Toxic gas is mapped where people walk, work and escape: {zone.floor_z:g} m to {top:g} m. Platforms in regular "
+                            "use need their own zone (EGPC 8.2.2.2).",
+                            f"الغاز السام بيتحسب مكان ما الناس بتمشي وتشتغل وتهرب: من {zone.floor_z:g} م لـ {top:g} م. المنصات المستخدمة باستمرار "
+                            "محتاجة منطقة خاصة بيها (EGPC 8.2.2.2).")
     fl = [f for f in F.zone_fluids(project, zone)]
     hs = _source_heights(project, zone)
     if not fl or not hs:

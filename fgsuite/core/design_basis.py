@@ -200,11 +200,7 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     if zone.hazards in ("gas", "toxic"):
         vr = ZR.gas_vertical(project, zone)
         if zone.hazards == "toxic":
-            out.append(Decision("Toxic zone vertical extent", f"{zone.floor_z:g} - {zone.ceiling_z:g} m",
-                                "Toxic mapping protects people: the volume where they walk, work and escape is graded (EGPC 8.2.2.2), about 2.5 m above "
-                                "every walking level. Platforms in regular use need their own zone.",
-                                "خرايط الغاز السام بتحمي الناس: الحجم المتغطي هو مكان المشي والشغل والهروب (EGPC 8.2.2.2)، حوالي 2.5 م فوق كل منسوب مشي. "
-                                "المنصات المستخدمة باستمرار محتاجة منطقة خاصة بيها.", "EGPC 8.2.2.2; ISA B.5.2", zn))
+            out.append(Decision("Toxic zone vertical extent", f"{vr.z0:g} - {vr.z1:g} m (set {zone.floor_z:g} - {zone.ceiling_z:g} m)", vr.why_en, vr.why_ar, "EGPC 8.2.2.2; ISA B.5.2", zn))
         elif vr.basis != "none":
             out.append(Decision("Gas zone vertical extent", f"{vr.z0:g} - {vr.z1:g} m (set {zone.floor_z:g} - "
                                 f"{zone.ceiling_z:g} m)", vr.why_en, vr.why_ar, "ISA B.5.2-12; EGPC 8.2.2", zn))

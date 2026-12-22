@@ -152,3 +152,59 @@ def test_report_tables_and_pages(tmp_path):
     for t in d.tables:
         s = d.sections[0] if len(t.columns) < 11 else d.sections[1]
         assert sum(c.width for c in t.rows[0].cells) <= (s.page_width - s.left_margin - s.right_margin) * 1.03
+
+
+def test_results_only_needs_the_same_detectors():
+    from fgsuite.core.d3d_native import same_layout
+    p = APP.build("sour", {"split": True})
+    z = next(q for q in p.zones if q.hazards == "toxic")
+    a = [Detector(tag=f"TD-{i}", kind="toxic", zone_id=z.id, x=z.x0 + 3 * i, y=z.y0 + 3, z=1) for i in (1, 2)]
+    p.detectors = a
+    theirs = [Detector(tag=f"D{i}", kind="toxic", x=z.x0 + 3 * i, y=z.y0 + 3, z=1) for i in (1, 2)]
+    assert same_layout(p, theirs, z, "toxic")                      # another tag, the same place
+    assert not same_layout(p, theirs[:1], z, "toxic")              # one is missing in Detect3D
+    p.detectors = a[:1]
+    assert not same_layout(p, theirs, z, "toxic")                  # one more in Detect3D
+    assert p.detectors[0].zone_id == z.id
+
+
+def test_toxic_zone_height_follows_people():
+    from fgsuite.core import zone_rules as ZR
+    p = APP.build("sour", {"split": True})
+    z = next(q for q in p.zones if q.hazards == "toxic")
+    z.ceiling_z = 14
+    v = ZR.gas_vertical(p, z)
+    assert (v.z0, v.z1, v.basis) == (z.floor_z, z.floor_z + 2.5, "people")
+
+
+def test_failed_detect3d_asks_the_layout_for_more(tmp_path):
+    from fgsuite.web.study import Study
+    st = Study(str(tmp_path))
+    st.p = p = APP.build("separation", {"split": True})
+    z, h, r = _graded(p)[1]
+    only = [f"{z.id}|{h}"]
+    p.detectors += [Detector(**q) for q in st.auto_layout({"only": only})["new"]]
+    st.cov_cache = {}
+    assert st.auto_layout({"only": only})["new"] == []
+    _result(p, z, h, .7)
+    st.cov_cache = {}
+    more = st.auto_layout({"only": only})
+    assert more["new"] and more["rows"][0]["target"] > r.target
+
+
+def test_stacked_beams_share_their_direction():
+    from fgsuite.core.optimizer import _alternate
+    a = [Detector(tag=f"{i}{z}", kind="opgd", x=0, y=2.0 * i, z=z, x2=20, y2=2.0 * i, z2=z) for i in range(3) for z in (2, 5)]
+    _alternate(a, [])
+    assert [d.x2 > d.x for d in a] == [True, True, False, False, True, True]
+
+
+def test_missing_drawing_is_named_and_found_again(tmp_path):
+    from fgsuite.web import study as SY
+    from fgsuite.web.server import State
+    st = State(str(tmp_path))
+    p = APP.build("separation", {}).to_dict()
+    p["d3d_settings"]["plan"] = str(tmp_path / "gone.dxf")
+    SY.handle(st.study, st, "POST", "/study/upload", {"project": p})
+    assert st.ready() is None and st.study.drawing_link()["missing"].endswith("gone.dxf")
+    assert SY._same_file("/new/Gone.dxf", str(tmp_path / "gone.dxf"))

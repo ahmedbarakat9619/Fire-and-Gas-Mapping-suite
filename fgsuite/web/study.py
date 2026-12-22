@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import threading
 import time
 from dataclasses import asdict
@@ -217,7 +218,17 @@ class Study:
         p, rows, new, changes = self.p, [], [], {}
         cov = self.coverage_all()
         need = 2 if p.philosophy.two_oo_n() else 1
-        todo = [r for k, r in cov.items() if (not d.get("only") or k in d["only"]) and r["verdict"] != "PASS"]
+        from ..core.workflow import governing
+        gov, todo = governing(p, None), []
+        for k, r in cov.items():
+            g = gov.get(k)
+            if d.get("only") and k not in d["only"]:
+                continue
+            if g and g["verdict"] == "FAIL" and r["achieved"] is not None:      # Detect3D sees less than the suite: aim higher by that difference
+                t = round(min(max(r["target"], r["achieved"] + r["target"] - g["achieved"]), .98), 3)
+                todo.append({**r, "target": t, "min_acc": t})
+            elif r["verdict"] != "PASS":
+                todo.append(r)
         w = copy.deepcopy(p)  # the proposal grows here: what is placed for one zone counts in the next one
         old_first = p.info.phase == "existing" and d.get("existing_first", True)
         for n, r in enumerate(todo):
@@ -483,10 +494,16 @@ class Study:
         ln = self.p.d3d_settings.get("drawing") or {}
         res = self.p.d3d_settings.get("results_sig")
         s = getattr(self.drawing_state, "s", None)
-        same = bool(ln and s is not None and s.source == ln.get("source"))
+        same = bool(ln and s is not None and _same_file(s.source, ln.get("source")))
         sig = K.signature(s) if same else ln.get("sig")
         return {"linked": same, "changed": same and sig != ln.get("sig"),
+                "missing": self.missing_drawing(),
                 "results_stale": bool(self.p.d3d_results and res and ln and res != sig)}
+
+    def missing_drawing(self) -> str:
+        """Path of the study's drawing when the file is not there any more."""
+        src = getattr(self.drawing_state, "pending", "")
+        return src if src and not os.path.exists(src) else ""
 
     def _results_in(self):
         """Results were imported now: remember which geometry they belong to."""
@@ -647,14 +664,22 @@ def _safe(s: str) -> str:
 
 
 # ============================================================================ request dispatcher
+def _same_file(now: str, was: str) -> bool:
+    """The drawing of the study, also after the folder was moved."""
+    now, was = str(now or ""), str(was or "")
+    if not now or not was:
+        return False
+    return os.path.abspath(now) == os.path.abspath(was) or (not os.path.exists(was) and re.split(r"[\\/]", now)[-1].lower() == re.split(r"[\\/]", was)[-1].lower())
+
+
 def _drawing_of(st: Study, tool):
     """The drawing tool shows the drawing of this study, or none: never the plan of the study before."""
     if tool is None:
         return
-    src = (st.p.d3d_settings.get("drawing") or {}).get("source") or (st.p.cad or {}).get("source") or ""
-    if tool.s is not None and src and os.path.abspath(tool.s.source) == os.path.abspath(src):
+    src = (st.p.d3d_settings.get("drawing") or {}).get("source") or (st.p.cad or {}).get("source") or st.p.d3d_settings.get("plan") or ""
+    if tool.s is not None and _same_file(tool.s.source, src):
         return
-    tool.close_drawing(src if src and os.path.exists(src) else "")
+    tool.close_drawing(src)
 
 
 def handle(st: Study, drawing_state, method: str, path: str, d: dict):
@@ -703,6 +728,9 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             if not fp.lower().endswith((".fgs", ".json")):
                 fp += ".fgs"
             os.makedirs(os.path.dirname(os.path.abspath(fp)), exist_ok=True)
+            plan = getattr(drawing_state, "s", None)
+            if plan is not None and not p.d3d_settings.get("drawing") and not p.cad:      # a plan that was only drawn over
+                p.d3d_settings["plan"] = plan.source
             p.save(fp)
             st.path, st.dirty = fp, False
             st.autosave()
@@ -720,7 +748,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             return st.auto_layout(d)
         if path == "/study/application":
             from ..core import applications as APP
-            linked = bool(p.d3d_settings.get("drawing") or p.cad)      # a drawing opened just now, for this study, stays
+            linked = bool(p.d3d_settings.get("drawing") or p.d3d_settings.get("plan") or p.cad or p.zones)      # a drawing opened just now, for this study, stays
             st.set_project(APP.build(d["key"], d.get("options")), dirty=True)
             if linked:
                 _drawing_of(st, drawing_state)

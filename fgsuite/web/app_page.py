@@ -164,6 +164,7 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:5px 0 0;height:18px;
 .dcard{border:1px solid var(--line);border-inline-start:3px solid var(--acc);border-radius:10px;padding:10px 12px;background:var(--panel);margin-bottom:8px}.dcard b{display:block}.dcard .ref{font-size:11.5px;color:var(--mute);direction:ltr;unicode-bidi:isolate}.dcard.mine{border-inline-start-color:#8b5cf6}
 .step.warn .n{border-color:var(--warn);color:var(--warn)}
 details.adv>summary{cursor:pointer;color:var(--mute);padding:6px 0;user-select:none}
+.wrapb .btn{white-space:normal;min-width:0;height:auto}
 #toasts{pointer-events:none;position:fixed;top:8px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;z-index:60}
 .toast{background:#18212b;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:480px;white-space:pre-wrap;animation:tin .18s ease-out}
 .toast.ask{pointer-events:auto;border:1px solid #4dabf7;min-width:280px}.toast.ask input{width:100%;margin-top:8px}.askb{display:flex;gap:8px;margin-top:10px}

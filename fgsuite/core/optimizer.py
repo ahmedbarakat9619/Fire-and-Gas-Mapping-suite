@@ -222,12 +222,13 @@ def _alternate(new: list, have: list):
     """A receiver must not look into the transmitter of the beam beside it: turn every second beam round."""
     done = list(have)
     way = lambda d: math.atan2(d.y2 - d.y, d.x2 - d.x)  # noqa: E731
-    for d in sorted((q for q in new if q.kind == "opgd"), key=lambda q: (q.z, q.y + q.x)):
-        near = [q for q in done if abs(q.z - d.z) < 1 and abs(math.sin(way(q) - way(d))) < .05
-                and abs((q.x - d.x) * math.sin(way(d)) - (q.y - d.y) * math.cos(way(d))) < CROSS_TALK]
+    for d in sorted((q for q in new if q.kind == "opgd"), key=lambda q: (round(q.y + q.x + q.y2 + q.x2, 1), q.z)):
+        off = lambda q: abs((q.x - d.x) * math.sin(way(d)) - (q.y - d.y) * math.cos(way(d)))  # noqa: E731
+        near = [q for q in done if abs(math.sin(way(q) - way(d))) < .05 and off(q) < CROSS_TALK]
         if near:
-            q = min(near, key=lambda q: math.hypot((q.x + q.x2 - d.x - d.x2) / 2, (q.y + q.y2 - d.y - d.y2) / 2))
-            if math.cos(way(q) - way(d)) > 0:
+            q = min(near, key=off)
+            stacked = off(q) < .5                  # over the same line on the plan: transmitters above each other, readable on the drawing
+            if (math.cos(way(q) - way(d)) > 0) != stacked:
                 d.x, d.y, d.z, d.x2, d.y2, d.z2 = d.x2, d.y2, d.z2, d.x, d.y, d.z
         done.append(d)
 

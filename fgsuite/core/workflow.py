@@ -135,7 +135,8 @@ def _coverage(p: Project, add, ranks, cov):
         elif c.get("achieved") is None:
             add("warn", f"{nm_e}: the graded volume is empty", f"{nm_a}: الحجم المصنّف فاضي", ref)
         elif c.get("source") == "Detect3D" and c["verdict"] == "FAIL":
-            add("info", f"{nm_e}: see the Detect3D result", f"{nm_a}: شوف نتيجة Detect3D", ref)      # counted once, at the Detect3D step
+            add("warn", f"{nm_e}: Detect3D gives only {c['achieved']:.0%} - \"Complete to the target\" adds the margin that is missing",
+                f"{nm_a}: ‏Detect3D طلّع {c['achieved']:.0%} بس — \"كمّل لحد الهدف\" بيزود الفرق الناقص", ref)      # the "todo" is at the Detect3D step
         else:
             part = c["verdict"] == "MARGINAL"
             add("ok" if part or c["verdict"] == "PASS" else "todo", f"{nm_e}: {c['achieved']:.0%} of {c['target']:.0%}" + (" - accepted, EGPC §8.5" if part else "") + (" (Detect3D)" if c.get("source") == "Detect3D" else ""),

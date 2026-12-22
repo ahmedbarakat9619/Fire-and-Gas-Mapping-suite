@@ -127,8 +127,8 @@ class _Plan:
             done = []
             for b in sorted(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])):
                 n = sum(1 for q in done if q[0] < b[2] and b[0] < q[2] and q[1] < b[3] and b[1] < q[3])     # only zones over each other step out
-                self._dim((b[0], b[1]), (b[2], b[1]), -(8 + 7 * n), lay)
-                self._dim((b[2], b[1]), (b[2], b[3]), -(8 + 7 * n), lay)
+                self._dim((b[0], b[1]), (b[2], b[1]), -(10 + 7 * n), lay)
+                self._dim((b[2], b[1]), (b[2], b[3]), -(10 + 7 * n), lay)
                 done.append(b)
         for z in self.p.zones:
             lay = "FG_ZONE" if z.hazards == "all" else f"FG_ZONE_{z.hazards.upper()}"

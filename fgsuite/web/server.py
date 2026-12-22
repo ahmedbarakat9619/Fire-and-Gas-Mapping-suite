@@ -115,7 +115,7 @@ class State:
 
     def ready(self):
         """The open session; the drawing of a study that was just opened is read on the first need."""
-        if self.s is None and self.pending:
+        if self.s is None and self.pending and os.path.exists(self.pending):
             src, self.pending = self.pending, ""
             try:
                 self.open(src)

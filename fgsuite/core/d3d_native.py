@@ -480,22 +480,45 @@ def to_study_frame(project: Project, dets: list):
             d.pan_deg = round(t.inv_pan(d.pan_deg), 3)
 
 
+def _apart(d, o) -> tuple[float, float]:
+    """Distance (m) and difference of aim (deg) between two detectors of one kind."""
+    turn = lambda a, b: abs((a - b + 180) % 360 - 180)  # noqa: E731
+    far = max(abs(d.x - o.x), abs(d.y - o.y), abs(d.z - o.z))
+    if d.kind == o.kind == "opgd":
+        a = max(far, abs(d.x2 - o.x2), abs(d.y2 - o.y2), abs(d.z2 - o.z2))
+        b = max(abs(d.x - o.x2), abs(d.y - o.y2), abs(d.z - o.z2), abs(d.x2 - o.x), abs(d.y2 - o.y), abs(d.z2 - o.z))
+        far = min(a, b)                            # transmitter and receiver may be swapped
+    return far, max(turn(d.pan_deg, o.pan_deg), abs(d.tilt_deg - o.tilt_deg)) if d.kind == o.kind == "flame" else 0.0
+
+
+def same_layout(project: Project, dets: list, zone, hazard: str, tol_m: float = 0.1, tol_deg: float = 2.0) -> bool:
+    """Do the detectors that vote for this hazard stand and look the same in the study and in the Detect3D files? The tag may differ."""
+    from dataclasses import replace
+
+    from .coverage import zone_detectors_for
+    theirs = zone_detectors_for(replace(project, detectors=[replace(d, zone_id="") for d in dets]), zone, hazard)
+    mine = list(zone_detectors_for(project, zone, hazard))
+    if len(theirs) != len(mine):
+        return False
+    for d in theirs:
+        hit = next((o for o in mine if o.kind == d.kind and _apart(d, o)[0] <= tol_m and _apart(d, o)[1] <= tol_deg), None)
+        if hit is None:
+            return False
+        mine.remove(hit)
+    return True
+
+
 def layout_differences(project: Project, dets: list, tol_m: float = 0.1, tol_deg: float = 2.0) -> list[str]:
     """Detectors of the same name that stand or look elsewhere in Detect3D."""
     mine, out = {d.tag: d for d in project.detectors if d.tag}, []
-    turn = lambda a, b: abs((a - b + 180) % 360 - 180)  # noqa: E731
     for d in dets:
         o = mine.get(d.tag)
         if o is None:
             continue
-        far = max(abs(d.x - o.x), abs(d.y - o.y), abs(d.z - o.z))
-        if d.kind == o.kind == "opgd":
-            a = max(far, abs(d.x2 - o.x2), abs(d.y2 - o.y2), abs(d.z2 - o.z2))
-            b = max(abs(d.x - o.x2), abs(d.y - o.y2), abs(d.z - o.z2), abs(d.x2 - o.x), abs(d.y2 - o.y), abs(d.z2 - o.z))
-            far = min(a, b)                        # transmitter and receiver may be swapped
+        far, turned = _apart(d, o)
         if far > tol_m:
             out.append(f"{d.tag} at {d.x:g}, {d.y:g}, {d.z:g} (study {o.x:g}, {o.y:g}, {o.z:g})")
-        elif d.kind == o.kind == "flame" and max(turn(d.pan_deg, o.pan_deg), abs(d.tilt_deg - o.tilt_deg)) > tol_deg:
+        elif turned > tol_deg:
             out.append(f"{d.tag} aims {d.pan_deg % 360:g} / {d.tilt_deg:g} deg (study {o.pan_deg % 360:g} / {o.tilt_deg:g})")
     return out
 
@@ -569,8 +592,7 @@ def apply(project: Project, s: ImportSummary, zone_choice: dict | None = None, l
         res = coverage_to_result(row_for(project, zrows, zid, hz), zid, src, s.version)
         counts["coverage"] += store(project, [res])
         if layout_mode == "skip" and s.detectors:   # calculated with other positions than those of the study: kept, but not as a current result
-            fam = {"fire": ("flame",), "toxic": ("toxic",)}.get(res.hazard, ("point_gas", "opgd"))
-            if layout_differences(project, [d for d in s.detectors if d.kind in fam]):
+            if not same_layout(project, s.detectors, project.zone(zid), res.hazard):
                 res.sig = "other-layout"
                 counts["other_layout"] = counts.get("other_layout", 0) + 1
     # targets (replace same family)
