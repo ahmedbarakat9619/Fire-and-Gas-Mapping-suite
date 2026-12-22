@@ -1,4 +1,5 @@
 """Rules found by the engineering review: recognition of walls and areas, reach across zones, existing plants, cold liquids."""
+import pytest
 import os
 import sys
 
@@ -120,3 +121,58 @@ def test_technology_decision_agrees_with_the_layout():
     kinds = {d.kind for d in zone_detectors_for(p, z, "gas")}
     assert ("Open-path" in choice().choice) == ("opgd" in kinds)
     assert not any(d.topic.startswith("Gas detector technology") for d in zone_decisions(p, p.zones[0]))
+
+
+def test_no_detector_is_proposed_inside_a_machine():
+    st = Study("/tmp")
+    for key in ("sour", "compressor", "chlorine"):
+        st.p = p = APP.build(key, {"split": True})
+        new = st.auto_layout({})["new"]
+        assert new
+        for d in new:
+            for e in p.equipment if d["kind"] != "opgd" else ():
+                assert not (e.solid and e.x < d["x"] < e.x + e.length and e.y < d["y"] < e.y + e.width and e.elevation < d["z"] < e.elevation + e.height), (key, d["tag"], e.tag)
+
+
+def test_the_layout_drawing_has_sheets_ready_to_issue(tmp_path):
+    import ezdxf
+    from fgsuite.core import applications as APP, cad_export as CX
+    from fgsuite.core.model import Detector
+    p = APP.build("sour", {"split": True})
+    z = {h: next(q for q in p.zones if q.covers(h)) for h in ("fire", "gas", "toxic")}
+    p.detectors = [Detector(tag="FD-1", kind="flame", zone_id=z["fire"].id, x=0, y=0, z=5, pan_deg=45),
+                   Detector(tag="GD-1", kind="point_gas", zone_id=z["gas"].id, x=5, y=5, z=1),
+                   Detector(tag="TD-1", kind="toxic", zone_id=z["toxic"].id, x=9, y=5, z=1)]
+    p.cad = {"source": "x.dxf", "units": "mm", "origin_x": 1e6, "origin_y": 2e6, "rot_deg": 0}
+    r = CX.export_sheets(p, str(tmp_path / "s.dxf"))
+    d = ezdxf.readfile(tmp_path / "s.dxf")
+    assert r["sheets"] == 4 and d.layout_names_in_taborder() == ["Model", "01 FLAME", "02 GAS", "03 TOXIC", "04 SCHEDULE"]
+    for name, own, other in (("01 FLAME", "FG_FLAME_DETECTOR", "FG_GAS_POINT"), ("02 GAS", "FG_GAS_POINT", "FG_TOXIC")):
+        vp = next(v for v in d.layouts.get(name).query("VIEWPORT") if v.dxf.layer == "FG_VIEWPORT")
+        assert other in vp.frozen_layers and own not in vp.frozen_layers
+        assert vp.dxf.view_height / vp.dxf.height == pytest.approx(r["scale"])          # drawing in mm: true plot scale
+        txt = " ".join(t.dxf.text for t in d.layouts.get(name).query("TEXT"))
+        assert "PRELIMINARY" in txt and f"1:{r['scale']} (A1)" in txt
+    assert ("FG_FLAME_DETECTOR", 0.0, 0.0) in [(a, round(b, 6), round(c, 6)) for a, b, c in CX.read_back(p, str(tmp_path / "s.dxf"))]
+
+
+def test_the_report_opens_with_results_and_open_points(tmp_path):
+    import docx
+    from fgsuite.core import applications as APP
+    from fgsuite.core.report import build_report
+    p = APP.build("separation", {"split": True})
+    build_report(p, str(tmp_path / "r.docx"), include_builtin_maps=False)
+    d = docx.Document(tmp_path / "r.docx")
+    heads = [q.text for q in d.paragraphs if q.style.name == "Heading 1"]
+    assert heads[0].startswith("1. Summary") and [int(h.split(".")[0]) for h in heads] == list(range(1, len(heads) + 1))
+    body = "\n".join(q.text for q in d.paragraphs)
+    assert "PRELIMINARY" in body and "Recommendations" in body and "Section 10" not in body
+    assert "no such claim is made" in body
+
+
+def test_internal_errors_are_said_in_plain_words():
+    from fgsuite.web.server import _say
+    assert _say(ValueError("Units?"))["error"] == "Units?"
+    m = _say(PermissionError(13, "Permission denied", "C:/x/r.docx"))
+    assert "r.docx" in m["error"] and "Errno" not in m["error"] and m["error_ar"]
+    assert "nothing was changed" in _say(IndexError("list index out of range"))["error"]

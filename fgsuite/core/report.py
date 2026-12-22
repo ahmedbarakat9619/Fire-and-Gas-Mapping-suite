@@ -19,7 +19,8 @@ from .coverage import achieved, compute
 from .design_basis import all_decisions, zone_basis
 from .effectiveness import case_coverage, evaluate, study_arch
 from .model import Project
-from .plotting import save_layout, save_zone_map
+from .plotting import save_layout, save_zone_map, save_zones
+from .report_content import aim, duty, open_points, recommendations, set_points, summary_rows
 from .ranking import HAZARD_EN, HAZARDS, rank_equipment, rank_zone
 
 NAVY = RGBColor(0x1F, 0x38, 0x64)
@@ -56,6 +57,9 @@ def _table(doc, header, rows, widths=None, font=8):
                 run.bold = True
                 _shade(cells[i], {"PASS": "C6EFCE", "FAIL": "FFC7CE", "MARGINAL": "FFEB9C"}[v])
     if widths:
+        t.autofit = False
+        for i, w in enumerate(widths):
+            t.columns[i].width = Cm(w)
         for row in t.rows:
             for i, w in enumerate(widths):
                 row.cells[i].width = Cm(w)
@@ -80,6 +84,34 @@ def verdict(value, target, min_acc):
 def build_report(project: Project, path: str, include_builtin_maps: bool = True, extra_images: list | None = None,
                  progress=None) -> str:
     info, ph = project.info, project.philosophy
+    ranks = {z.id: rank_zone(project, z) for z in project.zones}
+    rows_ = summary_rows(project)
+    open_pts = open_points(project, rows_)
+    prelim = bool(open_pts)
+    no = [0, 0]                                     # running numbers of the sections and figures
+    eff_no = 11                                     # number of the effectiveness section, when there is one
+
+    def H1(title):
+        no[0] += 1
+        no[1] = 0
+        doc.add_heading(f"{no[0]}. {title}", 1)
+
+    def H2(title):
+        no[1] += 1
+        doc.add_heading(f"{no[0]}.{no[1]} {title}", 2)
+
+    figs = [0]
+
+    def figure(path_, caption, wide=16.0):
+        figs[0] += 1
+        doc.add_picture(path_, width=Cm(wide))
+        doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+        doc.paragraphs[-1].paragraph_format.keep_with_next = True
+        c = doc.add_paragraph(f"Figure {figs[0]}: {caption}")
+        c.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        c.runs[0].italic = True
+        c.runs[0].font.size = Pt(9)
+
     doc = Document()
     st = doc.styles["Normal"]
     st.font.name = "Calibri"
@@ -89,7 +121,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     sec = doc.sections[0]
     sec.left_margin = sec.right_margin = Cm(2.0)
     hdr = sec.header.paragraphs[0]
-    hdr.text = f"{info.name}  |  Fire & Gas Mapping Study  |  {info.doc_no}  Rev. {info.revision}"
+    hdr.text = f"{info.name}  |  Fire & Gas Mapping Study  |  {info.doc_no}  Rev. {info.revision}{'  |  PRELIMINARY' if prelim else ''}"
     hdr.runs[0].font.size = Pt(8)
 
     # ------------------------------------------------------------------ cover
@@ -101,6 +133,9 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     r.font.size = Pt(14)
     r = p.add_run("Performed in accordance with EGPC-PSM-GL-017 and ISA-TR84.00.07-2018\n\n")
     r.italic = True
+    if prelim:
+        r = p.add_run(f"PRELIMINARY - {len(open_pts)} open points (see the list in section 1)\n")
+        r.bold, r.font.size, r.font.color.rgb = True, Pt(13), RGBColor(0xC0, 0x39, 0x2B)
     _table(doc, ["Item", "Value"], [
         ("Client / Company", info.client), ("Document No.", info.doc_no), ("Revision", info.revision),
         ("Project phase", {"feed": "FEED / Basic engineering", "detailed": "Detailed engineering",
@@ -109,10 +144,47 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         ("Prepared by", info.prepared_by), ("Checked by", info.checked_by), ("Approved by", info.approved_by),
         ("Date", _dt.date.today().isoformat()),
     ], widths=[5, 11], font=9)
+    doc.add_paragraph("Revision history").runs[0].bold = True
+    hist = [(q.get("rev", ""), q.get("date", ""), q.get("text", ""), q.get("by", ""), q.get("checked", ""), q.get("approved", ""))
+            for q in project.d3d_settings.get("revisions", []) if str(q.get("rev", "")) != str(info.revision)]
+    _table(doc, ["Rev.", "Date", "Description", "Prepared", "Checked", "Approved"], hist + [
+        (info.revision, _dt.date.today().isoformat(), "Preliminary, for review" if prelim else "For approval", info.prepared_by, info.checked_by, info.approved_by)],
+        widths=[1.5, 2.6, 5.4, 2.5, 2.5, 2.5], font=8)
     doc.add_page_break()
 
+    # ------------------------------------------------------------------ 1 summary
+    H1("Summary, Conclusions and Recommendations")
+    n_det = {k: sum(1 for d in project.detectors if d.kind == k) for k in R.DETECTOR_KINDS}
+    met = sum(1 for q in rows_ if q[7] in ("PASS", "MARGINAL"))
+    doc.add_paragraph(f"The study covers {len(project.zones)} mapping zones and {len(project.equipment)} equipment items of {info.facility or info.name}. "
+                      + (f"{len(rows_)} zone hazards are graded; {met} of them reach the target or the accepted minimum with "
+                         + (", ".join(f"{v} {R.DETECTOR_KINDS[k].lower()}{'s' if v > 1 else ''}" for k, v in n_det.items() if v) or "no detectors") + "."
+                         if rows_ else "Every hazard is tolerable without a fire and gas system (EGPC Table 1), so no detection is required."))
+    if rows_:
+        _table(doc, ["Zone", "Hazard", "Grade", "Target", f"Coverage {ph.target_voting()}", "Source", "Result"],
+               [(z, HAZARD_EN[h], g, _pct(t), _pct(v), src, res) for z, h, g, t, src, v, _m, res in rows_], font=8)
+    doc.add_paragraph("Conclusions").runs[0].bold = True
+    bad = [q for q in rows_ if q[7] not in ("PASS", "MARGINAL")]
+    doc.add_paragraph("All graded hazards reach their coverage target or the minimum accepted by EGPC §8.5." if rows_ and not bad else
+                      "The coverage is not sufficient yet for: " + ", ".join(f"{q[0]} ({HAZARD_EN[q[1]].lower()}, {_pct(q[5])} of {_pct(q[3])})" for q in bad) + "." if bad
+                      else "No fire and gas detection is required for the risk defined in this study.", style="List Bullet")
+    src3 = sum(1 for q in rows_ if q[4] == "Detect3D")
+    if rows_:
+        doc.add_paragraph(f"{src3} of {len(rows_)} results come from Detect3D; the others are the preliminary calculation of this suite."
+                          if src3 else "All coverage figures are the preliminary calculation of this suite; no Detect3D result has been entered.", style="List Bullet")
+    if any(r_.grade == "A*" for q in ranks.values() for r_ in q.values()):
+        doc.add_paragraph("At least one hazard is grade A*: detection alone may not be sufficient, a quantitative risk assessment or additional prevention "
+                          "should be considered (EGPC Table 1, Annex C).", style="List Bullet")
+    doc.add_paragraph("Recommendations").runs[0].bold = True
+    for t in recommendations(project, rows_):
+        doc.add_paragraph(t, style="List Bullet")
+    if open_pts:
+        doc.add_paragraph("Open points").runs[0].bold = True
+        doc.add_paragraph("The document stays preliminary until these points are closed or accepted in writing.")
+        _table(doc, ["#", "Open point"], [(i, q["en"]) for i, q in enumerate(open_pts, 1)], widths=[1, 16], font=8)
+
     # ------------------------------------------------------------------ 1 intro
-    doc.add_heading("1. Introduction, Purpose and Scope", 1)
+    H1("Introduction, Purpose and Scope")
     doc.add_paragraph(
         "Fire and gas (F&G) detection systems minimise the potential for escalation and loss of life due to "
         "flammable or toxic events. F&G mapping identifies the adequate placement of fire and gas detectors "
@@ -121,21 +193,22 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     doc.add_paragraph(
         "This study covers detector coverage for permanently installed optical flame detection, flammable gas "
         "detection and toxic gas detection. Per EGPC §3, FGS safety availability and mitigation effectiveness are "
-        "outside the guideline scope; where an FGS risk reduction is claimed they are evaluated in Section 10 "
-        "following ISA-TR84.00.07 (FGS effectiveness = coverage x availability x mitigation effectiveness).")
+        "outside the guideline scope; where an FGS risk reduction is claimed they are evaluated "
+        "following ISA-TR84.00.07 (FGS effectiveness = coverage x availability x mitigation effectiveness)"
+        + (f" - see section {eff_no}." if project.effectiveness else "; no such claim is made in this study."))
     doc.add_paragraph(
         "Workflow (EGPC §6 Figure 1 / §8.5): hazard identification -> F&G philosophy -> hazard ranking and "
         "performance targets (Annex C) -> design basis -> initial layout -> coverage analysis (built-in volumetric "
         "engine for preliminary verification; Detect3D 3D model for detailed verification) -> optimisation -> report.")
 
     # ------------------------------------------------------------------ 2 inputs
-    doc.add_heading("2. Input Documents (EGPC §9.1)", 1)
+    H1("Input Documents (EGPC §9.1)")
     _table(doc, ["#", "Required input", "Status"],
            [(i + 1, en, "Available" if info.inputs_available.get(k) else "NOT AVAILABLE - assumption made")
             for i, (k, en, _) in enumerate(R.REQUIRED_INPUTS)], widths=[1, 11, 5])
 
     # ------------------------------------------------------------------ 3 philosophy
-    doc.add_heading("3. Fire and Gas Detection Philosophy (EGPC §7, Annex B)", 1)
+    H1("Fire and Gas Detection Philosophy (EGPC §7, Annex B)")
     phil_rows = [
         ("Fire detection", {"incipient": "Detect incipient fire (early detection)",
                             "developed": "Detect fully developed fire"}[ph.fire_philosophy], ph.fire_actions),
@@ -159,7 +232,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         doc.add_paragraph(ph.notes)
 
     # ------------------------------------------------------------------ 4 detection areas
-    doc.add_heading("4. Detection Areas / Mapping Zones", 1)
+    H1("Detection Areas / Mapping Zones")
     rows = []
     for z in project.zones:
         rows.append((z.name, z.description, f"{z.x1 - z.x0:g} x {z.y1 - z.y0:g} x {z.ceiling_z - z.floor_z:g}",
@@ -168,40 +241,42 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                      len(project.zone_equipment(z.id))))
     _table(doc, ["Zone", "Description", "L x W x H (m)", "Occupancy", "Ignition", "Congestion", "Env.", "# Eq."],
            rows, font=7)
-    doc.add_heading("4.1 Equipment register", 2)
+    H2("Equipment register")
     rows = []
     for e in project.equipment:
         z = project.zone(e.zone_id)
         rows.append((e.tag, z.name if z else "-", e.eq_type, e.fluid, f"{e.pressure_psig:g}", f"{e.temp_c:g}",
                      "-" if e.flash_point_c is None else f"{e.flash_point_c:g}",
-                     "-" if e.nbp_c is None else f"{e.nbp_c:g}", f"{e.h2s_ppm:g}"))
-    _table(doc, ["Tag", "Zone", "Type", "Fluid", "P (psig)", "T (°C)", "FP (°C)", "NBP (°C)", "H2S (ppm)"], rows,
+                     "-" if e.nbp_c is None else f"{e.nbp_c:g}", f"{e.tox_gas or 'H2S'} {e.h2s_ppm:g}" if e.h2s_ppm > 0 else "-"))
+    _table(doc, ["Tag", "Zone", "Type", "Fluid", "P (psig)", "T (°C)", "FP (°C)", "NBP (°C)", "Toxic component (ppm)"], rows,
            font=7)
     if project.leak_sources:
-        doc.add_heading("4.2 Leak sources", 2)
-        doc.add_paragraph("Potential release points identified on the layout and confirmed by the engineer. Welded "
-                          "joints are not considered leak sources.")
+        H2("Leak sources")
+        doc.add_paragraph("Potential release points identified on the layout. Only the confirmed ones are used in the study; the proposed ones wait for the "
+                          "decision of the engineer. Welded joints are not considered leak sources.")
         kind_en = {"flange": "Flanged joint", "small_bore": "Small-bore connection", "closure": "Closure",
                    "seal": "Seal", "instrument": "Instrument connection", "other": "Other"}
         _table(doc, ["Tag", "Type", "Description", "X (m)", "Y (m)", "Z (m)", "Fluid", "Status"],
                [(x.tag, kind_en.get(x.kind, x.kind), x.description, f"{x.x:g}", f"{x.y:g}", f"{x.z:g}", x.fluid,
-                 "Confirmed" if x.confirmed else "Rejected") for x in project.leak_sources], font=7)
+                 "Confirmed" if x.confirmed else "Proposed - to be confirmed") for x in project.leak_sources], font=7)
     zrows = [(z.name, {"all": "Fire & gas", "fire": "Fire only", "gas": "Gas only", "toxic": "Toxic only"}[z.hazards],
               f"({z.x0:g}, {z.y0:g}, {z.floor_z:g}) - ({z.x1:g}, {z.y1:g}, {z.ceiling_z:g})",
               "Zone box minus null-zones" if z.graded_mode == "zone" else f"Equipment + {ph.graded_buffer_m:g} m")
              for z in project.zones]
-    doc.add_heading("4.3 Mapping zone extents", 2)
+    H2("Mapping zone extents")
     _table(doc, ["Zone", "Type", "Extent (m)", "Graded volume"], zrows, font=7)
+    tmp = tempfile.mkdtemp(prefix="fgs_")
+    if project.zones:
+        figure(save_zones(os.path.join(tmp, "zones.png"), project), "Hazard zones, null-zones and equipment (EGPC §9.2 item 6).")
     if project.null_zones:
-        from .zone_rules import null_zone_text
-        doc.add_heading("4.4 Excluded volumes (null-zones)", 2)
+        H2("Excluded volumes (null-zones)")
         _table(doc, ["Null-zone", "Parent zone", "Extent (m)", "Justification"],
                [(n.name, (project.zone(n.parent_id).name if project.zone(n.parent_id) else "-"),
                  f"({n.x0:g}, {n.y0:g}, {n.z0:g}) - ({n.x1:g}, {n.y1:g}, {n.z1:g})", n.reason)
                 for n in project.null_zones], font=7)
 
     # ------------------------------------------------------------------ 5 methodology
-    doc.add_heading("5. Mapping Methodology (EGPC §8)", 1)
+    H1("Mapping Methodology (EGPC §8)")
     method = {"prescriptive": "Prescriptive (rule-based) - initial design only (EGPC §8.2.1)",
               "volumetric": "Volumetric-based (geographic) method (EGPC §8.2.2; ISA B.1-B.3)",
               "scenario": "Scenario-based method (EGPC §8.2.3; ISA B.4)"}[ph.gas_method]
@@ -220,8 +295,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         "(EGPC §8.3.1), reduced linearly towards the edge of the cone of vision to the vendor off-axis factor.")
 
     # ------------------------------------------------------------------ 6 targets
-    doc.add_heading("6. Hazard Ranking and Performance Targets (EGPC Annex C)", 1)
-    ranks = {z.id: rank_zone(project, z) for z in project.zones}
+    H1("Hazard Ranking and Performance Targets (EGPC Annex C)")
     rows = []
     for z in project.zones:
         zr = ranks[z.id]
@@ -235,7 +309,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                          basis))
     _table(doc, ["Zone", "Hazard", "Rank", "Governing item", "Grade", "Target", "Min. acceptable", "Design basis"],
            rows, font=7)
-    doc.add_heading("6.1 Hazard ranking calculation trace", 2)
+    H2("Hazard ranking calculation trace")
     ign = project.d3d_settings.get("ignition_for_gas", True)
     groups = {}  # identical calculations are reported once (e.g. 16 identical wellheads)
     for e in project.equipment:
@@ -254,35 +328,38 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
             pp.add_run(" | ".join(rr[hz].trace)).font.size = Pt(8)
 
     # ------------------------------------------------------------------ 7 justification
-    doc.add_heading("7. Design Decisions and Justifications", 1)
+    H1("Design Decisions and Justifications")
     doc.add_paragraph("Each design choice below is traceable to the governing clause of the references.")
     _table(doc, ["Zone", "Topic", "Decision", "Justification", "Reference"],
            [(d.zone or "All", d.topic, d.choice, d.why_en, d.ref) for d in all_decisions(project)],
            widths=[1.8, 3, 3, 7.2, 2.5], font=7)
 
     # ------------------------------------------------------------------ 8 detectors
-    doc.add_heading("8. Detector Schedule and Layout (EGPC §9.2 items 7-8)", 1)
+    H1("Detector Schedule and Layout (EGPC §9.2 items 7-8)")
+    doc.add_paragraph("Coordinates are in metres in the frame of the study. Azimuth is given in both conventions: counter-clockwise from East (Detect3D before "
+                      "2.60, AutoCAD) / clockwise from North (Detect3D 2.60 and later). Tilt is negative below the horizontal.")
     rows = []
     for d in project.detectors:
         z = project.zone(d.zone_id)
-        orient = (f"pan {d.pan_deg:.0f}°, tilt {d.tilt_deg:.0f}°" if d.kind == "flame" else
-                  f"-> ({d.x2:.1f}, {d.y2:.1f}, {d.z2:.1f})" if d.kind == "opgd" else "-")
-        rows.append((d.tag, R.DETECTOR_SYMBOL.get(d.kind, ""), R.DETECTOR_KINDS[d.kind], d.model,
-                     z.name if z else "-", f"{d.x:.2f}", f"{d.y:.2f}", f"{d.z:.2f}", orient,
-                     "Existing" if d.existing else "New"))
-    _table(doc, ["Tag", "Symbol", "Type", "Model", "Zone", "X", "Y", "Elev.", "Orientation", "Status"], rows, font=7)
+        orient = (f"{aim(d)}, tilt {d.tilt_deg:.0f}" if d.kind == "flame" else
+                  f"receiver at ({d.x2:.1f}, {d.y2:.1f}, {d.z2:.1f})" if d.kind == "opgd" else "-")
+        rows.append((d.tag, R.DETECTOR_SYMBOL.get(d.kind, ""), d.model, z.name if z else "-", f"{d.x:.2f}", f"{d.y:.2f}", f"{d.z:.2f}", orient,
+                     set_points(project, d), duty(project, d), ("Existing" if d.existing else "New") + (f". {d.comments}" if d.comments else "")))
+    _table(doc, ["Tag", "Symbol", "Model", "Zone", "X", "Y", "Elev.", "Azimuth E / N (deg), tilt", "Set points low / high", "Duty", "Status"], rows, font=6.5)
     counts = {}
     for d in project.detectors:
         counts[d.kind] = counts.get(d.kind, 0) + 1
     _table(doc, ["Detector type", "Quantity"], [(R.DETECTOR_KINDS[k], v) for k, v in counts.items()], widths=[8, 3])
-    tmp = tempfile.mkdtemp(prefix="fgs_")
-    if project.zones:
-        lp = save_layout(os.path.join(tmp, "layout.png"), project)
-        doc.add_picture(lp, width=Cm(16))
-        doc.add_paragraph("Figure: Fire and gas detector layout (plan view).").alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for hz, nm in (("fire", "Flame"), ("gas", "Flammable gas"), ("toxic", "Toxic gas")):
+        if any(z.covers(hz) for z in project.zones) and any(d.kind in {"fire": ("flame",), "gas": ("point_gas", "opgd"), "toxic": ("toxic",)}[hz] for d in project.detectors):
+            figure(save_layout(os.path.join(tmp, f"layout_{hz}.png"), project, f"{nm} detector layout", hz), f"{nm} detector layout"
+                   + (" (the sectors show the aim, not the range)." if hz == "fire" else "."))
+    if any(d.kind == "flame" for d in project.detectors):
+        figure(save_layout(os.path.join(tmp, "range.png"), project, "Flame detector range for the design fire", "fire", "range"),
+               "Detection range of the flame detectors for the design-basis fire, without obstructions.")
 
     # ------------------------------------------------------------------ 9 coverage results
-    doc.add_heading("9. Coverage Results and Verification against Targets", 1)
+    H1("Coverage Results and Verification against Targets")
     rows = []
     maps = []
     n_tot = sum(1 for z in project.zones for hz in HAZARDS if ranks[z.id][hz].grade != "N/A")
@@ -322,7 +399,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     if not project.d3d_targets and project.leak_sources and any(d.kind == "flame" for d in project.detectors):
         from .coverage import leak_source_visibility
         vis = leak_source_visibility(project)
-        doc.add_heading("9.1 Leak-source visibility (screening)", 2)
+        H2("Leak-source visibility (screening)")
         ns = sum(1 for _, v in vis if v)
         doc.add_paragraph(f"Screening check with the built-in engine: {ns} of {len(vis)} leak sources are seen by at "
                           "least one flame detector (point 0.5 m above the source). To be confirmed with Detect3D "
@@ -331,7 +408,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                [(s_.tag, ", ".join(v) or "-", "PASS" if v else "FAIL") for s_, v in vis], widths=[5, 8, 3], font=7)
     if project.d3d_targets:
         from .d3d_native import targets_summary
-        doc.add_heading("9.1 Target visibility (Detect3D targets)", 2)
+        H2("Target visibility (Detect3D targets)")
         seen, tot = targets_summary(project.d3d_targets)
         doc.add_paragraph(
             f"Detect3D targets were placed at the identified leak sources. {seen} of {tot} targets are seen by at "
@@ -341,17 +418,20 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                [(t.name, "Flame" if t.family == "flame" else "Gas", ", ".join(t.seen_by) or "-",
                  ", ".join(t.not_seen_by) or "-", "PASS" if t.n_seen else "FAIL") for t in project.d3d_targets],
                widths=[4.5, 2.2, 4, 4, 2], font=7)
+    if maps:
+        H2("Coverage maps")
     for img, cap in maps:
-        doc.add_picture(img, width=Cm(14))
-        doc.add_paragraph(cap).alignment = WD_ALIGN_PARAGRAPH.CENTER
-    for img in extra_images or []:
-        if os.path.exists(img):
-            doc.add_picture(img, width=Cm(15))
-            doc.add_paragraph(f"Detect3D output: {os.path.basename(img)}").alignment = WD_ALIGN_PARAGRAPH.CENTER
+        figure(img, cap, 15)
+    shots = [(q.get("path", ""), q.get("caption", "")) if isinstance(q, dict) else q if isinstance(q, (list, tuple)) else (q, "") for q in extra_images or []]
+    shots = [q for q in shots if q[0] and os.path.exists(q[0])]
+    if shots:
+        H2("Detect3D output")
+    for img, cap in shots:
+        figure(img, cap or os.path.basename(img), 15)
 
     if project.scenarios:
         from .coverage import scenario_coverage
-        doc.add_heading("9.2 Scenario coverage (ISA B.4)", 2)
+        H2("Scenario coverage (ISA B.4)")
         for z in project.zones:
             sc = [s for s in project.scenarios if s.zone_id == z.id]
             if not sc:
@@ -364,7 +444,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
 
     # ------------------------------------------------------------------ 10 effectiveness
     if project.effectiveness:
-        doc.add_heading("10. FGS Effectiveness (ISA-TR84.00.07 §4.6.9-4.6.11)", 1)
+        H1("FGS Effectiveness (ISA-TR84.00.07 §4.6.9-4.6.11)")
         for c in project.effectiveness:
             z = project.zone(c.zone_id)
             cov = case_coverage(project, c)
@@ -390,7 +470,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                 doc.add_paragraph(n, style="List Bullet")
 
     # ------------------------------------------------------------------ 11 assumptions
-    doc.add_heading("11. Assumptions", 1)
+    H1("Assumptions")
     base_assumptions = [
         "Gas clouds are uniform-concentration spheres (EGPC §8.2.2.1); concentration "
         f"{project.d3d_settings.get('cloud_conc_lel', 1.0):g} LFL used for open-path integration.",
@@ -405,18 +485,20 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         doc.add_paragraph(a, style="List Bullet")
 
     # ------------------------------------------------------------------ 12 software
-    doc.add_heading("12. Software and Calculations", 1)
+    H1("Software and Calculations")
+    used = any(True for _ in project.d3d_results) or bool(project.d3d_targets)
     _table(doc, ["Software", "Use"], [
         (f"{APP_NAME} v{__version__}", "Philosophy, hazard ranking (EGPC Annex C), design basis, preliminary "
                                        "volumetric coverage, greedy optimisation, FGS effectiveness, Detect3D data "
                                        "exchange and reporting."),
-        ("Detect3D (Insight Numerics)", "3D flame and gas mapping on the project CAD model (geographic and "
-                                        "scenario/CFD), optimisation, coverage maps and isovolumes."),
+        ("Detect3D (Insight Numerics)" + (" " + "/".join(sorted({x.d3d_version for x in project.d3d_results if x.d3d_version})) if used else ""),
+         "3D flame and gas mapping on the project CAD model: coverage results and targets entered in this study." if used else
+         "Planned for the verification of this layout; no Detect3D result is part of this revision."),
     ], widths=[5, 12])
     doc.add_paragraph(f"Computational grid resolution: {project.grid_res_m:g} m.")
 
     # ------------------------------------------------------------------ 13 references
-    doc.add_heading("13. References", 1)
+    H1("References")
     for i, ref in enumerate(R.REFERENCES, 1):
         doc.add_paragraph(f"[{i}] {ref}")
     doc.save(path)
@@ -428,6 +510,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
 def export_register_xlsx(project: Project, path: str) -> str:
     """All study tables in one Excel register (for review / audit)."""
     from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
     wb = Workbook()
     ws = wb.active
     ws.title = "Targets"
@@ -442,10 +525,33 @@ def export_register_xlsx(project: Project, path: str) -> str:
     for d in all_decisions(project):
         ws.append([d.zone or "All", d.topic, d.choice, d.why_en, d.ref])
     ws = wb.create_sheet("Detectors")
-    ws.append(["Tag", "Kind", "Model", "Zone", "X", "Y", "Z", "Pan", "Tilt", "X2", "Y2", "Z2", "Existing"])
+    ws.append(["Tag", "Kind", "Model", "Zone", "X (m)", "Y (m)", "Elev. (m)", "Azimuth CCW from E", "Azimuth CW from N", "Tilt", "X2", "Y2", "Z2",
+               "Set points low / high", "Duty", "Status", "Comments"])
     for d in project.detectors:
         z = project.zone(d.zone_id)
-        ws.append([d.tag, d.kind, d.model, z.name if z else "", d.x, d.y, d.z, d.pan_deg, d.tilt_deg,
-                   d.x2, d.y2, d.z2, d.existing])
+        fl, op = d.kind == "flame", d.kind == "opgd"
+        ws.append([d.tag, R.DETECTOR_KINDS.get(d.kind, d.kind), d.model, z.name if z else "", d.x, d.y, d.z, d.pan_deg % 360 if fl else None,
+                   (90 - d.pan_deg) % 360 if fl else None, d.tilt_deg if fl else None, *((d.x2, d.y2, d.z2) if op else (None,) * 3),
+                   set_points(project, d), duty(project, d), "Existing" if d.existing else "New", d.comments])
+    ws = wb.create_sheet("Coverage")
+    ws.append(["Zone", "Hazard", "Grade", "Target", "Source", f"Coverage {project.philosophy.target_voting()}", "Min acceptable", "Result"])
+    rows = summary_rows(project)
+    for q in rows:
+        ws.append([q[0], HAZARD_EN[q[1]], *q[2:]])
+    ws = wb.create_sheet("Leak sources")
+    ws.append(["Tag", "Type", "Description", "X (m)", "Y (m)", "Elev. (m)", "Zone", "Status"])
+    for q in project.leak_sources:
+        z = project.zone(q.zone_id)
+        ws.append([q.tag, q.kind, q.description, q.x, q.y, q.z, z.name if z else "", "Confirmed" if q.confirmed else "Proposed - to be confirmed"])
+    ws = wb.create_sheet("Open points")
+    ws.append(["#", "Open point"])
+    for i, q in enumerate(open_points(project, rows), 1):
+        ws.append([i, q["en"]])
+    for ws in wb:
+        for c in ws[1]:
+            c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F3864")
+        ws.freeze_panes = "A2"
+        for col in ws.columns:
+            ws.column_dimensions[col[0].column_letter].width = min(60, max(len(str(c.value or "")) for c in col) + 3)
     wb.save(path)
     return path

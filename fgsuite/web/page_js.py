@@ -22,7 +22,7 @@ function toast(t,err){const e=$('toast');e.textContent=t;e.className=err?'err':'
 async function api(path,body,raw){
   const o=body===undefined?{}:{method:'POST',body:raw?body:JSON.stringify(body)};
   const r=await fetch(path,o); const j=await r.json();
-  if(!r.ok||j.error){toast((j.error||'error')+(j.trace?'\n'+j.trace.split('\n').slice(-3).join('\n'):''),true);throw j}
+  if(!r.ok||j.error){if(j.trace) console.warn(j.trace); toast((window.AR&&j.error_ar)||j.error||'error',true);throw j}
   return j}
 function setState(j){S=j; CLS_COL=Object.assign({},j.cls_color||{}); for(const it of (S.items||[])) it.fp=it.fp||fpOf(it); refreshSide(); renderTable(); draw(); if(view!=='2d') mesh3dLater()}
 function invalidateGraph(){graph=null;graphBusy=null;hover=null;snapRes=null}

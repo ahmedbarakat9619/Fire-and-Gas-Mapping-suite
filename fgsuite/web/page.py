@@ -15,6 +15,7 @@ from .page_ui import JS_UI
 from .page_lib import JS_LIB
 from .page_shell import JS_SHELL
 from .page_smart import JS_SMART
+from .page_ar import build as _ar
 from .page_view import JS_VIEW
 from .page_ws import JS_WS
 
@@ -361,10 +362,11 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
 /*JS_VIEW*/
 /*JS_SMART*/
 /*JS_SHELL*/
+/*JS_AR*/
 </script></body></html>
 """
 
 PAGE = HTML.replace("/*JS_CORE*/", JS_CORE.replace("if(typeof module!=='undefined') module.exports=FGCore;", "")) \
     .replace("/*JS_TOL*/", "const TOL_SRV=" + json.dumps({"world": WORLD, "screen": SCREEN, "limits": LIMITS}) + ";") \
     .replace("/*JS_CAD*/", JS_CAD).replace("/*JS_LIB*/", JS_LIB).replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI) \
-    .replace("/*JS_DRAW*/", JS_DRAW).replace("/*JS_WS*/", JS_WS).replace("/*JS_VIEW*/", JS_VIEW).replace("/*JS_SMART*/", JS_SMART).replace("/*JS_SHELL*/", JS_SHELL)
+    .replace("/*JS_DRAW*/", JS_DRAW).replace("/*JS_WS*/", JS_WS).replace("/*JS_VIEW*/", JS_VIEW).replace("/*JS_SMART*/", JS_SMART).replace("/*JS_SHELL*/", JS_SHELL).replace("/*JS_AR*/", _ar())

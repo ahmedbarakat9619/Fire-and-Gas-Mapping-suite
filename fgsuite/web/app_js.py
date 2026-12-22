@@ -31,7 +31,7 @@ function css(v){return getComputedStyle(document.documentElement).getPropertyVal
 // ---------------------------------------------------------------- server
 let busyN=0; function busy(on){busyN+=on?1:-1;$('busy').style.display=busyN>0?'block':'none'}
 async function api(path,body,quiet){ busy(true); try{ const r=await fetch(path,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
-    const j=await r.json(); if(!r.ok||j.error){ if(!quiet) toast((j.error||'Error')+(j.trace?'\n'+j.trace.split('\n').slice(-3).join('\n'):''),'err'); throw j} return j } finally{busy(false)} }
+    const j=await r.json(); if(!r.ok||j.error){ if(!quiet) { if(j.trace) console.warn(j.trace); toast(LANG==='ar'&&j.error_ar||j.error||'Error','err')}; throw j} return j } finally{busy(false)} }
 function toast(t,kind){ const e=document.createElement('div'); e.className='toast '+(kind||''); e.textContent=t; const h=$('toasts'); while(h.querySelectorAll('.toast:not(.ask):not(.err):not(.busy)').length>1) h.querySelector('.toast:not(.ask):not(.err):not(.busy)').remove(); h.appendChild(e); if(kind!=='busy') setTimeout(()=>e.remove(),kind==='err'?9000:3200); return e}
 function setStudy(j){ if(j.project){P=j.project} if(j.derived) D=j.derived; if(j.refs) REF=j.refs; if('path' in j) PATH=j.path; if('dirty' in j) DIRTY=j.dirty; header()}
 function header(){ $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'; $('ppath').textContent=PATH||L('not saved yet','لم يُحفظ بعد');

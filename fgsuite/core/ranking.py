@@ -172,9 +172,10 @@ class ZoneRank:
     overridden: bool = False
 
 
-def rank_zone(project: Project, zone: Zone) -> dict:
+def rank_zone(project: Project, zone: Zone, ign_gas: bool | None = None) -> dict:
     """Zone hazard rank = highest equipment rank in the zone (ISA A.7)."""
-    ign_gas = project.d3d_settings.get("ignition_for_gas", True)
+    if ign_gas is None:
+        ign_gas = project.d3d_settings.get("ignition_for_gas", True)
     res = {}
     eqs = project.zone_equipment(zone.id)
     for hz in HAZARDS:

@@ -105,7 +105,24 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
             # points stay low for a heavy gas; a beam may also run at chest height, where it is clear of kerbs and vehicles
             up = [round(min(zone.floor_z + 1.5, zone.ceiling_z), 2)] if heavy and zone.ceiling_z - zone.floor_z > 2 else []
             cands = ([] if beams == "only" else cands) + _beams(project, zone, template, spacing, zs + up)
-    return cands
+    return _outside_solids(project, cands)
+
+
+CLEAR_M = 0.3  # a detector needs this much free space to be mounted and tested
+
+
+def _outside_solids(project: Project, cands: list) -> list:
+    """Without the positions inside a vessel, a wall or a machine, or closer than CLEAR_M to it. Points on a beam were
+    checked as free lines already."""
+    solids = project_solids(project)
+    single = [c for c in cands if c.kind != "opgd"]
+    if not single or not len(solids):
+        return cands
+    at, bad = np.array([(c.x, c.y, c.z) for c in single], float), np.zeros(len(single), bool)
+    for off in ((0, 0, 0), (CLEAR_M, 0, 0), (-CLEAR_M, 0, 0), (0, CLEAR_M, 0), (0, -CLEAR_M, 0), (0, 0, -CLEAR_M)):
+        bad |= np.asarray(solids.inside(at + np.array(off)), bool)
+    drop = {id(c) for c, b in zip(single, bad) if b}
+    return [c for c in cands if id(c) not in drop]
 
 
 def optimise(project: Project, zone: Zone, hazard: str, template: Detector, target: float,
@@ -255,7 +272,7 @@ def improve_existing(project: Project, zone: Zone, hazard: str, target: float, v
                         if q.kind == "opgd":
                             q = replace(q, x2=round(d.x2 + dx, 2), y2=round(d.y2 + dy, 2))
                         out += [q] if q.kind != "flame" else [replace(q, pan_deg=float((q.pan_deg + p) % 360)) for p in (-30, 0, 30)]
-        return out
+        return _outside_solids(project, out)
 
     for _ in range(max_moves):
         if cov(total) >= target:

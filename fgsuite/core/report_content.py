@@ -34,6 +34,90 @@ def _result_for(project, z, hz):
     return "screening", c.cov_1oon, c.cov_2oon, c.f0
 
 
+LEAK_STATE = {"confirmed": "Confirmed", "proposed": "Proposed - to be confirmed"}
+
+
+def set_points(project, d) -> str:
+    """Low / high set point of a detector: its own, else those of the philosophy."""
+    ph = project.philosophy
+    if d.kind == "flame":
+        return "-"
+    lo, hi, u = {"opgd": (ph.opgd_alarm_lelm, ph.opgd_action_lelm, "LEL.m"), "toxic": (ph.toxic_alarm_ppm, ph.toxic_action_ppm, "ppm")}.get(
+        d.kind, (ph.point_alarm_pct, ph.point_action_pct, "% LEL"))
+    if d.alarm_low is not None:
+        lo = d.alarm_low
+    if d.alarm_high is not None:
+        hi = d.alarm_high
+    return f"{lo:g} / {hi:g} {d.alarm_unit or u}"
+
+
+def duty(project, d) -> str:
+    ph = project.philosophy
+    return "Alarm" if ph.action_mode == "alarm_only" else f"Alarm {ph.alarm_voting}, action {ph.action_voting.split(' ')[0]}"
+
+
+def aim(d) -> str:
+    """Both conventions, so that the number cannot be read the wrong way round."""
+    return f"{d.pan_deg % 360:.0f} / {(90 - d.pan_deg) % 360:.0f}"
+
+
+def summary_rows(project) -> list:
+    """[(zone, hazard, grade, target, source, value, minimum, result)] of every graded hazard; a current Detect3D result comes first."""
+    from .report import verdict
+    ph, out = project.philosophy, []
+    for z in project.zones:
+        for hz, r in rank_zone(project, z).items():
+            if r.grade == "N/A":
+                continue
+            src, one, two, _c0 = _result_for(project, z, hz)
+            val = two if ph.two_oo_n() else one
+            out.append((z.name, hz, r.grade, r.target, "Detect3D" if src == "Detect3D" else "Suite (preliminary)", val, r.min_acceptable,
+                        verdict(val, r.target, r.min_acceptable)))
+    return out
+
+
+def open_points(project, rows, d3d_stale: bool = False) -> list[dict]:
+    """The points of the workflow guide that keep the study preliminary; ``rows`` from ``summary_rows``."""
+    from .coverage import zone_detectors_for
+    from .workflow import guide
+    ids, cov = {z.name: z for z in project.zones}, {}
+    for name, hz, _g, target, _s, val, _m, res in rows:
+        if zone_detectors_for(project, ids[name], hz):
+            cov[f"{ids[name].id}|{hz}"] = {"achieved": val, "target": target, "verdict": res}
+    return guide(project, cov, d3d_stale)["open"]
+
+
+def recommendations(project, rows) -> list[str]:
+    """What still has to be done or watched, from the state of the study."""
+    from .integrity import results_for
+    from .coverage import zone_detectors_for
+    from .placement import unsuitable
+    out, ph = [], project.philosophy
+    bad = [f"{z} ({HAZARD_EN[h].lower()})" for z, h, *_r, v in rows if v == "FAIL"]
+    if bad:
+        out.append(f"Improve the layout of {', '.join(bad)}: re-aim or add detectors, or justify a different design basis, until the minimum acceptable coverage is reached.")
+    if any(r[7] == "MARGINAL" for r in rows):
+        out.append("The coverage of the zones marked MARGINAL is accepted under EGPC §8.5 (80 %); record the acceptance of the company for them.")
+    if any(r[4] != "Detect3D" for r in rows):
+        out.append("Verify the layout in Detect3D on the 60 % / 90 % 3D model before the detectors are purchased (ISA §5.2); the coverage in this revision is a preliminary calculation"
+                   + ("." if all(r[4] != "Detect3D" for r in rows) else " for the zones without a Detect3D result."))
+    for z in project.zones:
+        for h in HAZARDS:
+            for d in zone_detectors_for(project, z, h) if rank_zone(project, z)[h].grade != "N/A" else ():
+                u = unsuitable(project, z, d)
+                if u and u[0] not in out:
+                    out.append(u[0] + ".")
+    if any(d.kind == "opgd" for d in project.detectors):
+        out.append("Keep the open-path beams free: supports must be rigid, and scaffolding or new steel in a beam needs a management of change.")
+    if any(d.existing for d in project.detectors):
+        out.append("Re-aimed or moved existing detectors: check the cable slack, the hazardous-area certificate and repeat the functional test after the change.")
+    out.append("Confirm detector positions on site: access for testing, vibration, water deluge, sun and hot surfaces in the field of view.")
+    out.append("Repeat the mapping when equipment, enclosures, process conditions or occupancy change (management of change).")
+    if any(not s.confirmed for s in project.leak_sources):
+        out.append("Confirm or remove the leak sources that are still proposed.")
+    return out
+
+
 def interpretation(project) -> list[str]:
     ph = project.philosophy
     out = []
@@ -176,14 +260,13 @@ def blocks(project, images: list | None = None, include_screening_maps: bool = F
     rows = []
     for d in project.detectors:
         if d.kind == "flame":
-            set_ = f"pan {d.pan_deg:.0f}° (CCW from E), tilt {abs(d.tilt_deg):.0f}° {'down' if d.tilt_deg <= 0 else 'up'}"
+            set_ = f"azimuth {d.pan_deg:.0f}° (CCW from E), tilt {abs(d.tilt_deg):.0f}° {'down' if d.tilt_deg <= 0 else 'up'}"
             loc_ = f"({d.x:.2f}, {d.y:.2f})"
         elif d.kind == "opgd":
-            set_ = (f"{d.alarm_low:g} / {d.alarm_high:g} {d.alarm_unit}" if d.alarm_high is not None else
-                    f"{ph.opgd_alarm_lelm:g} / {ph.opgd_action_lelm:g} LEL.m")
+            set_ = set_points(project, d)
             loc_ = f"({d.x:.2f}, {d.y:.2f}) - ({d.x2:.2f}, {d.y2:.2f})"
         else:
-            set_ = ""
+            set_ = set_points(project, d)
             loc_ = f"({d.x:.2f}, {d.y:.2f})"
         rows.append([d.tag, R.DETECTOR_KINDS.get(d.kind, d.kind), d.model, loc_, f"{d.z:+.2f}", set_])
     B.append(("table", "Detector schedule", ["Tag", "Type", "Model", "Location X, Y (m)", "Elev. (m)", "Settings"],

@@ -104,7 +104,7 @@ class Study:
         place = {z.id: {hz: {"model": PL.best_model(p, z, hz), **dict(zip(("z", "why_en", "why_ar"), PL.mount_height(p, z, hz)))}
                         for hz in HAZ if z.covers(hz)} for z in p.zones}
         cov = self.known_coverage()
-        return {"place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "d3d_stale": [i for i, x in enumerate(p.d3d_results) if stale(p, x)], "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
+        return {"gas_alt": {z.id: rank_zone(p, z, not ign)["gas"].grade for z in p.zones if z.covers("gas")}, "place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "d3d_stale": [i for i, x in enumerate(p.d3d_results) if stale(p, x)], "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
                 "drawing": link, "method": method, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
 
     def readiness(self, ranking) -> list:
@@ -725,6 +725,10 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                 from ..core import cad_export as CX
                 f = st.out_path(nm + "_detectors.dxf")
                 CX.export_detectors(p, f, include_leaks=True)
+            elif what == "sheets":
+                from ..core import cad_export as CX
+                f = st.out_path(nm + "_FG_layout.dxf")
+                CX.export_sheets(p, f)
             else:
                 raise ValueError("unknown export")
             if d.get("open"):

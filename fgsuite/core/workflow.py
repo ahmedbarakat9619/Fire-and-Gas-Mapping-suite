@@ -23,13 +23,16 @@ STEPS = [  # id = workspace, title, sub-title, reference
 ]
 
 
+WEIGHT = {"plant": 2, "layout": 3, "d3d": 2}  # share of the work in the progress bar
+
+
 def _basis(p: Project, add):
     i, ph = p.info, p.philosophy
     add("ok" if i.name and i.name != "New F&G Mapping Study" else "todo", "Study name", "اسم الدراسة", "name")
     have = [k for k, _, _ in R.REQUIRED_INPUTS if i.inputs_available.get(k)]
     n = len(R.REQUIRED_INPUTS)
     add("ok" if len(have) == n else "warn", f"Input documents: {len(have)} of {n} available (each missing one is an assumption)",
-        f"المدخلات: {len(have)} من {n} متوفرة (كل ناقص يبقى افتراض)", "inputs")
+        f"المدخلات: {len(have)} من {n} متوفرة (كل ناقص يبقى افتراض)", "inputs", score=len(have) / n)
     if ph.point_alarm_pct > 25 or ph.point_action_pct > 60 or ph.opgd_alarm_lelm > 1.25 or ph.opgd_action_lelm > 3:
         add("warn", "A gas set point is above the EGPC limit (25 / 60 %LEL, 1.25 / 3 LEL.m)", "نقطة ضبط غاز أعلى من حد EGPC (25 / 60 %LEL و 1.25 / 3 LEL.m)", "setpoints")
     if ph.point_alarm_pct >= ph.point_action_pct or ph.toxic_alarm_ppm >= ph.toxic_action_ppm:
@@ -75,7 +78,7 @@ def _model(p: Project, add):
             add("todo", f"{e.tag} holds {e.tox_gas} but no zone maps the toxic hazard", f"{e.tag} فيها {e.tox_gas} ومفيش منطقة للغاز السام", "zones")
             break
     if any(e.notes == "typical item of the template: check" for e in p.equipment):
-        add("info", "Equipment data still comes from the template: replace it with project data", "بيانات المعدات لسه من القالب: بدّلها ببيانات المشروع", "equipment")
+        add("warn", "Equipment data still comes from the template: replace it with project data", "بيانات المعدات لسه من القالب: بدّلها ببيانات المشروع", "equipment", score=0)
     nl = [s for s in p.leak_sources if s.confirmed]
     if p.equipment:
         add("ok" if nl else "info", f"Confirmed leak sources: {len(nl)}" + ("" if nl else " (recommended, Annex C-a)"),
@@ -131,8 +134,9 @@ def _coverage(p: Project, add, ranks, cov):
         elif c.get("achieved") is None:
             add("warn", f"{nm_e}: the graded volume is empty", f"{nm_a}: الحجم المصنّف فاضي", ref)
         else:
-            lv = {"PASS": "ok", "MARGINAL": "warn"}.get(c["verdict"], "todo")
-            add(lv, f"{nm_e}: {c['achieved']:.0%} of {c['target']:.0%}", f"{nm_a}: ‏{c['achieved']:.0%} من {c['target']:.0%}", ref)
+            part = c["verdict"] == "MARGINAL"
+            add("ok" if part or c["verdict"] == "PASS" else "todo", f"{nm_e}: {c['achieved']:.0%} of {c['target']:.0%}" + (" - accepted, EGPC §8.5" if part else ""),
+                f"{nm_a}: ‏{c['achieved']:.0%} من {c['target']:.0%}" + (" — مقبول، EGPC §8.5" if part else ""), ref)
         for t in (c or {}).get("blocked") or []:
             add("todo", f"{t}: something solid stands in the beam - move it or raise it", f"{t}: فيه جسم صلب في مسار الشعاع — حرّكه أو ارفعه", ref)
         if k2 and len(ds) == 1:
@@ -166,7 +170,7 @@ def _d3d(p: Project, add, ranks, stale):
         add("todo", "The 3D model changed after the results were imported: run Detect3D again", "الموديل 3D اتغير بعد استيراد النتائج: شغّل Detect3D تاني", "")
     if not have and not old:
         lv = "info" if p.info.phase == "feed" else "warn"
-        return add(lv, "No Detect3D results yet: the built-in engine is a preliminary check", "لسه مفيش نتائج Detect3D: المحرك الداخلي تحقق مبدئي", "import")
+        return add(lv, "No Detect3D results yet: the built-in engine is a preliminary check", "لسه مفيش نتائج Detect3D: المحرك الداخلي تحقق مبدئي", "import", score=0)
     add("ok" if len(have) == len(graded) else "warn", f"Detect3D results for {len(have)} of {len(graded)} zone hazards",
         f"نتائج Detect3D لـ {len(have)} من {len(graded)} خطر", "import")
 
@@ -202,24 +206,31 @@ def _just(p: Project, add):
         add("todo", f"Decision without a reason: {_few(blank)}", f"قرار من غير سبب: {_few(blank)}", "decisions")
 
 
-def _report(p: Project, add):
+def _report(p: Project, add, cov=None):
     i = p.info
-    for k, en, ar in (("prepared_by", "Prepared by", "اسم المُعد"), ("doc_no", "Document number", "رقم المستند")):
-        add("ok" if getattr(i, k) else "warn", en, ar, k)
-    done = sum(1 for d in deliverables(p) if d["ok"])
-    add("ok" if done == len(R.DELIVERABLES) else "todo", f"Report parts ready: {done} of {len(R.DELIVERABLES)}", f"أجزاء التقرير الجاهزة: {done} من {len(R.DELIVERABLES)}", "")
+    for k, en, ar in (("prepared_by", "Prepared by", "اسم المُعد"), ("doc_no", "Document number", "رقم المستند"), ("checked_by", "Checked by", "اسم المراجع")):
+        add("ok" if getattr(i, k) else "warn", en if getattr(i, k) else f"{en}: empty", ar if getattr(i, k) else f"{ar}: فاضي", k, score=1 if getattr(i, k) else 0)
+    done = sum(1 for d in deliverables(p, cov) if d["ok"])
+    add("ok" if done == len(R.DELIVERABLES) else "todo", f"Report parts ready: {done} of {len(R.DELIVERABLES)}", f"أجزاء التقرير الجاهزة: {done} من {len(R.DELIVERABLES)}", "", score=done / len(R.DELIVERABLES))
 
 
 def _few(tags, n=4):
     return ", ".join(tags[:n]) + (f" +{len(tags) - n}" if len(tags) > n else "")
 
 
-def deliverables(p: Project) -> list[dict]:
+def deliverables(p: Project, cov: dict | None = None) -> list[dict]:
     """The report parts of EGPC §9.2 and whether the study already has the content for them."""
     z, d = bool(p.zones), bool(p.detectors)
     if z and p.equipment and not d:  # every hazard tolerable without an F&G system: "no detection needed" is the result
         d = not any(r.grade != "N/A" for q in p.zones for r in rank_zone(p, q).values())
-    ok = {"philosophy": True, "areas": z, "method": True, "targets": z and bool(p.equipment), "maps": z and d, "zones": z, "layout": d, "table": d,
+    maps = z and d
+    for q in p.zones if maps and p.detectors else ():
+        from .coverage import zone_detectors_for
+        for h, r in rank_zone(p, q).items():
+            c = (cov or {}).get(f"{q.id}|{h}")
+            if r.grade != "N/A" and (not zone_detectors_for(p, q, h) or c and c.get("verdict") == "FAIL"):
+                maps = False
+    ok = {"philosophy": True, "areas": z, "method": True, "targets": z and bool(p.equipment), "maps": maps, "zones": z, "layout": d, "table": d,
           "assumptions": bool(p.assumptions), "software": True, "references": True}
     return [{"key": k, "en": en, "ar": ar, "ws": ws, "ok": ok[k]} for k, en, ar, ws in R.DELIVERABLES]
 
@@ -230,15 +241,17 @@ def guide(p: Project, cov: dict | None = None, stale: bool = False) -> dict:
     steps, nxt = [], None
     run = {"project": lambda a: _basis(p, a), "plant": lambda a: _model(p, a), "ranking": lambda a: _risk(p, a, ranks),
            "layout": lambda a: _coverage(p, a, ranks, cov), "d3d": lambda a: _d3d(p, a, ranks, stale), "eff": lambda a: _eff(p, a, cov),
-           "just": lambda a: _just(p, a), "report": lambda a: _report(p, a)}
+           "just": lambda a: _just(p, a), "report": lambda a: _report(p, a, cov)}
     for sid, en, ar, sen, sar, ref in STEPS:
         items: list = []
-        run[sid](lambda lv, e, a, at="": items.append({"lv": lv, "en": e, "ar": a, "at": at}))
+        run[sid](lambda lv, e, a, at="", score=None: items.append({"lv": lv, "en": e, "ar": a, "at": at, "score": score}))
         lv = [i["lv"] for i in items]
         st = "todo" if "todo" in lv else "warn" if "warn" in lv else "ok" if "ok" in lv else "info"
-        real = [x for x in lv if x != "info"]
+        real = [i["score"] if i["score"] is not None else {"ok": 1.0, "warn": .6}.get(i["lv"], 0.0) for i in items if i["lv"] != "info"]
+        for i in items:
+            i.pop("score")
         steps.append({"id": sid, "en": en, "ar": ar, "sub_en": sen, "sub_ar": sar, "ref": ref, "state": st, "items": items,
-                      "done": round(sum(1.0 if x == "ok" else .7 if x == "warn" else 0 for x in real) / len(real), 3) if real else None})
+                      "done": round(sum(real) / len(real), 3) if real else None})
         if nxt is None and "todo" in lv:
             it = next(i for i in items if i["lv"] == "todo")
             nxt = {"ws": sid, **it}
@@ -248,5 +261,7 @@ def guide(p: Project, cov: dict | None = None, stale: bool = False) -> dict:
             if it:
                 nxt = {"ws": s["id"], **it}
                 break
-    part = [s["done"] for s in steps if s["done"] is not None]
-    return {"steps": steps, "next": nxt, "progress": 0.0 if not (p.zones or p.equipment) else round(sum(part) / max(len(part), 1), 3), "deliverables": deliverables(p)}
+    part = [(s["done"], WEIGHT.get(s["id"], 1)) for s in steps if s["done"] is not None]
+    left = [{"ws": s["id"], **i} for s in steps for i in s["items"] if i["lv"] in ("todo", "warn")]
+    return {"steps": steps, "next": nxt, "open": left, "status": "preliminary" if left else "complete", "deliverables": deliverables(p, cov),
+            "progress": 0.0 if not (p.zones or p.equipment) else round(sum(d * w for d, w in part) / max(sum(w for _d, w in part), 1), 3)}

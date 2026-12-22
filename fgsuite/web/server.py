@@ -28,6 +28,7 @@ from .app_page import APP_PAGE
 from . import geo_api as GA
 from . import smart_api as SA
 from ..core import smart as SM
+from .. import __version__
 from . import study as SY
 
 
@@ -225,7 +226,7 @@ def make_handler(st: State):
                     return self._send(200, data, ctype, {"Content-Disposition": f'{disp}; filename="{os.path.basename(p)}"'})
                 return self._json({"error": "not found"}, 404)
             except Exception as e:  # noqa: BLE001
-                return self._json({"error": str(e), "trace": traceback.format_exc()[-1500:]}, 400)
+                return self._json({**_say(e), "trace": traceback.format_exc()[-1500:]}, 400)
 
         def _study(self, method, path, d):
             try:
@@ -233,7 +234,7 @@ def make_handler(st: State):
             except KeyError:
                 return self._json({"error": "not found"}, 404)
             except Exception as e:  # noqa: BLE001
-                return self._json({"error": str(e), "trace": traceback.format_exc()[-1500:]}, 400)
+                return self._json({**_say(e), "trace": traceback.format_exc()[-1500:]}, 400)
             return self._json(out)
 
         def do_POST(self):
@@ -450,11 +451,26 @@ def make_handler(st: State):
                     st.autosave()
                     return self._json(st.summary())
             except Exception as e:  # noqa: BLE001
-                return self._json({"error": str(e), "trace": traceback.format_exc()[-1500:]}, 400)
+                return self._json({**_say(e), "trace": traceback.format_exc()[-1500:]}, 400)
     return H
 
 
-TOOL_VERSION = "7.0"
+def _say(e: Exception) -> dict:
+    """What the user reads when a step fails: our own messages as they are, never a bare Python one."""
+    if isinstance(e, PermissionError):
+        f = os.path.basename(str(e.filename or ""))
+        return {"error": f"{f or 'The file'} cannot be written: it is open in another program (Word, Excel, AutoCAD) or the folder is protected. Close it and try again.",
+                "error_ar": f"مش قادر أكتب {f or 'الملف'}: مفتوح في برنامج تاني (Word أو Excel أو AutoCAD) أو الفولدر محمي. اقفله وجرّب تاني."}
+    if isinstance(e, FileNotFoundError) and e.filename:
+        return {"error": f"The file was not found: {e.filename}", "error_ar": f"الملف مش موجود: {e.filename}"}
+    if isinstance(e, (ValueError, RuntimeError)) and str(e):
+        return {"error": str(e)}
+    k = f"{type(e).__name__}: {e}"[:140]
+    return {"error": f"This step could not be finished; nothing was changed. Save the study and send this line to support: {k}",
+            "error_ar": f"الخطوة دي ما كملتش ومفيش حاجة اتغيرت. احفظ الدراسة وابعت السطر ده للدعم: {k}"}
+
+
+TOOL_VERSION = ".".join(__version__.split(".")[:2])
 
 
 class _Server(ThreadingHTTPServer):
