@@ -143,11 +143,11 @@ def build_items(project, include_equipment: bool = True) -> list[dict]:
             items.append({"name": r.name, "shape": "cyl", "layer": "D3D_PIPES", "p1": (r.x1, r.y1, r.z1),
                           "p2": (r.x2, r.y2, r.z2), "r": r.od / 2})
     for f in project.fittings:
-        if f.include:
+        if f.include and f.blocks:
             lay = "D3D_VALVES" if f.kind == "valve" else "D3D_FITTINGS"
             items.append({"name": f.name, "shape": "box", "layer": lay,
                           "p1": (f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2),
-                          "p2": (f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)})
+                          "p2": (f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2), "real": f.body() if f.shape != "box" else None})
     if include_equipment:
         for e in project.equipment:
             if not getattr(e, "solid", True):

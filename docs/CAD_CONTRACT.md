@@ -1,4 +1,4 @@
-# Contract of the CAD engine (v6.7)
+# Contract of the CAD engine (v6.8)
 
 What an asset library, a Detect3D exporter or a new Studio UI can rely on. Nothing here needs a change of the engine.
 

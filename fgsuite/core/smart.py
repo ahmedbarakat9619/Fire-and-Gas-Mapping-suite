@@ -729,6 +729,8 @@ def class_of(s, pts, layer="", circle=None) -> dict:
         return {"cls": it.cls, "h": round(z1 - z0, 4), "type": same, "like": it.id, "params": dict(it.params) if same else {}, "why": f"{why} {it.id}"}
     # 2. words in the layer name
     word, w = RM._word(layer, bool(circle))
+    if circle and not word and RM._word(layer, False)[0] == "loading_arm":            # its riser
+        word, w = RM._word(layer, False)
     if word == "loading_arm":                        # brackets, rails and bolts are drawn on that layer too, and an arm has many parts
         c = (circle[0], circle[1]) if circle else (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
         old = next((it for it in s.items if it.asset == word and not it.candidate and math.dist((it.x, it.y), c) < 2.0), None)
@@ -763,6 +765,137 @@ def class_of(s, pts, layer="", circle=None) -> dict:
     if L <= .8:
         return {"cls": "structure", "h": default_h(df, "structure"), "type": "", "why": "small support / post"}
     return {"cls": "equipment", "h": default_h(df, "equipment"), "type": "", "why": "outline without other information"}
+
+
+# ============================================================================ loading arms
+def _arm_base(s, pts, layer, circle=None):
+    """(x, y, axis) of the riser of an arm and the box of everything drawn with it: the parts on its layer that touch each
+    other, starting at the outline that was picked. The riser is the round part in the middle, else the middle of the parts."""
+    ring = SH.circle_pts(*circle[:3], 16) if circle else [tuple(p[:2]) for p in pts]
+    x, y, a, *_ = SH.min_area_rect(ring)
+    axis = 0.0 if circle else math.degrees(a) % 90
+    box = [min(p[0] for p in ring), min(p[1] for p in ring), max(p[0] for p in ring), max(p[1] for p in ring)]
+    idx, tf = C.get_index(s.source), s.cad_settings().transform()
+    B, D = [], []
+    for P, lay in zip(idx.polys, idx.layers):
+        if str(lay) == layer:
+            q = np.array([tf.to_local(float(p[0]), float(p[1])) for p in P])
+            e = q[1:] - q[:-1]
+            B.append((*q.min(0), *q.max(0), len(q)))
+            D.append((np.hypot(*e.T), np.degrees(np.arctan2(e[:, 1], e[:, 0])) % 90))
+    B = np.array(B, float).reshape(-1, 5)
+    if not len(B) or len(B) > 20000:
+        return (x, y, axis), box
+    got = np.zeros(len(B), bool)
+    while True:
+        m = ~got & (B[:, 0] <= box[2] + .1) & (B[:, 2] >= box[0] - .1) & (B[:, 1] <= box[3] + .1) & (B[:, 3] >= box[1] - .1)
+        if not m.any():
+            break
+        got |= m
+        box = [min(box[0], B[m, 0].min()), min(box[1], B[m, 1].min()), max(box[2], B[m, 2].max()), max(box[3], B[m, 3].max())]
+        if max(box[2] - box[0], box[3] - box[1]) > 25:           # the layer holds more than arms
+            return (x, y, axis), [min(p[0] for p in ring), min(p[1] for p in ring), max(p[0] for p in ring), max(p[1] for p in ring)]
+    Q, turn = B[got], np.zeros(90)
+    L, A = (np.concatenate([D[i][k] for i in np.nonzero(got)[0]]) for k in (0, 1))
+    np.add.at(turn, np.round(A).astype(int) % 90, L)             # the direction of most of its lines
+    k = int(turn.argmax())
+    off = (A - k + 45) % 90 - 45
+    m = np.abs(off) <= 1
+    axis = round(float((k + (off[m] * L[m]).sum() / max(L[m].sum(), 1e-9)) % 90), 2) if m.any() else axis
+    axis = 0.0 if min(axis, 90 - axis) < .25 else axis
+    w, h = Q[:, 2] - Q[:, 0], Q[:, 3] - Q[:, 1]
+    c = Q[(Q[:, 4] >= 9) & (np.abs(w - h) < .03 * np.maximum(w, h)) & (w > .15) & (w < 2.0)]
+    M = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    small = max(box[2] - box[0], box[3] - box[1]) < 4
+    if len(c):
+        k = max(c.tolist(), key=lambda q: q[2] - q[0] - (.5 * math.dist(M, ((q[0] + q[2]) / 2, (q[1] + q[3]) / 2)) if small else 0))
+        x, y = (k[0] + k[2]) / 2, (k[1] + k[3]) / 2
+    elif small:
+        x, y = M
+    return (x, y, axis), box
+
+
+def _arm_feed(g, items, x, y, axis):
+    """(direction in degrees from the riser to the pipe that ends at it, od) of the largest such pipe, modelled or drawn; None = none."""
+    best = None
+
+    def take(P, od):
+        nonlocal best
+        for Q in (P, P[::-1]):
+            e, d = Q[0], math.dist(Q[0], (x, y))
+            far = max(math.dist(q, (x, y)) for q in Q)
+            if not .1 < d < 4.5 or far < d + 2 or od < .08:      # shorter ones belong to the arm itself
+                continue
+            a = math.degrees(math.atan2(e[1] - y, e[0] - x))
+            k = axis + 90 * round((a - axis) / 90)
+            if d * abs(math.sin(math.radians(a - k))) < .05 + .15 * od and (best is None or od > best[1] + .005):
+                best = (k % 360, od)
+    for it in items:
+        if it.kind in ("run", "pipe") and it.cls == "pipe" and not it.candidate:
+            take([tuple(q[:2]) for q in (it.run_path() if it.kind == "run" else [(it.x1, it.y1), (it.x2, it.y2)])], it.od)
+    if best or g is None or g._seg_grid is None or not len(g.segs):
+        return best
+    R, found = SH._Rays(g), []
+    for k in range(4):                                           # two edges at the same distance on both sides of the line to the riser
+        t = (math.cos(math.radians(axis + 90 * k)), math.sin(math.radians(axis + 90 * k)))
+        last = 0.0
+        for i in range(24):
+            p = _at((x, y), t, 1.0 + .15 * i, 1e-4)
+            a, b = (R.hits(*p, s * -t[1], s * t[0], .7, 6) for s in (1, -1))
+            w = max((q[0] + v[0] for q in a for v in b if abs(q[0] - v[0]) < .01 + .02 * q[0] and .08 < q[0] + v[0] and std_od(q[0] + v[0], .015)), default=0.0)
+            if w and abs(w - last) < .004:
+                found.append((w, p))
+            last = w
+    found.sort(key=lambda q: -q[0])
+    seen = []
+    for w, p in found:
+        if best and w < best[1]:
+            break
+        if len(seen) >= 6 or any(abs(w - v) < .004 and math.dist(p, q) < .5 for v, q in seen):
+            continue
+        seen.append((w, p))
+        r = pipe_body(g, *p)
+        if r and r["quality"] >= .6:
+            take([tuple(q[:2]) for q in r["path"]], r["od"])
+    for k in range(0 if best else 4):                            # it may end in a bend or a reducer
+        for d in (3.4, 3.9, 4.4):
+            r = pipe_near(g, *_at((x, y), (math.cos(math.radians(axis + 90 * k)), math.sin(math.radians(axis + 90 * k))), d), .05)
+            if "od" in r and r["quality"] >= .6:
+                take([tuple(q[:2]) for q in r["path"]], r["od"])
+    return best
+
+
+def arm_place(s, g, pts, layer, circle=None) -> dict:
+    """Where a loading arm stands and where it points: {'x', 'y', 'rot', 'params', 'why'}.
+
+    An arm that is drawn stretched out points where it is drawn. Else it points away from the pipe that feeds it. An arm
+    that the engineer has turned or resized by hand is the example for the next ones on the same layer."""
+    (x, y, axis), box = _arm_base(s, pts, layer, circle)
+    M = getattr(g, "_arms", None) if g is not None else {}
+    if M is None:
+        M = g._arms = {}
+    n = tuple((i.id, i.od, str(i.path)) for i in s.items if i.kind in ("run", "pipe") and i.cls == "pipe" and not i.candidate)
+
+    def feed(x, y, axis):
+        k = (round(x, 2), round(y, 2), round(axis, 1), hash(n))
+        if k not in M:
+            M[k] = _arm_feed(g, s.items, x, y, axis)
+        return M[k]
+    out = {"x": round(x, 4), "y": round(y, 4), "rot": None, "params": {}, "why": ""}
+    ext = {0: box[2] - x, 90: box[3] - y, 180: x - box[0], 270: y - box[1]}
+    a = max(ext, key=ext.get)
+    if ext[a] > 3 and ext[a] > 1.6 * ext[(a + 180) % 360] and ext[a] > 1.6 * max(ext[(a + 90) % 360], ext[(a + 270) % 360]):
+        return {**out, "rot": float(a), "params": {"reach": round(min(ext[a], 20.0), 2)}, "why": "points where it is drawn"}
+    f = feed(x, y, axis)
+    old = next((i for i in reversed(s.items) if i.asset == "loading_arm" and not i.candidate and i.layer == layer), None)
+    if old is not None:
+        out["params"] = {k: old.params[k] for k in ("H", "reach", "dn") if k in old.params}
+        q = feed(old.x, old.y, axis)
+        if not f or q and (abs((old.rot - q[0]) % 360 - 180) > 1 or f[0] != q[0] and f[1] < .9 * q[1]):
+            return {**out, "rot": old.rot, "why": f"turned like {old.id}"}
+    if f:
+        return {**out, "rot": (f[0] + 180) % 360, "why": f"points away from its {PD.nps(_dn(f[1]))} pipe"}
+    return {**out, "rot": axis, "why": "direction not in the drawing: set Turned °"}
 
 
 # ============================================================================ levels

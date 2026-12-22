@@ -203,6 +203,11 @@ def export_handover(project: Project, path: str) -> str:
         a = t.fwd_xyz(o.x, o.y, o.z0)
         b_ = t.fwd_xyz(o.x + o.length, o.y + o.width, o.z1)
         ws.append([o.name, "Obstruction"] + [round(v, 3) for v in a] + [round(v, 3) for v in b_])
+    for f in project.fittings:
+        if f.include:
+            a = t.fwd_xyz(f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2)
+            b_ = t.fwd_xyz(f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)
+            ws.append([f.name, "Valve" if f.kind == "valve" else "Fitting"] + [round(v, 3) for v in a] + [round(v, 3) for v in b_])
     _style_header(ws, len(cols))
 
     ws = wb.create_sheet("Detect3D set-up")

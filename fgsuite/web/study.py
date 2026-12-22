@@ -256,6 +256,13 @@ class Study:
                 if keep("fit", new, new.name):
                     p.fittings.append(new)
                     n["fittings"] += 1
+            elif it.kind == "asset" and (kind := _fitting_kind(it.asset)):
+                for o in obstacles_of(it, by, kids, sess.options()):
+                    new = Fitting(name=o.name, kind=kind, x=_r(o.x + o.length / 2), y=_r(o.y + o.width / 2), z=_r((o.z0 + o.z1) / 2), lx=o.length, ly=o.width,
+                                  lz=_r(o.z1 - o.z0), shape=o.shape, rings=o.rings, blocks=o.blocks, asset=o.asset)
+                    if keep("fit", new, new.name):
+                        p.fittings.append(new)
+                        n["fittings"] += 1
             else:
                 new = [o for o in obstacles_of(it, by, kids, sess.options()) if keep("obs", o, o.name)]
                 p.obstacles += new
@@ -384,6 +391,15 @@ class Study:
         base = os.path.dirname(self.path) if self.path else os.path.join(self.workdir, "outputs")
         os.makedirs(base, exist_ok=True)
         return os.path.join(base, name)
+
+
+def _fitting_kind(key: str) -> str:
+    """The kind of a library item that belongs to the pipes (valve, flange, reducer ...), '' = anything else."""
+    from ..core.type_registry import REGISTRY
+    t = REGISTRY.get(key)
+    if t is None or t.place == "path" or t.category not in ("Valves", "Piping", "Piping specials") or t.cls != "pipe" and t.category != "Valves":
+        return ""
+    return "valve" if t.category == "Valves" else key if key in ("flange", "reducer", "tee", "elbow") else "fitting"
 
 
 def obstacles_of(it, by=None, kids=None, opts=None) -> list:

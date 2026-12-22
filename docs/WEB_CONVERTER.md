@@ -77,6 +77,11 @@
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
 
+### الجديد في الإصدار 6.8: اللودنج آرم والمحابس
+
+- **اللودنج آرم:** كليك على أي جزء كبير من قاعدته (المربع أو الدايرة) بيحطه على عموده بالظبط. اتجاهه عكس الماسورة اللي بتغذيه، ولو مرسوم مفرود بياخد اتجاهه وطوله من الرسمة. لو لفّيت واحد أو غيّرت طوله بإيدك، اللي بعده على نفس الطبقة بيطلع زيه. لو الاتجاه مش باين في الرسمة، الرسالة بتقولك تكتب **Turned °**.
+- **Send to study:** البلوف والفلانشات والريديوسرات بتتنقل لخانة **المحابس والقطع** بدل العوائق، بنفس شكلها في الـ 3D وفي حساب التغطية وفي ملفات الدراسة. الدراسات القديمة بتتحول لما تعمل Send to study تاني.
+
 ### الجديد في الإصدار 6.7: بلوف وفلانشات لوحدها، وسرعة
 
 - **كليك واحد على الماسورة** بـ Smart pick أو Trace pipe بيعمل الماسورة ومعاها البلوف والفلانشات والريديوسرات المرسومة عليها وعند طرفيها، وكلها في خطوة Undo واحدة. لو عايز الماسورة لوحدها شيل علامة **with fittings** من الشريط اللي فوق.
@@ -286,6 +291,11 @@
 `python -m fgsuite.web` (or `FG_Mapping_Suite.exe --web`) starts a local web tool (127.0.0.1 only, standard library
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
+
+### New in v6.8: loading arms and valves
+
+- **Loading arm**: a click on any larger part of its base (the square or the round riser) puts it exactly on its riser. It points away from the pipe that feeds it; an arm that is drawn stretched out takes its direction and reach from the drawing. When you turn or lengthen one by hand, the next ones on the same layer follow it. If the drawing does not show the direction, the message asks for **Turned °**.
+- **Send to study**: valves, flanges and reducers go to **Valves / fittings** and no longer to the obstacles, with the same solids in the 3D model, the coverage and the study files. An older study changes over at the next Send to study.
 
 ### New in v6.7: valves and flanges by themselves, and speed
 

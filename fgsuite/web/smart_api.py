@@ -64,8 +64,9 @@ def _cl(s, path, od, d):
     return (cl, "", "") if d.get("cl_fixed") else SM.pipe_level(s.items, path, od, cl)
 
 
-def _area(s, q, d):
+def _area(st, q, d):
     """An outline as an item: (item, message)."""
+    s = st.s
     pts, circ, layer = q.get("pts") or [], q.get("circle"), q.get("layer") or ""
     c = {"cls": d["cls"], "h": None, "type": "", "why": ""} if d.get("cls") else SM.class_of(s, pts, layer, circ)
     h, z0 = _num(d, "h"), _num(d, "z0")
@@ -77,6 +78,10 @@ def _area(s, q, d):
             at, p = AL._fit(t, g, REGISTRY.clean(c["type"], {**c.get("params", {}), **({"H": h} if h else {})}))
             if at.get("rot") is not None and abs(at["rot"] - 90 * round(at["rot"] / 90)) < .25:
                 at["rot"] = 90.0 * round(at["rot"] / 90)
+            if c["type"] == "loading_arm":
+                a = SM.arm_place(s, st.trace_graph(purpose="snap"), pts, layer, circ)
+                at, p = {k: a[k] for k in ("x", "y", "rot")}, REGISTRY.clean(c["type"], {**p, **a["params"], **({"H": h} if h else {})})
+                c["why"] += f" · {a['why']}"
             it = AS.create(c["type"], p, z=z0 or 0.0, **at)[0]
         except ValueError:
             it = None
@@ -206,7 +211,7 @@ def _found(st, d):
         it, msg = _part(st, q, _num(d, "cl") if _num(d, "cl") is not None else s.d().pipe_cl_z, d.get("cl_fixed"), q["layer"])
         return [it], [], f"{it.name} · {q['why']}{msg[len(it.name):]}", ""
     if q["kind"] == "area":
-        it, msg = _area(s, q, d)
+        it, msg = _area(st, q, d)
         A = abs(K.SG.area([p[:2] for p in it.footprint()]))
         for o in s.items:
             if o.kind == it.kind and not o.candidate and o.asset == it.asset and A > 0:

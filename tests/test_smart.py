@@ -399,3 +399,69 @@ def test_small_parts_on_the_loading_arm_layer_are_not_arms(app):
     s.items = [Item("ST9", "prism", "structure", "ST9", layer=lay, pts=sq(x + 40, y, .25), z0=0, z1=1)]
     assert SM.class_of(s, sq(x + 44, y, .6), lay)["type"] == "loading_arm"                      # a bracket modelled before changes nothing
     assert SM.class_of(s, sq(x + 44, y, .25), lay)["like"] == "ST9"
+
+
+def _arms(path, deg, boom=0.0):
+    """Two loading arms (a square base with a round riser, lines and bolts) fed by 16" pipes from +y; the second pipe ends in
+    a reducer. ``boom`` = the first arm is drawn stretched out that far to -x."""
+    import ezdxf
+    doc = ezdxf.new("R2018", units=4)
+    m, a = doc.modelspace(), math.radians(deg)
+    P = lambda x, y: ((x * math.cos(a) - y * math.sin(a) + MP.OX) * 1000, (x * math.sin(a) + y * math.cos(a) + MP.OY) * 1000)  # noqa: E731
+
+    def ln(*pts, lay="0"):
+        for u, v in zip(pts, pts[1:]):
+            m.add_line(P(*u), P(*v), dxfattribs={"layer": lay})
+    A, r = "MARINE LOADING ARM", .2032
+    for cx in (0, 6):
+        ln((cx - 1, -1), (cx + 1, -1), (cx + 1, 1), (cx - 1, 1), (cx - 1, -1), lay=A)
+        for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):                                       # four stiffeners
+            ln((cx + .3 * sx, .25 * sy), (cx + .9 * sx, .85 * sy), (cx + .9 * sx, .95 * sy), (cx + .25 * sx, .3 * sy), lay=A)
+        m.add_circle(P(cx, 0), 350, dxfattribs={"layer": A})
+        y = 1.6 if cx == 0 else 3.4
+        for s in (-r, r):
+            ln((cx + s, y), (cx + s, 12))
+        ln((cx - r, y), (cx + r, y)), ln((cx - r, 12), (cx + r, 12)), ln((cx + 1.1, .16), (cx + 2.4, .16)), ln((cx + 1.1, -.16), (cx + 2.4, -.16))   # a short piece of the arm
+    ln((6 - r, 3.4), (6 - .1, 2.9), (6 + .1, 2.9), (6 + r, 3.4))
+    if boom:
+        ln((-.35, .1), (-boom, .1), (-boom, -.1), (-.35, -.1), lay=A)
+    doc.saveas(path)
+    return lambda s, x, y: s.cad_settings().transform().to_local(*P(x, y))
+
+
+@pytest.mark.parametrize("deg", [0, 30, 90])
+def test_a_loading_arm_stands_on_its_riser_and_points_away_from_its_pipe(app, tmp_path, deg):
+    f = tmp_path / "arms.dxf"
+    to = _arms(f, deg)
+    app("/api/open", path=str(f))
+    s = app.st.s
+
+    def pick(x, y, **k):
+        q = to(s, x, y)
+        return app("/api/smart/pick", x=q[0], y=q[1], r=.05, cl=1.5, stack=True, levels=True, **k)
+
+    def is_at(it, x, y, rot):
+        assert it["asset"] == "loading_arm" and math.dist((it["x"], it["y"]), to(s, x, y)) < .01, it
+        assert abs((it["rot"] - rot + 180) % 360 - 180) < .3, (it["rot"], rot)
+    for cx in (0, 6):                                            # any part of the base, before a pipe is modelled
+        for q in ((cx - .8, 0), (cx, .8), (cx, 0)):
+            is_at(one(pick(*q, preview=True)), cx, 0, 270 + deg)
+    assert [i["asset"] or i["kind"] for i in pick(0, 6)["items"]][0] == "run"
+    r = pick(-.8, 0)
+    is_at(one(r), 0, 0, 270 + deg)
+    assert "points away from its 16\" pipe" in r["message"]
+    is_at(one(pick(5.2, 0, preview=True)), 6, 0, 270 + deg)
+    arm = next(i for i in s.items if i.asset == "loading_arm")   # the engineer turns and lengthens the first one
+    arm.rot, arm.params["reach"] = (250 + deg) % 360, 9.0
+    q = pick(5.2, 0)
+    is_at(one(q), 6, 0, 250 + deg)
+    assert one(q)["params"]["reach"] == 9 and f"turned like {arm.id}" in q["message"]
+
+
+def test_a_stretched_loading_arm_points_where_it_is_drawn(app, tmp_path):
+    f = tmp_path / "arms.dxf"
+    to = _arms(f, 0, boom=8.0)
+    app("/api/open", path=str(f))
+    q = to(app.st.s, 0, .8)
+    it = one(app("/api/smart/pick", x=q[0], y=q[1], r=.05, cl=1.5, stack=True, levels=True))
+    assert it["rot"] == 180 and it["params"]["reach"] == pytest.approx(8, abs=.02)

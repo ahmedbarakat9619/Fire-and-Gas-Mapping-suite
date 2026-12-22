@@ -191,6 +191,16 @@ class Fitting:
     ly: float = 0.5
     lz: float = 0.5
     include: bool = True
+    # real shape inside the box, as in ``Obstacle`` (it follows when the fitting is moved / resized)
+    shape: str = "box"
+    rings: list = field(default_factory=list)
+    blocks: bool = True
+    asset: dict = field(default_factory=dict)
+
+    def body(self) -> "Obstacle":
+        """The same thing as an obstacle, for everything that works with real shapes."""
+        return Obstacle(id=self.id, name=self.name, x=self.x - self.lx / 2, y=self.y - self.ly / 2, length=self.lx, width=self.ly,
+                        z0=self.z - self.lz / 2, z1=self.z + self.lz / 2, shape=self.shape, rings=self.rings, blocks=self.blocks, asset=self.asset)
 
 
 @dataclass

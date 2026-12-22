@@ -348,7 +348,9 @@ def project_solids(project) -> Solids:
         if r.include and r.od > 0:
             out.append(Tube((r.x1, r.y1, r.z1), (r.x2, r.y2, r.z2), r.od / 2))
     for f in project.fittings:
-        if f.include:
+        if f.include and f.shape != "box":
+            out += obstacle_solids(f.body()) if f.blocks else []
+        elif f.include:
             h = np.array([f.lx, f.ly, f.lz]) / 2
             c = np.array([f.x, f.y, f.z], float)
             out.append(Solid(c - h, c + h))

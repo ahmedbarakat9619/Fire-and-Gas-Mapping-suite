@@ -303,6 +303,42 @@ def test_study_uses_the_same_solids(tmp_path):
     assert not project_solids(st.p).blocked(np.array([-5., 5, 5]), np.array([[9., 5, 5]]))[0]
 
 
+def test_valves_and_flanges_go_to_the_valves_of_the_study(tmp_path):
+    from fgsuite.core import detect3d, model3d as M3
+    from openpyxl import load_workbook
+    st = Study(str(tmp_path))
+    s = sess(make("v_ball", {"z0": 1}, x=9, y=9, rot=30), make("flange", x=3, y=3), make("reducer", x=6, y=3), make("tank", x=20, y=20), make("loading_arm", x=30, y=30))
+    s.source = "a.dxf"
+    s.items[1].occ = "pass"
+    n = st.from_drawing(s, {})
+    p = st.p
+    assert n["fittings"] == len(p.fittings) == 3 and n["obstacles"] == len(p.obstacles) == 2
+    assert [f.kind for f in p.fittings] == ["valve", "flange", "reducer"] and [f.blocks for f in p.fittings] == [True, False, True]
+    v = p.fittings[0]
+    x0, y0, x1, y1 = (f(q[i] for q in s.items[0].footprint()) for f, i in ((min, 0), (min, 1), (max, 0), (max, 1)))
+    assert (v.x - v.lx / 2, v.y - v.ly / 2, v.x + v.lx / 2, v.y + v.ly / 2) == pytest.approx((x0, y0, x1, y1), abs=.35)
+    # the same solids as an obstacle: also from a saved study, and they follow the valve when it is moved
+    ref = Project(obstacles=obstacles_of(s.items[0]))
+    eye, to = np.array([9., 9, 8]), np.array([[x, y, 0.] for x in np.arange(8, 10.01, .1) for y in np.arange(8, 10.01, .1)])
+    want = project_solids(ref).blocked(eye, to)
+    p2 = Project.from_dict(json.loads(json.dumps(p.to_dict())))
+    assert want.any() and not want.all()
+    for q in (p, p2):
+        assert (project_solids(q).blocked(eye, to) == want).all()
+    p2.fittings[0].x += 50
+    assert not project_solids(p2).blocked(eye, to).any() and (project_solids(p2).blocked(eye + [50, 0, 0], to + [50, 0, 0]) == want).all()
+    lay = [r[10] for r in M3.box_table(p)[1:]]
+    assert "D3D_VALVES" in lay and "D3D_FITTINGS" in lay and not any("Flange" in r[0] for r in M3.box_table(p))
+    assert M3.write_3d_dxf(p, str(tmp_path / "m.dxf"))["audit_errors"] == 0
+    # again: the same ids, and what the engineer set stays
+    ids = [f.id for f in p.fittings]
+    p.fittings[2].include = False
+    st.from_drawing(s, {})
+    assert [f.id for f in p.fittings] == ids and not p.fittings[2].include and len(p.obstacles) == 2
+    old = Project.from_dict({"fittings": [{"name": "V", "x": 1, "y": 1, "z": 1}]})                  # a study from before
+    assert old.fittings[0].shape == "box" and len(project_solids(old)) == 1
+
+
 def test_classic_box_table_flags_and_open_items(tmp_path):
     from fgsuite.core import model3d as M3
     p = Project()

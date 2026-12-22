@@ -67,8 +67,11 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
                     solid_capstyle="butt", zorder=3.5)
     for f in getattr(project, "fittings", []):
         if f.include:
-            ax.add_patch(Rectangle((f.x - f.lx / 2, f.y - f.ly / 2), f.lx, f.ly, fc="#d7263d", ec="none", alpha=0.6,
-                                   zorder=3.6))
+            kw = dict(fc="#d7263d", ec="none", alpha=0.6, zorder=3.6)
+            for r in outline_rings(f.body()):
+                ax.add_patch(Polygon(r, closed=True, **kw))
+            if f.shape == "box":
+                ax.add_patch(Rectangle((f.x - f.lx / 2, f.y - f.ly / 2), f.lx, f.ly, **kw))
     for o in project.obstacles:
         if zone and (o.x > zone.x1 or o.x + o.length < zone.x0 or o.y > zone.y1 or o.y + o.width < zone.y0):
             continue
