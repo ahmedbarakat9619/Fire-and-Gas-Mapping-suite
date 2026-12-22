@@ -1,4 +1,4 @@
-# Contract of the CAD engine (v6.6)
+# Contract of the CAD engine (v6.7)
 
 What an asset library, a Detect3D exporter or a new Studio UI can rely on. Nothing here needs a change of the engine.
 
@@ -74,7 +74,9 @@ vertex_set vertex_add vertex_del edge_arc edge_line simplify`
 | `/api/asset/create` | `type` or `preset`, `params`, `x, y, z, rot, flip` or `axis` or `path, closed` or `pts, holes`; `on` (pipe id), `stack`, `leaks`, `preview` | difference + `leaks, zones` |
 | | also `fit` (take size and angle from the drawn symbol), `need` (refuse where there is no pipe or symbol), `fixed_z` | |
 | `/api/asset/fit` | `id`, `a, b` (middles of its two ends), `w` (across), `params`, `preview` | difference |
-| `/api/smart/pick` | `x, y, r, policy, max_gap` or `pts, holes` or `circle`; `cls` (empty = auto), `h, z0, stack, cl, cl_fixed, levels, preview` | difference, or `same` (id already in the model) |
+| `/api/smart/pick` | `x, y, r, policy, max_gap` or `pts, holes` or `circle`; `cls` (empty = auto), `h, z0, stack, cl, cl_fixed, levels, preview`; `fits` (default true: a pipe comes with its valves, flanges and reducers) | difference, or `same` (id already in the model) |
+| `/api/trace/pipe` | `x, y, r, levels, fits` | `pipe` with `path, od, nps, gaps, fits` (items of the fittings), or `error` |
+| `/api/mesh` | `have`: id -> key of the solids the page holds (GET = none) | `items`: `id, cls, key`, and `tri, open` only for solids that changed |
 | `/api/smart/level` | `path, od, cl, cl_fixed` | `z, from, why` |
 | `/api/asset/update` | `ids, params` | difference |
 | `/api/asset/assign` | `ids, type` (empty = the recognised type) | difference |

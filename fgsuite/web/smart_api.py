@@ -166,7 +166,8 @@ def _with_fittings(st, d, it, q):
             n[k] = n.get(k, 0) + 1
     finally:
         s.items = old
-    left = [h for h in q["gaps"] if all(math.dist((h["x"], h["y"]), (f["x"], f["y"])) > .5 * max(h["length"], f["L"]) + .02 for f in F[key])]
+    left = [h for h in q["gaps"] if all(math.dist((h["x"], h["y"]), (f["x"], f["y"])) > .5 * max(h["length"], f["L"]) + .02 for f in F[key])
+            and not SM.crossed(g, q["path"], q["od"], h)]
     return out, left, " · with " + ", ".join(f"{v} {k}{'s' if v > 1 else ''}" for k, v in n.items()) if n else ""
 
 

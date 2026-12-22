@@ -252,3 +252,57 @@ def test_grips_in_the_page(dxf, tmp_path):
         assert r.returncode == 0, "\n".join(x for x in r.stdout.splitlines() if not x.startswith("OK")) + r.stderr
     finally:
         srv.shutdown()
+
+
+def test_a_pipe_that_only_passes_over_is_no_leak(app, tmp_path):
+    """Three gaps in a pipe: another pipe over it, a branch that hides it, and a real open gap."""
+    import ezdxf
+    doc = ezdxf.new("R2018", units=4)
+    m = doc.modelspace()
+
+    def ln(*p):
+        m.add_line(*[((x + MP.OX) * 1000, (y + MP.OY) * 1000) for x, y in p])
+    for y in (-.0841, .0841):
+        for x0, x1 in ((0, 2), (2.32, 5), (5.32, 8), (8.3, 10)):
+            ln((x0, y), (x1, y))
+    for x in (0, 10, 8, 8.3):
+        ln((x, -.0841), (x, .0841))
+    for x in (2, 2.32):
+        ln((x, -2), (x, 2))
+    for x in (5, 5.32):
+        ln((x, -2), (x, .0841))
+    f = tmp_path / "cross.dxf"
+    doc.saveas(f)
+    app("/api/open", path=str(f))
+    tf = app.st.s.cad_settings().transform()
+    x, y = tf.to_local((1 + MP.OX) * 1000, (.02 + MP.OY) * 1000)
+    r = app("/api/smart/pick", x=x, y=y, r=.05, cl=1.5, stack=True, levels=True)
+    assert r["items"][0]["nps"] == '6"' and len(r["items"][0]["path"]) == 2, r["message"]
+    at = [round(tf.to_dxf(k.x, k.y)[0] / 1000 - MP.OX, 1) if hasattr(tf, "to_dxf") else round(k.x - x + 1, 1) for k in app.st.s.leaks]
+    assert at == [8.2] or at == [8.1], (at, r["message"])
+
+
+def test_only_solids_that_changed_are_made_and_sent_again(monkeypatch):
+    from fgsuite.core import cad_convert as K
+    sq = [[0, 0], [4, 0], [4, 4], [0, 4]]
+    s = K.Session(source="", name="t", settings={}, info={})
+    s.items = [K.Item("A", "prism", "slab", "A", pts=sq, z0=0, z1=1), K.Item("B", "vcyl", "vessel", "B", x=9, y=0, r=1, z0=0, z1=3),
+               K.Item("H", "prism", "pit", "H", pts=[[1, 1], [2, 1], [2, 2], [1, 2]], z0=.5, z1=1, parent="A", mode="hole")]
+    a = K.mesh_json(s)["items"]
+    assert [m["id"] for m in a] == ["A", "B", "H"] and all(m["tri"] for m in a)
+    have, full = {m["id"]: m["key"] for m in a}, {m["id"]: m for m in a}
+    made = []
+    f = K.surface_mesh
+    monkeypatch.setattr(K, "surface_mesh", lambda s, what="solid", only=None: made.append(sorted(only)) or f(s, what, only))
+    assert not any("tri" in m for m in K.mesh_json(s, have)["items"]) and not made
+    s.items[1].name, s.items[1].color = "tank", "#ff0000"                                       # looks only
+    assert not any("tri" in m for m in K.mesh_json(s, have)["items"]) and not made
+    s.items[1].r = 1.5
+    assert [m["id"] for m in K.mesh_json(s, have)["items"] if "tri" in m] == ["B"] and made == [["B"]]
+    s.items[2].pts = [[1, 1], [3, 1], [3, 3], [1, 3]]                                           # the surface it is cut in changes too
+    b = {m["id"]: m for m in K.mesh_json(s, have)["items"]}
+    assert "tri" in b["A"] and "tri" in b["H"] and b["A"]["tri"] != full["A"]["tri"]
+    s.items[2].include = False
+    assert [m["id"] for m in K.mesh_json(s)["items"]] == ["A", "B"]
+    f0 = {m["id"]: K._triangles(m) for m in f(s, "all")}
+    assert {m["id"]: {"tri": m["tri"], "open": m["open"]} for m in K.mesh_json(s)["items"]} == f0

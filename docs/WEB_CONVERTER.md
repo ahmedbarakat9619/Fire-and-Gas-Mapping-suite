@@ -77,6 +77,15 @@
 
 حدّد صفوفاً (أو انقر على الأسطح في الرسمة) واستخدم شريط التعديل الجماعي: Include / Exclude، والفئة، وZ0، والارتفاع، وZ1، وOn top of... (ثم انقر على السطح الأب)، وIndependent، وDelete. تبويب Pipes & valves يتيح تعديل الـ NPS وارتفاع خط المنتصف لعدة مواسير معاً.
 
+### الجديد في الإصدار 6.7: بلوف وفلانشات لوحدها، وسرعة
+
+- **كليك واحد على الماسورة** بـ Smart pick أو Trace pipe بيعمل الماسورة ومعاها البلوف والفلانشات والريديوسرات المرسومة عليها وعند طرفيها، وكلها في خطوة Undo واحدة. لو عايز الماسورة لوحدها شيل علامة **with fittings** من الشريط اللي فوق.
+- **البلف** بيتقري بأجزاؤه كلها: جسمه وفلانشاته ورقبة اللحام، بأي زاوية. الأنواع: ball وcheck وbutterfly وgate، بفلانشات أو ملحوم. طوله من اللحام للحام زي المرسوم.
+- **الفلانشة** بتاخد قطرها وسمكها ورقبتها من الرسمة. الدعامات (clamps) مش بتتحسب فلانشات.
+- **القطع القصيرة** بين فلانشة وبلف أو ريديوسر بتبقى ماسورة بمقاسها.
+- **اقتراحات التسريب** بتطلع بس عند فتحة مفيش عليها وصلة معروفة. المكان اللي ماسورة تانية معدّية فوقه مش بيتحسب.
+- **السرعة:** بعد أي تعديل البرنامج بيحسب المجسمات اللي اتغيرت بس، والـ 3D بيترسم من جديد لما يتغير بس.
+
 ### الجديد في الإصدار 6.6: رسم أذكى بالماوس
 
 - **Smart pick:** حرّك الماوس واللي هيتعمل بيظهر برتقالي، وكليك بيعمله. الماسورة بتتبع كلها بكيعانها، والبلف والفلانشة والريديوسر بياخدوا مقاسهم من الرسمة، والدايرة خزان، ولودنج أرم لو اسم الطبقة بيقول كده.
@@ -277,6 +286,15 @@
 `python -m fgsuite.web` (or `FG_Mapping_Suite.exe --web`) starts a local web tool (127.0.0.1 only, standard library
 HTTP server, no new dependencies). Steps: open → units/window/origin → layer roles → **trace surfaces** → pipes,
 valves & leaks → 3D check → export.
+
+### New in v6.7: valves and flanges by themselves, and speed
+
+- **One click on a pipe** (Smart pick or Trace pipe) makes the pipe with the valves, flanges and reducers drawn on it and at its two ends, as one undo step. Untick **with fittings** in the strip to get the pipe alone.
+- **Valves** are read with all their parts (body, flanges, weld necks) at any angle: ball, check, butterfly and gate, flanged or welded. The length is from weld to weld, as drawn.
+- **Flanges** take their diameter, thickness and necks from the drawing. Pipe clamps on supports are not taken for flanges.
+- **Short pieces** between a flange, a valve and a reducer become a pipe of their size.
+- **Leak proposals** are made only at a gap where no fitting is recognised. A place where another pipe just passes over is not one.
+- **Speed**: after a change only the solids that changed are worked out and sent again, and the 3D view is redrawn only when it changed.
 
 ### New in v6.6: smarter drawing with the mouse
 

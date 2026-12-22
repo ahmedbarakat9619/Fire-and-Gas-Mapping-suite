@@ -474,6 +474,36 @@ def along_pipe(g, path, od, gaps=()) -> list:
     return out
 
 
+def crossed(g, path, od, h) -> bool:
+    """Is a gap of a pipe only another pipe that passes over it (or a branch that hides it)? Beside the pipe, further out
+    than flanges reach, there are then two lines across, about as far apart as the gap is long (a valve stem is thinner)."""
+    P = [tuple(p[:2]) for p in path]
+    c, L = (h["x"], h["y"]), h["length"]
+    a, b = min(zip(P, P[1:]), key=lambda e: _to_seg(c, *e))
+    t = _u(a, b)
+    d = 1.5 * od + .01
+    for side in (1, -1):
+        o = _at(c, t, 0.0, side * d)
+        r = .75 * L + .02
+        q = [_at(o, t, k * r) for k in (-1, 1)]
+        i = g._seg_grid.query(min(q[0][0], q[1][0]), min(q[0][1], q[1][1]), max(q[0][0], q[1][0]), max(q[0][1], q[1][1]))
+        S = g.segs[i] - np.array([*o, *o])
+        u0, v0 = S[:, 0] * t[0] + S[:, 1] * t[1], S[:, 1] * t[0] - S[:, 0] * t[1]
+        u1, v1 = S[:, 2] * t[0] + S[:, 3] * t[1], S[:, 3] * t[0] - S[:, 2] * t[1]
+        k = (v0 * v1 <= 0) & (np.abs(v1 - v0) > np.abs(u1 - u0)) & (np.abs(v1 - v0) > .15 * od)
+        u = (u0 - v0 * (u1 - u0) / np.where(v1 == v0, 1.0, v1 - v0))[k]
+        u = u[np.abs(u) <= r]
+        if len(u) > 1 and u.max() - u.min() > .35 * L:
+            return True
+    return False
+
+
+def _to_seg(c, a, b):
+    L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 or 1e-12
+    k = min(1.0, max(0.0, ((c[0] - a[0]) * (b[0] - a[0]) + (c[1] - a[1]) * (b[1] - a[1])) / L2))
+    return math.dist(c, (a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])))
+
+
 def reducer_after(g, b, t, od):
     """The reducer that begins where a pipe (going in direction t) ends at b, None = there is none."""
     q = fitting_at(g, *_at(b, t, .1 * od, .01 * od), "reducer")
