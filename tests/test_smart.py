@@ -306,3 +306,96 @@ def test_only_solids_that_changed_are_made_and_sent_again(monkeypatch):
     assert [m["id"] for m in K.mesh_json(s)["items"]] == ["A", "B"]
     f0 = {m["id"]: K._triangles(m) for m in f(s, "all")}
     assert {m["id"]: {"tri": m["tri"], "open": m["open"]} for m in K.mesh_json(s)["items"]} == f0
+
+
+@pytest.mark.parametrize("deg", [0, 30, 90])
+def test_bow_ties_branches_and_brackets(app, tmp_path, deg):
+    """The usual valve symbol, two triangles point to point, is one valve: drawn corner to corner or as four short lines,
+    with or without a circle. The stub of a branch is no reducer and a drum beside the pipe is no flange."""
+    import ezdxf
+    doc = ezdxf.new("R2018", units=4)
+    m = doc.modelspace()
+    a = math.radians(deg)
+
+    def ln(*p):
+        m.add_line(*[((x * math.cos(a) - y * math.sin(a) + MP.OX) * 1000, (x * math.sin(a) + y * math.cos(a) + MP.OY) * 1000) for x, y in p])
+    d, X = .1619, [(2, 2.635), (5, 5.635), (8, 8.635)]                                          # 12" pipe, three valves
+    for x0, x1 in ((0, 2), (2.635, 5), (5.635, 8), (8.635, 12)):
+        for y in (-d, d):
+            if x0 != 8.635 or y < 0:
+                ln((x0, y), (x1, y))
+        ln((x0, -d), (x0, d)), ln((x1, -d), (x1, d))
+    ln((8.635, d), (10, d)), ln((10.51, d), (12, d))
+    ln((0, 0), (12, 0))
+    for i, (x0, x1) in enumerate(X):
+        c = (x0 + x1) / 2
+        if i == 1:
+            for x in (x0, x1):
+                ln((x, -d), (c, 0)), ln((x, d), (c, 0))
+        else:
+            ln((x0, -d), (x1, d)), ln((x0, d), (x1, -d))
+        if i == 2:
+            q = [(c + .14 * math.cos(k * math.pi / 12), .14 * math.sin(k * math.pi / 12)) for k in range(25)]
+            for e in zip(q, q[1:]):
+                ln(*e)
+        ln((c, 0), (c, .37)), ln((c - .15, .37), (c + .15, .37))                                 # stem and wheel
+    ln((10, 0), (10, .25)), ln((10.51, 0), (10.51, .25)), ln((10, .25), (10.12, .25)), ln((10.39, .25), (10.51, .25))   # branch, stepped
+    ln((10.12, .25), (10.12, 3)), ln((10.39, .25), (10.39, 3)), ln((10.12, .4), (10.39, .4)), ln((10.255, 0), (10.255, 3))
+    f = tmp_path / "bow.dxf"
+    doc.saveas(f)
+    app("/api/open", path=str(f))
+    tf = app.st.s.cad_settings().transform()
+    at = lambda x, y: tf.to_local((x * math.cos(a) - y * math.sin(a) + MP.OX) * 1000, (x * math.sin(a) + y * math.cos(a) + MP.OY) * 1000)  # noqa: E731
+    pick = lambda x, y, **k: app("/api/smart/pick", **{"x": at(x, y)[0], "y": at(x, y)[1], "r": .05, "cl": 1.5, "stack": True, "levels": True, **k})  # noqa: E731
+    for i, (x0, x1) in enumerate(X):
+        for x, y in ((x0 + .06, .02), (x0 + .2, -.03), (x1 - .06, .1), (x1 - .15, -.02)):
+            it = pick(x, y, preview=True)["items"][0]
+            assert it["asset"] == ("v_ball" if i == 2 else "v_gate") and abs(it["params"]["Lv"] - .635) < .004 and it["params"]["dn"] == 300, (i, x, y, it["asset"], it["params"])
+            assert math.dist((it["x"], it["y"]), at((x0 + x1) / 2, 0)) < .004
+    r = pick(1, .05)
+    assert sorted(i["asset"] or i["kind"] for i in r["items"]) == ["run", "v_ball", "v_gate", "v_gate"], r["message"]
+    assert not app.st.s.leaks
+    for x, y in ((10.05, .2), (10.45, .2), (10.2, .3)):
+        q = pick(x, y, preview=True)
+        assert not [i for i in q.get("items", []) if i["asset"] == "reducer"], (x, y, q.get("message"))
+
+
+def test_lines_that_lead_back_do_not_hold_the_program():
+    """A coil: two edges a pipe apart that go round and round. It used to be followed for 600 m."""
+    from fgsuite.core import shapes as SH
+    from fgsuite.core.surface_graph import PlanarGraph
+    S = []
+    for r in (.5, .5603):
+        P = [(r * math.cos(k * math.pi / 24), r * math.sin(k * math.pi / 24)) for k in range(49)]
+        S += [[*p, *q] for p, q in zip(P, P[1:])]
+    g = PlanarGraph(S, snap=.002, gap=0.0, close_gaps=False)
+    import time
+    t = time.perf_counter()
+    p = SH.trace_pipe(g, .5, 0.0, .003, od=.0603)
+    assert time.perf_counter() - t < 1.0 and p.get("length", 0) < 8, p
+    # and a long straight pipe is walked in strides
+    n = [0]
+    h = SH._Rays.hits
+    try:
+        SH._Rays.hits = lambda self, *a, **k: n.__setitem__(0, n[0] + 1) or h(self, *a, **k)
+        g = PlanarGraph([[0, 0, 200, 0], [0, .0603, 200, .0603]], snap=.002, gap=0.0, close_gaps=False)
+        p = SH.trace_pipe(g, 100, 0.0, .003, od=.0603)
+    finally:
+        SH._Rays.hits = h
+    assert abs(p["length"] - 200) < .05 and n[0] < 2000, (p["length"], n[0])
+
+
+def test_small_parts_on_the_loading_arm_layer_are_not_arms(app):
+    arm = one(app.pick(0, 8))
+    assert arm["asset"] == "loading_arm"
+    s = app.st.s
+    x, y = arm["x"], arm["y"]
+    sq = lambda x, y, a: [[x, y], [x + a, y], [x + a, y + a], [x, y + a]]  # noqa: E731
+    lay = arm["layer"]
+    assert SM.class_of(s, sq(x + 40, y, .25), lay)["cls"] == "structure"                        # a bracket of a rail
+    assert SM.class_of(s, sq(x + 40, y, .6), lay)["type"] == "loading_arm"                      # the next arm
+    assert SM.class_of(s, sq(x + .5, y, .6), lay)["type"] == ""                                 # the plinth of the one that is there
+    from fgsuite.core.cad_convert import Item
+    s.items = [Item("ST9", "prism", "structure", "ST9", layer=lay, pts=sq(x + 40, y, .25), z0=0, z1=1)]
+    assert SM.class_of(s, sq(x + 44, y, .6), lay)["type"] == "loading_arm"                      # a bracket modelled before changes nothing
+    assert SM.class_of(s, sq(x + 44, y, .25), lay)["like"] == "ST9"

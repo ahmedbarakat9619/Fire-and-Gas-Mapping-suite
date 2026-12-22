@@ -341,6 +341,7 @@ class _Rays:
     def __init__(self, g):
         self.S = g.segs
         self.grid = g._seg_grid
+        self.keep = set()                                        # ends of the straight pieces a walk went along
 
     def cast(self, px, py, dx, dy, maxd, eps=1e-5):
         """Nearest hit along (dx, dy) within maxd: (t, seg index) or None."""
@@ -398,7 +399,7 @@ def _parallel(d, t, max_deg):
 
 
 def _measure(R: _Rays, p, t, od, max_deg=22.0, reach=0.9):
-    """Edges on both sides of p (normal to t): (d_left, d_right, dir_left, dir_right) or None.
+    """Edges on both sides of p (normal to t): (d_left, d_right, dir_left, dir_right, line_left, line_right) or None.
 
     Lines between the edges (centre lines, insulation lines) are skipped: the pair of parallel hits whose spacing
     matches the outside diameter is used."""
@@ -416,7 +417,7 @@ def _measure(R: _Rays, p, t, od, max_deg=22.0, reach=0.9):
                 continue
             err = abs(ta + tb - od)
             if err <= 0.12 * od + 2e-3 and (best is None or err < best[0]):
-                best = (err, ta, tb, da, db)
+                best = (err, ta, tb, da, db, ka, kb)
     return None if best is None else best[1:]
 
 
@@ -462,16 +463,18 @@ def _walk(R: _Rays, start, t, od, max_len=600.0, jump_max=None, start_pt=None):
     p = start
     total = 0.0
     turns = 0
+    been, turned = {}, 0.0
     for _ in range(int(max_len / step) + 10):
         q = (p[0] + t[0] * step, p[1] + t[1] * step)
         m = _measure(R, q, t, od)
         if m is None:
             q, m, t = _bend_step(R, p, t, od, step)
         if m is not None:
-            dl, dr, da, db = m
+            dl, dr, da, db, ka, kb = m
             nx, ny = -t[1], t[0]
             q = (q[0] + nx * (dl - dr) / 2, q[1] + ny * (dl - dr) / 2)
             da, db = _orient(da, t), _orient(db, t)
+            t0 = t
             nt = _u2(da[0] + db[0], da[1] + db[1])
             mv = _u2(q[0] - p[0], q[1] - p[1])
             t = _u2(nt[0] * 0.7 + mv[0] * 0.3, nt[1] * 0.7 + mv[1] * 0.3) if nt != (0.0, 0.0) else mv
@@ -480,8 +483,28 @@ def _walk(R: _Rays, start, t, od, max_len=600.0, jump_max=None, start_pt=None):
             pts.append(p)
             if total > max_len:
                 break
-            if start_pt is not None and len(pts) > 20 and math.hypot(p[0] - start_pt[0], p[1] - start_pt[1]) < step * 0.8:
+            if start_pt is not None and total > 19 * step and math.hypot(p[0] - start_pt[0], p[1] - start_pt[1]) < step * 0.8:
                 break  # closed loop
+            # lines that lead back to where the walk has been (a rope, a spiral, a hatch): what follows is only a repetition
+            turned += abs(t0[0] * t[1] - t0[1] * t[0])
+            key = (round(p[0] / step), round(p[1] / step), round(math.degrees(math.atan2(t[1], t[0])) / 30))
+            if turned > 150 or been.setdefault(key, len(pts)) < len(pts) - 12:
+                break
+            if abs(da[0] * db[1] - da[1] * db[0]) < .001 and abs(da[0] * t[1] - da[1] * t[0]) < .001:
+                # straight on as far as both edges reach: one stride instead of many steps
+                a, b = R.S[ka], R.S[kb]
+                far = min(max((e[i] - p[0]) * t[0] + (e[i + 1] - p[1]) * t[1] for i in (0, 2)) for e in (a, b)) - 1e-4
+                if start_pt is not None and total > 5 * step:
+                    k = (start_pt[0] - p[0]) * t[0] + (start_pt[1] - p[1]) * t[1]
+                    if 0 < k < far and abs((start_pt[1] - p[1]) * t[0] - (start_pt[0] - p[0]) * t[1]) < step * .8:
+                        pts.append(start_pt)
+                        break
+                if far > .1 * step:
+                    R.keep.add(p)
+                    p = (p[0] + t[0] * far, p[1] + t[1] * far)
+                    R.keep.add(p)
+                    total += far
+                    pts.append(p)
             continue
         # lost the edges: either a fitting (valve, flange, tee ...) with the pipe going on straight, or a turn
         best = None
@@ -589,6 +612,17 @@ def no_steps_back(pts, od):
         else:
             i += 1
     return P
+
+
+def _thin(pts, tol, keep):
+    """``rdp`` between the ends of the straight pieces, which stay where they are; then without points on a straight line."""
+    P = [tuple(p) for p in pts]
+    out, i = [P[0]], 0
+    for j in range(1, len(P)):
+        if j == len(P) - 1 or P[j] in keep:
+            out += [tuple(p) for p in rdp(P[i:j + 1], tol)][1:]
+            i = j
+    return rdp(out, 0.001)
 
 
 def trim_ends(R: _Rays, pts, od):
@@ -759,7 +793,7 @@ def trace_pipe(g, x: float, y: float, r: float, max_od: float = 1.25, simplify: 
         if length < od * (0.5 if _c == 0 else 1.5):
             continue  # a symbol (valve diamond, flange) is not a pipe
         pts = trim_ends(R, no_steps_back(pts, od), od)
-        sp = rdp(pts, max(od * 0.06, 0.004)) if simplify else pts
+        sp = _thin(pts, max(od * 0.06, 0.004), R.keep) if simplify else pts
         q = path_quality(R, sp, od)
         # score: real edges along the run, a standard size, and some length (a 1-step "pipe" is a guess)
         score = q + (0.25 if std else 0.0) + min(length / (6 * od), 1.0) * 0.15

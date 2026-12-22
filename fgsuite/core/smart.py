@@ -137,6 +137,8 @@ def _bell(P):
             k = [((p[0] - a[0]) * t[0] + (p[1] - a[1]) * t[1], abs((p[1] - a[1]) * t[0] - (p[0] - a[0]) * t[1])) for p in P]
             if min(x for x, _y in k) < -.01 * L or max(x for x, _y in k) > 1.01 * L or max(y for _x, y in k) > .505 * wa + 1e-3:
                 continue
+            if any(m not in (i, j) and math.dist(*s[m]) > .04 * wa and abs(_u(*s[m])[0] * t[0] + _u(*s[m])[1] * t[1]) < .17 for m in range(n)):
+                continue                                         # a step: the outline of a branch, not of a reducer
             if best is None or wa + wb > best["wa"] + best["wb"]:
                 best = {"kind": "taper", "a": a, "b": b, "wa": wa, "wb": wb, "off": 0.0, "bell": True}
     return best
@@ -206,7 +208,9 @@ def _inner(P):
     c = (sum(p[0] for p in P) / len(P), sum(p[1] for p in P) / len(P))
     if _in(c, P):
         return c
-    t = max(SG.triangulate(list(P)), key=lambda t: abs(SG.area(list(t))))
+    t = max(SG.triangulate(list(P)), key=lambda t: abs(SG.area(list(t))), default=None)
+    if t is None:                                                # an outline without area
+        return c
     return (sum(p[0] for p in t) / 3, sum(p[1] for p in t) / 3)
 
 
@@ -256,6 +260,24 @@ def _miss(w):
     return abs(w - std_od(w, .05)) / w if std_od(w, .05) else 1.0
 
 
+def _traced(g, e, t, w):
+    """``trace_pipe`` from the edge point e of a pipe w wide. A pipe that was followed before through this very place is
+    not followed again."""
+    M = getattr(g, "_traces", None)
+    if M is None:
+        M = g._traces = {}
+    c, old = _at(e, t, 0, -w / 2), M.setdefault(round(w, 3), [])
+    for p in old:
+        if any(_seg_d(c, a, b) < .03 * w for a, b in zip(p["path"], p["path"][1:])) and all(math.dist(c, (h["x"], h["y"])) > .5 * h["length"] + .5 * w for h in p["gaps"]):
+            return p
+    p = SH.trace_pipe(g, e[0], e[1], .003, od=w)
+    if "od" in p and p["length"] > 4 * w and len(p["path"]) < 200:
+        if len(old) > 60:
+            old.clear()
+        old.append(p)
+    return p
+
+
 def pipe_body(g, x, y, max_od=1.25) -> dict:
     """The pipe whose two edges lie on both sides of the point, traced; {} = the point is not in a pipe."""
     R = SH._Rays(g)
@@ -270,7 +292,7 @@ def pipe_body(g, x, y, max_od=1.25) -> dict:
                     e = _at((x, y), t, 0, ta)
                     C.setdefault((round(w, 3), round(e[0], 2), round(e[1], 2)), (_miss(w) > .0025, w, e, t))
     for _bad, w, e, t in sorted(C.values())[:7]:
-        p = SH.trace_pipe(g, e[0], e[1], .003, od=w)
+        p = _traced(g, e, t, w)
         if "od" not in p and not _bad:                           # a branch or a hole drawn in the pipe just here: start beside it
             p = next((q for k in (.6, -.6) if "od" in (q := SH.trace_pipe(g, *_at(e, t, k * w), .003, od=w))), p)
         if "od" in p and min(_seg_d((x, y), a, b) for a, b in zip(p["path"], p["path"][1:])) <= .55 * p["od"]:
@@ -698,7 +720,7 @@ def class_of(s, pts, layer="", circle=None) -> dict:
         if abs(a - L) <= .1 * L and abs(b - W) <= .1 * W + .01:
             twin = (it, "same shape as")
             break
-        if layer and not generic and twin is None and it.kind != "asset":
+        if layer and not generic and twin is None and it.kind != "asset" and RM._word(layer, False)[0] != "loading_arm":
             twin = (it, "same layer as")
     if twin:
         it, why = twin
@@ -707,6 +729,11 @@ def class_of(s, pts, layer="", circle=None) -> dict:
         return {"cls": it.cls, "h": round(z1 - z0, 4), "type": same, "like": it.id, "params": dict(it.params) if same else {}, "why": f"{why} {it.id}"}
     # 2. words in the layer name
     word, w = RM._word(layer, bool(circle))
+    if word == "loading_arm":                        # brackets, rails and bolts are drawn on that layer too, and an arm has many parts
+        c = (circle[0], circle[1]) if circle else (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+        old = next((it for it in s.items if it.asset == word and not it.candidate and math.dist((it.x, it.y), c) < 2.0), None)
+        if old is not None or L < .35 or W < .2:
+            return {"cls": "structure", "h": default_h(df, "structure"), "type": "", "why": f"part of {old.id}" if old is not None else "small support / post"}
     if word:
         t = REGISTRY.get(word)
         if t.place in ("point", "axis") and not (circle and t.fit not in ("D", "")):

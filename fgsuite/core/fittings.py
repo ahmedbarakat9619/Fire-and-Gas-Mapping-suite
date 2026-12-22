@@ -32,6 +32,11 @@ def _flange_dn(W, tol=.015):
     return v[1] if v[0] <= tol * W + .001 else 0
 
 
+def _longest(od):
+    """No valve of this pipe size is longer (m)."""
+    return max(.25, 2.2 * PD.valve_l(PD.dn_of_od(od) or PD.near(od * 1000)))
+
+
 def _union(iv, gap=NEAR):
     """Merged intervals."""
     out = []
@@ -107,6 +112,13 @@ class Axis:
         self.strips.sort(key=lambda q: q[1])
         # pairs of inclined lines: (s0, w0, s1, w1), s0 < s1
         A = L.slope - np.array([0, k0, 0, k0])
+        self.raw = A
+        m = (A[:, 1] * A[:, 3] < 0) & (np.minimum(np.abs(A[:, 1]), np.abs(A[:, 3])) > .005)
+        if m.any():                                              # a line of a bow tie drawn from corner to corner: two halves
+            X = A[m]
+            c = X[:, 0] + (X[:, 2] - X[:, 0]) * X[:, 1] / (X[:, 1] - X[:, 3])
+            o = np.zeros(len(X))
+            A = np.concatenate([A[~m], np.stack([X[:, 0], X[:, 1], c, o], 1), np.stack([c, o, X[:, 2], X[:, 3]], 1)])
         P, N = A[A[:, 1] + A[:, 3] > 0], A[A[:, 1] + A[:, 3] < 0]
         self.slopes = []
         if len(P) and len(N):
@@ -116,7 +128,6 @@ class Axis:
             j = np.arange(len(i)) - np.repeat(np.cumsum(v - u) - (v - u), v - u) + np.repeat(u, v - u)
             i = np.unique(i[np.abs(P[i] - N[j]).max(1) <= .0025])
             self.slopes = [(q[0], 2 * abs(q[1]), q[2], 2 * abs(q[3])) for q in P[i].tolist()]
-        self.raw = A
 
     def cover(self, w, a, b, tol=.012):
         """Share of [a, b] where two edges w apart are drawn."""
@@ -248,7 +259,7 @@ class Axis:
                 od = [PD.od(_flange_dn(A["W"]))]                 # the pipe is hidden: the size its flanges are for
             if not od:
                 continue
-            if B["a"] - A["b"] > max(.4, 2.2 * PD.valve_l(PD.dn_of_od(max(od)) or PD.near(max(od) * 1000))):
+            if B["a"] - A["b"] > _longest(max(od)):
                 continue                                         # far longer than any valve of this size
             used |= {i, i + 1}
             fa, fb = A["mid"] if pre or len(A["pl"]) > 1 else A["a"], B["mid"] if post or len(B["pl"]) > 1 else B["b"]
@@ -262,6 +273,9 @@ class Axis:
             od = [n[1] for n in (j["na"], j["nb"]) if n]
             if not od or not 1.12 * max(od) <= j["W"] <= 4 * max(od):
                 continue
+            top = max(PD._FLANGE.get(PD.dn_of_od(max(od)) or 0) or (4000 * max(od),)) / 1000
+            if j["W"] > 1.45 * top or len(j["pl"]) == 1 and (j["b"] - j["a"] > .2 * j["W"] and not (j["full"] and any(abs(w / 1000 - j["W"]) < .03 * j["W"] for w in PD._FLANGE.get(PD.dn_of_od(max(od)) or 0) or ()))):
+                continue                                         # a drum, a bracket or a saddle on the pipe
             out.append({"type": "flange", "s0": j["na"][0] if j["na"] else j["a"], "s1": j["nb"][0] if j["nb"] else j["b"], "od": max(od),
                         "W": j["W"], "f0": j["a"], "f1": j["b"], "tk": (j["b"] - j["a"]) / 2, "full": j["full"]})
         out += [w for w in self.welded() if not any(q["s0"] < w["s1"] - .01 and q["s1"] > w["s0"] + .01 for q in out)]
@@ -277,12 +291,12 @@ class Axis:
                 od = _std(wa, .02)
                 if not (abs(wd - wa) <= .02 * wa + .001 and abs(wc - wb) <= .05 * wa and b - .003 <= c):
                     continue
-                if d - a > max(.4, 2.2 * PD.valve_l(PD.dn_of_od(od) or PD.near(od * 1000))):
+                if d - a > _longest(od):
                     continue
                 r = self._ball(a, d, wa, 1.5)
                 spool = any(abs(w - wb) < .1 * wb and u < b + .004 and v > c - .004 for w, u, v in self.strips)
                 arrive = [any(abs(w - wa) < .02 * wa + .001 and abs((v if e == a else u) - e) < .005 and v - u > .25 * wa for w, u, v in self.strips) for e in (a, d)]
-                ty = "v_ball" if r and any(arrive) else "v_gate" if all(arrive) and not (spool and c - b > .1 * wa) else ""
+                ty = "v_ball" if r and any(arrive) else "v_gate" if (all(arrive) or any(arrive) and max(wb, wc) < .1 * wa and c - b < .1 * wa) and not (spool and c - b > .1 * wa) else ""
                 if ty:
                     out.append({"type": ty, "s0": a, "s1": d, "od": od, "W": max(wa, 2 * r), "f0": a, "f1": d, "tk": 0.0, "weld": True})
                     break
