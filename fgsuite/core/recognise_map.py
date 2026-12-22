@@ -85,6 +85,9 @@ def classify(it, role: str = "auto", text: str = "") -> tuple:
 def tag(s, items):
     """Write type, confidence and reason into recognised items."""
     for it in items:
+        if it.kind == "asset":  # already made as a library type
+            it.reason = it.reason or f"{it.note} -> {REGISTRY.get(it.asset).label}"
+            continue
         try:
             it.rec_type, it.conf, it.reason = classify(it, s.roles.get(it.layer, "auto"), it.note)
         except (ValueError, ZeroDivisionError):

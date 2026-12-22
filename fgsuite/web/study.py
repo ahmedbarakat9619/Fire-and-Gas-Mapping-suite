@@ -439,7 +439,7 @@ class Study:
             K.recognise(model)
             items = [i for i in model.items if i.include]
         pipes = bool(mine) and any(r.source == "drawing" for r in p.pipe_runs)
-        r = CS.auto_from_cad(p, proc, items, sess.roles, keep_pipes=pipes)
+        r = CS.auto_from_cad(p, proc, items, sess.roles, keep_pipes=pipes, texts=K.local_texts(sess, 10 ** 9), areas=K.drawn_areas(sess))
         if not (r.equipment or r.runs):
             raise ValueError("No pipes or equipment were found in the drawing. Give the layers a role (piping / equipment) in the "
                              "Drawing workspace, or trace the equipment there, then try again.")

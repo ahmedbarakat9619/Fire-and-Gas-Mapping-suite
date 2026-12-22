@@ -96,8 +96,24 @@ MODE_HELP = {"solid": "stands on its own (Z0 / Z1 as typed)",
              "hole": "pit / opening in the parent: walls from its bottom Z0 up to the parent top, no lid"}
 
 
+# layers that hold an area of the study, not a thing that stands on the plot: they never become solids
+_NULL_RX = re.compile(r"NULL|EXCLU|مستثن|استبعاد|مستبعد", re.I)
+_AREA_RX = re.compile(r"(FIRE|GAS|F&G|FG|TOXIC|RISK|HAZARD)[ _.-]*(ZONE|AREA)|(ZONE|AREA)[ _.-]*(FIRE|GAS|TOXIC)|منطقة[ _]*(حريق|غاز|سام|خطر)", re.I)
+# an outline on these layers is a wall that goes round something, never a filled block
+_RING_RX = re.compile(r"BUND|DYKE|DIKE|CONTAINMENT|RETAIN|FIRE ?_?WALL|احتواء|سد ترابي|حائط حريق", re.I)
+
+
+def area_kind(layer: str) -> str:
+    """"null" / "zone" for a layer that holds null-zones / fire and gas areas, else ""."""
+    return "null" if _NULL_RX.search(layer) else "zone" if _AREA_RX.search(layer) else ""
+
+
 def guess_role(layer: str) -> str:
     u = layer.upper()
+    if area_kind(layer):
+        return "annotation"
+    if _RING_RX.search(layer):
+        return "structure"
     for role, kws in _KW:
         if any(k in u for k in kws):
             return role
@@ -493,6 +509,8 @@ def recognise(s: Session) -> dict:
                         loose.append((vl, a_, b_))
             except Exception:  # noqa: BLE001
                 continue
+    ways = [q for q in _wall_lines(loose)]            # walls round something, drawn open
+    loose += _door_gaps([q for q in loose if role_of(q[0]) == "building"])
     polys += _loops(loose)
     texts = all_texts
 
@@ -512,12 +530,37 @@ def recognise(s: Session) -> dict:
     # nested outlines of the same class (wall inner face, equipment detail) -> keep the outer one
     kept.sort(key=lambda t: -abs(_area(t[1])))
     outer = []
+    n = {"equipment": 0, "building": 0, "structure": 0, "vessel": 0, "wall": 0}
+    big = [c for c in circles if c[3] >= df.min_vessel_r and role_of(c[0]) in ("equipment", "auto")]
+
+    def ring(lay, pts, closed, why, cls="structure"):
+        """A thin wall along the outline (bund, or a room with equipment in it) instead of a block that hides what it holds."""
+        n["wall"] += 1
+        h, src = _height_from_text(texts, pts, df.structure_h if cls == "structure" else df.building_h, C.UNITS.get(st.units, 1.0)) if len(pts) > 2 else (1.0, "")
+        it = AS.create("bund" if cls == "structure" else "wall_solid", {"h": round(h, 3)}, z=0.0, path=pts, closed=closed)[0]
+        it.id = it.name = f"WL{n['wall']:03d}"
+        it.layer, it.cls, it.note, it.conf, it.rec_type = lay, cls, f"{why}; {src}", .8, it.asset
+        items.append(it)
+
+    rest = []
     for lay, pts in kept:
+        role = role_of(lay)
+        holds = role == "building" and (any(_pip(c[1], c[2], pts) for c in big) or any(
+            role_of(ol) == "equipment" and op is not pts and _inside(op, pts) for ol, op in kept))
+        if _RING_RX.search(lay) and _solid_share(pts) > .5 and min(_bbox(pts)[2] - _bbox(pts)[0], _bbox(pts)[3] - _bbox(pts)[1]) > 1.0:
+            if not any(_RING_RX.search(ol) and op is not pts and _inside(pts, op) for ol, op in kept):  # not the inner face again
+                ring(lay, pts, True, f"wall along the closed outline on '{lay}'")
+        elif holds:
+            ring(lay, pts, True, f"room on '{lay}' with equipment inside: walls, not a block. Roof and doors are not in the plan - add them", "building")
+        else:
+            rest.append((lay, pts))
+    for lay, pts in ways:
+        ring(lay, pts, False, f"wall along the line on '{lay}'")
+    for lay, pts in rest:
         cls = _cls_for(role_of(lay))
         if any(_cls_for(role_of(ol)) == cls and _inside(pts, op) for ol, op in outer):
             continue
         outer.append((lay, pts))
-    n = {"equipment": 0, "building": 0, "structure": 0, "vessel": 0}
     for lay, pts in outer:
         cls = _cls_for(role_of(lay))
         n[cls] += 1
@@ -658,6 +701,81 @@ def _is_pipe_body(pts, it: Item) -> bool:
     run = _as_run(it)
     tol = it.od / 2 + 0.03
     return all(P.dist_point_run(x, y, run) <= tol for x, y in pts)
+
+
+def _solid_share(pts) -> float:
+    """Area of the outline against its box: a wall drawn as two parallel lines is thin."""
+    b = _bbox(pts)
+    return abs(_area(pts)) / max((b[2] - b[0]) * (b[3] - b[1]), 1e-9)
+
+
+def _wall_lines(loose, tol=0.01):
+    """Chains of the pieces on containment-wall layers that do not close: [(layer, points)]."""
+    out, by = [], {}
+    for lay, a, b in loose:
+        if _RING_RX.search(lay) and math.dist(a, b) > tol:
+            by.setdefault(lay, []).append((tuple(a), tuple(b)))
+    for lay, seg in by.items():
+        while seg:
+            a, b = seg.pop(0)
+            path, grown = [a, b], True
+            while grown:
+                grown = False
+                for i, (p, q) in enumerate(seg):
+                    for u, v in ((p, q), (q, p)):
+                        if math.dist(path[-1], u) <= tol:
+                            path.append(v)
+                        elif math.dist(path[0], u) <= tol:
+                            path.insert(0, v)
+                        else:
+                            continue
+                        seg.pop(i)
+                        grown = True
+                        break
+                    if grown:
+                        break
+            closed = len(path) > 3 and math.dist(path[0], path[-1]) <= tol
+            if not closed and sum(math.dist(p, q) for p, q in zip(path, path[1:])) > 1.0:
+                out.append((lay, _dedup(path)))
+    return out
+
+
+DOOR_GAP_M = 1.5
+
+
+def _door_gaps(loose, tol=0.01):
+    """Pieces that close the door openings (up to 1.5 m) of a building drawn with lines: free ends, nearest pairs first."""
+    key = lambda p: (round(p[0] / tol), round(p[1] / tol))  # noqa: E731
+    ends = {}
+    for lay, a, b in loose:
+        for p in (a, b):
+            ends.setdefault((lay, key(p)), []).append(p)
+    free = [(k[0], v[0]) for k, v in ends.items() if len(v) == 1]
+    pairs = sorted((math.dist(p, q), i, j) for i, (l, p) in enumerate(free) for j, (m, q) in enumerate(free[:i]) if l == m and math.dist(p, q) <= DOOR_GAP_M)
+    used, out = set(), []
+    for _d, i, j in pairs:
+        if i not in used and j not in used:
+            used |= {i, j}
+            out.append((free[i][0], free[i][1], free[j][1]))
+    return out
+
+
+def drawn_areas(s: Session) -> list:
+    """Closed outlines on the zone / null-zone layers of the drawing: [{"kind", "name", "layer", "box"}] in local metres."""
+    st, out = s.cad_settings(), []
+    tf, doc = st.transform(), C.read(s.source)
+    texts = [(t[0], t[1], t[2], t[5]) for t in local_texts(s, 10 ** 9)]
+    for e in doc.modelspace():
+        for v in C.flatten(e) if area_kind(e.dxf.get("layer", "0")) and s.roles.get(e.dxf.get("layer", "0")) != "hide" else ():
+            if v.dxftype() not in ("LWPOLYLINE", "POLYLINE") or not C.entity_in_window(e, st.window):
+                continue
+            pts = [tf.to_local(x, y) for x, y in C._flat(v, 0.05)]
+            if len(pts) < 3 or not (getattr(v, "closed", False) or getattr(v, "is_closed", False) or math.dist(pts[0], pts[-1]) < .01):
+                continue
+            lay, b = e.dxf.get("layer", "0"), _bbox(pts)
+            name = next((t for t, x, y, tl in texts if tl == lay and _pip(x, y, pts)), lay.replace("_", " "))
+            out.append({"kind": area_kind(lay), "name": name[:40], "layer": lay, "box": tuple(round(q, 2) for q in b), "rect": _solid_share(pts) > .97})
+    return out
 
 
 def _loops(loose, tol=0.01, max_len=40):

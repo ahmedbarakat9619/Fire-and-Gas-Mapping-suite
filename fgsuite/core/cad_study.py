@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from . import fluids as F
 from . import zone_rules as ZR
 from .cad import CadSettings, get_index
-from .model import Equipment, PipeRun, Zone
+from .model import Equipment, NullZone, PipeRun, Zone
 
 SUSPECT_LAYERS = re.compile(r"FENCE|ROAD|WALL|BUILD|BLDG|SUPPORT|BOUNDARY|KERB|CURB|DRAIN_CH|DITCH|GRID|BORDER|FRAME",
                             re.I)
@@ -28,9 +28,9 @@ class ProcessData:
     temp_c: float = 30.0
     h2s_ppm: float = 0.0  # concentration of the toxic component ``tox_gas``
     tox_gas: str = "H2S"
-    occupancy: str = "rare"
-    ignition: str = "low"
-    congestion: str = "low"
+    occupancy: str = "moderate"
+    ignition: str = "average"
+    congestion: str = "medium"
     single_line_nps: str = '4"'  # used only when pipes are drawn as single centre lines
     create_zones: bool = True
     replace_zones: bool = False
@@ -50,6 +50,7 @@ class AutoResult:
     equipment: int = 0
     zones: list = field(default_factory=list)
     single_line: bool = False
+    assumptions: int = 0
     notes: list = field(default_factory=list)
 
 
@@ -182,6 +183,38 @@ EQ_TYPE = {"tank": "Atmospheric storage tank", "column": "Column/tower/contactor
                                                      "reactor", "skid", "box", "poly_solid")}}
 
 
+# words of the drawing -> the fluid in the item; "" = nothing hazardous in it
+SERVICE = (("FIRE ?WATER|WATER|مياه|ماء", ""), ("NITROGEN|INST(RUMENT)? ?AIR|\\bAIR\\b|هواء", ""), ("CRUDE|خام", "Crude oil"),
+           ("CONDENSATE|متكثف", "Condensate"), ("DIESEL|GAS ?OIL|سولار|ديزل", "Diesel"), ("LNG|غاز مسال", "LNG"),
+           ("LPG|بوتاجاز", "LPG"), ("PROPANE|بروبان", "Propane"), ("BUTANE|بوتان", "Butane"), ("NAPHTHA|نافتا", "Naphtha"),
+           ("GASOLINE|بنزين", "Gasoline vapour"), ("KEROSENE|JET ?A|كيروسين", "Jet fuel / kerosene"), ("FUEL ?OIL|مازوت", "Fuel oil"),
+           ("LUBE|زيت", "Lube / thermal oil"), ("GLYCOL|\\bTEG\\b|جليكول", "Glycol (TEG)"), ("METHANOL|ميثانول", "Methanol"),
+           ("HYDROGEN|\\bH2\\b|هيدروجين", "Hydrogen"), ("AMMONIA|\\bNH3\\b|أمونيا|امونيا|نشادر", "NH3"), ("CHLORINE|\\bCL2\\b|كلور", "Cl2"),
+           ("NATURAL ?GAS|FUEL ?GAS|غاز طبيعي|غاز وقود", "Natural gas"))
+_TAG_RX = re.compile(r"\b[A-Z]{1,4}-? ?\d{1,5}(?:[A-Z](?:/[A-Z])*)?\b")
+
+
+def read_label(texts, box) -> tuple:
+    """(tag, fluid or None, "" = not hazardous, words) written in or next to (1.5 m) a drawn item. ``texts``: [(text, x, y, ...)]."""
+    x0, y0, x1, y1 = box
+    near = []
+    for t in texts:
+        d = math.hypot(max(x0 - t[1], t[1] - x1, 0), max(y0 - t[2], t[2] - y1, 0))
+        if d <= 1.5:
+            near.append((d, str(t[0])))
+    tag, fluid, said = "", None, ""
+    for _d, t in sorted(near):
+        m = _TAG_RX.search(t.upper())
+        if m and not tag and not re.match(r"(DN|EL|NPS|PN|H|R|Z|TOS|BOP|CL|REV)[- ]?\d", m.group(0)):
+            tag = m.group(0).replace(" ", "")
+        if fluid is None:
+            for rx, f in SERVICE:
+                if re.search(rx, t, re.I):
+                    fluid, said = f, t
+                    break
+    return tag, fluid, said
+
+
 def _equipment_from(items, roles: dict, proc: ProcessData) -> list:
     """[(Equipment, item)] of the drawn / recognised items that hold the process fluid. Buildings, structures and shapes
     on layers without a role are no hazard sources."""
@@ -243,12 +276,15 @@ def levels_of(idx, st):
     return Levels(idx, st, _visible_ids(idx, skip, st.window), skip)
 
 
-def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = None, keep_pipes: bool = False) -> AutoResult:
+def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = None, keep_pipes: bool = False,
+                  texts=(), areas=()) -> AutoResult:
     """``items``: what was traced in the drawing or recognised in it (cad_convert.Item); ``roles``: layer -> role;
-    ``keep_pipes``: the pipe runs of the study came from the traced model, do not look for them again."""
+    ``keep_pipes``: the pipe runs of the study came from the traced model, do not look for them again; ``texts``: [(text, x, y,
+    ...)] and ``areas``: cad_convert.drawn_areas, both in local metres. Every guess is written down as an assumption."""
     from . import model3d as M3
     from . import piping as PP
     res = AutoResult()
+    said, areas = [t for t in texts], [a for a in areas]
     st = CadSettings.from_dict(project.cad)
     if not st.source:
         raise ValueError("No CAD drawing loaded.")
@@ -310,7 +346,25 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
                     length=abs(r.x2 - r.x1) + r.od, width=abs(r.y2 - r.y1) + r.od,
                     elevation=max(0.0, r.z1 - r.od / 2), height=r.od,
                     notes=f"auto from CAD: large-bore run {r.nps} (pig trap / barrel?) - check type"))
-    for e, _it in drawn:
+    guess: list = []
+    for e, it in drawn:
+        tag, fluid, words = read_label(said, (e.x, e.y, e.x + e.length, e.y + e.width))
+        if fluid == "":
+            res.notes.append(f"{tag or e.tag}: '{words}' on the drawing - no flammable or toxic content, kept as an obstruction only.")
+            continue
+        if tag and not any(q.tag == tag for q in project.equipment):
+            e.tag = tag
+        if fluid and fluid != proc.fluid and (fp := F.get(project, fluid)):
+            e.fluid, (e.flash_point_c, e.nbp_c) = fluid, F.FP_NBP.get(fluid, (None, None))
+            if not F.FP_NBP.get(proc.fluid) or not fp.toxic:
+                e.h2s_ppm = proc.h2s_ppm if proc.tox_gas == "H2S" else 0.0
+            guess.append(f"{e.tag}: service '{fluid}' read from the text '{words}'; its pressure and temperature are still the common values.")
+        if "type not known" in e.notes:
+            guess.append(f"{e.tag}: type taken as '{e.eq_type}' from a plain outline.")
+        if "atmospheric" in e.notes:
+            guess.append(f"{e.tag}: round outline taken as an atmospheric storage tank (0 barg).")
+        if "default" in (it.note or "") or not it.note:
+            guess.append(f"{e.tag}: height {e.height:g} m is a default, the drawing gives none.")
         project.equipment.append(e)
         boxes.append((e.x, e.y, e.x + e.length, e.y + e.width))
     res.equipment = sum(1 for e in project.equipment if e.notes.startswith("auto from CAD"))
@@ -321,14 +375,40 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
             project.null_zones.clear()
         buf = project.philosophy.graded_buffer_m
         fp = F.get(project, proc.fluid)
+        toxic = bool(fp and fp.toxic or proc.h2s_ppm >= 100)
+        mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)  # noqa: E731
+        for a in (a for a in areas if a["kind"] == "zone"):  # the areas the drawing itself defines come first
+            b = a["box"]
+            held = [q for q in boxes if b[0] <= mid(q)[0] <= b[2] and b[1] <= mid(q)[1] <= b[3]]
+            if held:
+                _zones_around(project, proc, b, None, f" - {a['name']}", toxic, res, "equipment")
+                boxes = [q for q in boxes if q not in held]
+                res.notes.append(f"Zone '{a['name']}' taken from layer '{a['layer']}'" + ("." if a["rect"] else ": its box, the outline is not a rectangle."))
         for k, (x0, y0, x1, y1) in enumerate(_clusters(boxes, 10.0)):
             full = sum((b[2] - b[0] + 2 * buf) * (b[3] - b[1] + 2 * buf) for b in boxes if x0 <= b[0] and b[2] <= x1 and y0 <= b[1] and b[3] <= y1)
             mode = "zone" if full >= 0.5 * (x1 - x0 + 2 * buf) * (y1 - y0 + 2 * buf) else "equipment"  # EGPC 8.2.2.1
-            _zones_around(project, proc, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), win, f" {k + 1}" if k else "",
-                          bool(fp and fp.toxic or proc.h2s_ppm >= 100), res, mode)
+            _zones_around(project, proc, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), win, f" {k + 1}" if k else "", toxic, res, mode)
+        for a in (a for a in areas if a["kind"] == "null"):
+            b = a["box"]
+            for z in [z for z in project.zones if z.description == "auto from CAD"]:
+                x0, y0, x1, y1 = max(b[0], z.x0), max(b[1], z.y0), min(b[2], z.x1), min(b[3], z.y1)
+                if x1 - x0 > .1 and y1 - y0 > .1:
+                    project.null_zones.append(NullZone(name=a["name"], parent_id=z.id, x0=x0, y0=y0, z0=z.floor_z, x1=x1, y1=y1, z1=z.ceiling_z,
+                                                       reason=f"excluded on the drawing (layer '{a['layer']}')"))
+                    guess.append(f"Null-zone '{a['name']}' in {z.name} comes from the drawing: confirm that no release can start in it.")
         res.zones = [z.name for z in project.zones if z.description == "auto from CAD"]
     elif project.zones and proc.create_zones:
         res.notes.append("Zones already exist and were kept (tick 'replace' to rebuild them from the drawing).")
+    if res.equipment or res.runs:
+        guess.insert(0, f"All items have {proc.fluid} at {proc.pressure:g} {proc.pressure_unit}, {proc.temp_c:g} degC unless their text says "
+                        f"otherwise. People: {proc.occupancy}, ignition: {proc.ignition}, congestion: {proc.congestion} in every zone.")
+        if not any(s.confirmed for s in project.leak_sources):
+            guess.append("No confirmed leak source: flanges, seals and small-bore connections have to be marked on the plan.")
+        elif res.leaks and proc.confirm_leaks:
+            guess.append(f"{res.leaks} leak sources found by the program were accepted together, not one by one.")
+    pre = "From the drawing - "
+    project.assumptions = [a for a in project.assumptions if not a.startswith(pre)] + [pre + g for g in guess]
+    res.assumptions = len(guess)
     return res
 
 
