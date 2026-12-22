@@ -100,13 +100,15 @@ class Study:
         link = self.drawing_link()
         from ..core import placement as PL
         from ..core import workflow as WF
+        from ..core.integrity import stale
         place = {z.id: {hz: {"model": PL.best_model(p, z, hz), **dict(zip(("z", "why_en", "why_ar"), PL.mount_height(p, z, hz)))}
                         for hz in HAZ if z.covers(hz)} for z in p.zones}
         cov = self.known_coverage()
-        return {"place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
+        return {"place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "d3d_stale": [i for i, x in enumerate(p.d3d_results) if stale(p, x)], "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
                 "drawing": link, "method": method, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
 
     def readiness(self, ranking) -> list:
+        from ..core.integrity import results_for
         p = self.p
         out = []
         miss = [k for k, _, _ in R.REQUIRED_INPUTS if not p.info.inputs_available.get(k)]
@@ -121,7 +123,7 @@ class Study:
                 g = ranking.get(z.id, {}).get(hz, {}).get("grade", "N/A")
                 if g == "N/A":
                     continue
-                has = any(x.zone_id == z.id and x.hazard == hz for x in p.d3d_results)
+                has = bool(results_for(p, z.id, hz))
                 out.append([has, f"{z.name} / {hz}: grade {g} - " + ("Detect3D results imported" if has else
                                                                      "no Detect3D results yet (built-in engine only)"),
                             f"{z.name} / {hz}: الدرجة {g} - " + ("نتائج Detect3D مستوردة" if has else "لا توجد نتائج Detect3D بعد")])
@@ -715,13 +717,14 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             seen, tot = N.targets_summary(s.targets)
             return {"files": s.files, "version": N.version_str(s.version), "azimuth": N.azimuth_convention(s.version),
                     "project_name": s.project_name, "detectors": [asdict(x) for x in s.detectors],
-                    "coverage": [{"row": asdict(r), "zone_id": zid} for r, zid in s.coverage],
+                    "coverage": [{"row": asdict(r), "zone_id": zid} for r, zid, _f in s.coverage],
                     "targets": [seen, tot], "warnings": s.warnings}
         if path == "/study/d3d/apply":
             if st.pending_scan is None:
                 raise ValueError("Scan the Detect3D files first.")
             zc = {(c["hazard"], c["d3d_zone"]): c["zone_id"] for c in d.get("zone_choice", [])}
-            counts = N.apply(p, st.pending_scan, zc or None, d.get("layout_mode", "merge"))
+            hc = {(c["hazard"], c["d3d_zone"]): c["as"] for c in d.get("zone_choice", []) if c.get("as")}
+            counts = N.apply(p, st.pending_scan, zc, d.get("layout_mode", "merge"), hazard_choice=hc)
             st._results_in()
             st.pending_scan = None
             st.dirty = True
@@ -737,17 +740,18 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                     "guess": D3.guess_mapping(hdr, fields), "fields": [list(f) if isinstance(f, (list, tuple)) else f
                                                                       for f in fields]}
         if path == "/study/table/import":
+            from ..core.integrity import store
             hdr, rows = D3.read_table(d["path"], d.get("sheet"))
+            skipped: list = []
             if d["what"] == "detectors":
                 dets = D3.import_detectors(p, rows, d["mapping"])
-                p.detectors.extend(dets)
-                n = len(dets)
+                n = N.merge_detectors(p, dets, keep_optics=d["mapping"].get("range") is None)
             else:
-                res = D3.import_coverage(p, rows, d["mapping"], d.get("hazard", "fire"), d["path"], d.get("method", "geographic"))
-                n = len(res)
+                res = D3.import_coverage(p, rows, d["mapping"], d.get("hazard", "fire"), d["path"], d.get("method", "geographic"), skipped)
+                n = store(p, res)
                 st._results_in()
             st.dirty = True
-            return {"imported": n, **st.state()}
+            return {"imported": n, "skipped": skipped, **st.state()}
         # ---------------------------------------------------------------- reports
         if path in ("/study/report/word", "/study/report/register"):
             from ..core.report import build_report, export_register_xlsx

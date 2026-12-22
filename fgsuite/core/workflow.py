@@ -153,10 +153,18 @@ def _coverage(p: Project, add, ranks, cov):
 
 def _d3d(p: Project, add, ranks, stale):
     graded = [(z, h) for z in p.zones for h in HAZARDS if ranks[z.id][h].grade != "N/A"]
-    have = [(z, h) for z, h in graded if any(x.zone_id == z.id and x.hazard == h for x in p.d3d_results)]
+    from .integrity import results_for
+    have = [(z, h) for z, h in graded if results_for(p, z.id, h)]
+    old = [(z, h) for z, h in graded if (z, h) not in have and results_for(p, z.id, h, False)]
+    for z, h in old:
+        add("todo", f"{z.name} / {HAZARD_EN[h]}: the Detect3D result is out of date (zone, detectors, solids or target size changed since)",
+            f"{z.name} / {HAZARD_AR[h]}: نتيجة Detect3D قديمة (المنطقة أو الكواشف أو العوائق أو حجم الهدف اتغيروا بعدها)", "import")
+    if (rot := float(p.d3d_settings.get("rot_deg") or 0)) and abs(rot / 90 - round(rot / 90)) > 1e-6:
+        add("warn", f"A grid rotation of {rot:g} deg cannot be given to Detect3D boxes: the hand-over is written in the frame of the study",
+            f"دوران الشبكة {rot:g}° ماينفعش لصناديق Detect3D: ملف التسليم مكتوب بإحداثيات الدراسة", "")
     if stale:
         add("todo", "The 3D model changed after the results were imported: run Detect3D again", "الموديل 3D اتغير بعد استيراد النتائج: شغّل Detect3D تاني", "")
-    if not have:
+    if not have and not old:
         lv = "info" if p.info.phase == "feed" else "warn"
         return add(lv, "No Detect3D results yet: the built-in engine is a preliminary check", "لسه مفيش نتائج Detect3D: المحرك الداخلي تحقق مبدئي", "import")
     add("ok" if len(have) == len(graded) else "warn", f"Detect3D results for {len(have)} of {len(graded)} zone hazards",

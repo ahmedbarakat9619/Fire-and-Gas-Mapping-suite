@@ -281,6 +281,7 @@ class Detect3DResult:
     d3d_zone: str = ""  # zone name as written in the Detect3D export
     grade: str = ""  # risk-grade row the values were taken from ("" = zone total row)
     d3d_version: str = ""
+    sig: str = ""  # fingerprint of the study the result belongs to (core.integrity)
 
     def one_oo_n(self) -> Optional[float]:
         if self.cov_1 is not None and self.cov_2plus is not None:

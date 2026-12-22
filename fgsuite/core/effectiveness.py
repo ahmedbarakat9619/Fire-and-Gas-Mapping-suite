@@ -48,12 +48,14 @@ def study_arch(project) -> str:
 
 
 def case_coverage(project, case, known: dict | None = None) -> float | None:
-    """Detector coverage of a case: the last Detect3D result of the zone hazard if there is one, otherwise the coverage of
+    """Detector coverage of a case: the last Detect3D result of the zone hazard if there is one that still
+    belongs to this layout, otherwise the coverage of
     this suite (``known``: values already calculated, {"zone|hazard": {"achieved": v}}). None: the typed value is used."""
     z = project.zone(case.zone_id)
     if z is None or not case.use_mapping_coverage:
         return None
-    d3 = [x for x in project.d3d_results if x.zone_id == z.id and x.hazard == case.hazard]
+    from .integrity import results_for
+    d3 = results_for(project, z.id, case.hazard)
     if d3:
         return d3[-1].cov_2plus if project.philosophy.two_oo_n() else d3[-1].one_oo_n()
     if known is not None:

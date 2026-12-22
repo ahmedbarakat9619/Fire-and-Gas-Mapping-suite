@@ -1,0 +1,54 @@
+"""Does a stored result still belong to the study as it is now? A coverage figure of Detect3D is only valid for the zone box,
+the excluded volumes, the solids, the detectors and the target size it was calculated with. Their fingerprint is stored
+with every imported result and compared before the result is used."""
+from __future__ import annotations
+
+import hashlib
+import json
+
+from .design_basis import zone_basis
+from .model import Detect3DResult, Project, Zone
+
+
+def _r(v):
+    return round(float(v), 2) + 0.0
+
+
+def fingerprint(p: Project, z: Zone, hazard: str) -> str:
+    from .coverage import project_solids, zone_detectors_for
+    b, ph = zone_basis(p, z), p.philosophy
+    size = {"fire": b.fire_range_factor, "gas": b.gas_cloud_m, "toxic": b.toxic_cloud_m}[hazard]
+    dets = []
+    for d in zone_detectors_for(p, z, hazard):
+        aim = (d.pan_deg % 360, d.tilt_deg, d.range_m, d.hfov, d.vfov) if d.kind == "flame" else (d.x2, d.y2, d.z2) if d.kind == "opgd" else ()
+        dets.append([d.kind, *[_r(v) for v in (d.x, d.y, d.z, *aim)], d.alarm_low, d.alarm_high])
+    box = [_r(v) for v in (z.x0, z.y0, z.x1, z.y1, z.floor_z, z.ceiling_z)]
+    nulls = sorted([_r(v) for v in (n.x0, n.y0, n.z0, n.x1, n.y1, n.z1)] for n in p.zone_null_zones(z.id))
+    eqs = [] if z.graded_mode == "zone" else sorted([_r(v) for v in (e.x, e.y, e.elevation, e.length, e.width, e.height)] for e in p.zone_equipment(z.id))
+    limits = {"fire": [], "gas": [ph.opgd_alarm_lelm, ph.opgd_action_lelm], "toxic": []}[hazard]
+    solids = [[type(s).__name__, *[_r(v) for v in (*s.lo, *s.hi)]] for s in project_solids(p).items]
+    blob = [box, nulls, z.graded_mode, eqs, ph.graded_buffer_m, _r(size), limits, sorted(dets, key=str), sorted(solids, key=str)]
+    return hashlib.sha1(json.dumps(blob).encode()).hexdigest()[:16]
+
+
+def stale(p: Project, r: Detect3DResult) -> bool:
+    """True when the study changed after the result was imported (results of older files carry no fingerprint)."""
+    z = p.zone(r.zone_id)
+    return bool(z and r.sig and r.sig != fingerprint(p, z, r.hazard))
+
+
+def results_for(p: Project, zone_id: str, hazard: str, current_only: bool = True) -> list:
+    out = [x for x in p.d3d_results if x.zone_id == zone_id and x.hazard == hazard]
+    return [x for x in out if not stale(p, x)] if current_only and out else out
+
+
+def store(p: Project, results: list) -> int:
+    """One result per zone, hazard and method: a new import replaces the old one."""
+    for r in results:
+        z = p.zone(r.zone_id)
+        if z is None:
+            continue
+        r.sig = fingerprint(p, z, r.hazard)
+        p.d3d_results[:] = [x for x in p.d3d_results if (x.zone_id, x.hazard, x.method) != (r.zone_id, r.hazard, r.method)]
+        p.d3d_results.append(r)
+    return len(results)

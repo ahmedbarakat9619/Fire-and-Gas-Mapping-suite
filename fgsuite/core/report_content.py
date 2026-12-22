@@ -25,7 +25,8 @@ def _pct(v):
 
 def _result_for(project, z, hz):
     """(source, >=1ooN, >=2ooN, cov0) preferring Detect3D results over the screening engine."""
-    d3 = [x for x in project.d3d_results if x.zone_id == z.id and x.hazard == hz]
+    from .integrity import results_for
+    d3 = results_for(project, z.id, hz)
     if d3:
         x = d3[-1]
         return "Detect3D", x.one_oo_n(), x.cov_2plus, x.cov_0

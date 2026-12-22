@@ -63,6 +63,15 @@ GUESS_KEYS = {
 }
 
 
+DEFAULT_VERSION = "2.54"  # assumed until the user types a version or an export file tells it
+
+
+def num3(v) -> str:
+    """Fixed notation, millimetres: 3312013.65 stays 3312013.65."""
+    t = f"{v:.3f}".rstrip("0").rstrip(".")
+    return "0" if t in ("-0", "") else t
+
+
 @dataclass
 class Transform:
     """Suite (local metres, pan CCW from +X, tilt negative-down) -> Detect3D / plant."""
@@ -73,6 +82,7 @@ class Transform:
     scale: float = 1.0  # 1000 for mm
     angle: str = "ccw_east"  # ccw_east | cw_north (compass bearing)
     tilt: str = "neg_down"  # neg_down | pos_down
+    study_frame: bool = False  # the grid rotation could not be applied (for_handover)
 
     @classmethod
     def from_settings(cls, s: dict) -> "Transform":
@@ -82,14 +92,29 @@ class Transform:
                 setattr(t, k, float(s[k]))
         t.angle = s.get("angle", t.angle)
         t.tilt = s.get("tilt", t.tilt)
-        ver = s.get("d3d_version")
-        if ver and not s.get("angle_manual"):
+        ver = version_of(s)
+        if ver:
             # Detect3D version known (read from an export Cover Sheet or set by the user):
             # the convention follows the version, not the manual dropdowns.
             from .d3d_native import azimuth_convention
             t.angle = azimuth_convention(ver)
             t.tilt = "pos_down"  # Detect3D declination: positive = looking down
         return t
+
+    @classmethod
+    def for_handover(cls, s: dict) -> "Transform":
+        """Detect3D zones, null-zones and boxes are aligned with the axes. A grid turned by anything but 90 deg steps
+        cannot carry them, so the model is then built in the frame of the study (no offset, no rotation)."""
+        t = cls.from_settings(s)
+        if abs(t.rot_deg / 90 - round(t.rot_deg / 90)) > 1e-6:
+            t.dx = t.dy = t.dz = t.rot_deg = 0.0
+            t.study_frame = True
+        return t
+
+    def fwd_box(self, x0, y0, z0, x1, y1, z1):
+        """(xmin, ymin, zmin, xmax, ymax, zmax) of a box of the study."""
+        c = [self.fwd_xyz(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+        return tuple(round(f(q[i] for q in c), 3) for f in (min, max) for i in range(3))
 
     def fwd_xyz(self, x, y, z):
         c, s = math.cos(math.radians(self.rot_deg)), math.sin(math.radians(self.rot_deg))
@@ -116,6 +141,15 @@ class Transform:
         return -t if self.tilt == "pos_down" else t
 
 
+def version_of(s: dict) -> str:
+    """Detect3D version that decides the angle convention; "" when the user chose the convention by hand."""
+    if s.get("angle_manual") or not s.get("d3d_version") and (s.get("angle") or s.get("tilt")):
+        return ""
+    from .d3d_native import parse_version
+    v = str(s.get("d3d_version") or DEFAULT_VERSION)
+    return v if parse_version(v) else ""
+
+
 def headers(project: Project, fields) -> dict:
     hm = project.d3d_settings.get("headers", {})
     return {k: hm.get(k, h) for k, h in fields}
@@ -133,7 +167,7 @@ def _style_header(ws, ncol):
 
 
 def detector_rows(project: Project) -> list[dict]:
-    t = Transform.from_settings(project.d3d_settings)
+    t = Transform.for_handover(project.d3d_settings)
     ph = project.philosophy
     zn = {z.id: z.name for z in project.zones}
     rows = []
@@ -171,7 +205,7 @@ def export_handover(project: Project, path: str) -> str:
         ws.append([r[k] for k in keys])
     _style_header(ws, len(keys))
 
-    t = Transform.from_settings(project.d3d_settings)
+    t = Transform.for_handover(project.d3d_settings)
     ws = wb.create_sheet("Zones")
     cols = ["Zone", "Description", "X0", "Y0", "X1", "Y1", "Floor Z", "Ceiling Z",
             "Fire grade", "Fire target", "Fire min. acceptable", "Design fire RHO (kW)",
@@ -183,10 +217,8 @@ def export_handover(project: Project, path: str) -> str:
     for z in project.zones:
         zr = rank_zone(project, z)
         b = zone_basis(project, z)
-        X0, Y0, Z0 = t.fwd_xyz(z.x0, z.y0, z.floor_z)
-        X1, Y1, Z1 = t.fwd_xyz(z.x1, z.y1, z.ceiling_z)
-        ws.append([z.name, z.description, round(X0, 3), round(Y0, 3), round(X1, 3), round(Y1, 3),
-                   round(Z0, 3), round(Z1, 3),
+        X0, Y0, Z0, X1, Y1, Z1 = t.fwd_box(z.x0, z.y0, z.floor_z, z.x1, z.y1, z.ceiling_z)
+        ws.append([z.name, z.description, X0, Y0, X1, Y1, Z0, Z1,
                    zr["fire"].grade, zr["fire"].target, zr["fire"].min_acceptable, b.fire_rho_kw,
                    zr["gas"].grade, zr["gas"].target, zr["gas"].min_acceptable, b.gas_cloud_m,
                    zr["toxic"].grade, zr["toxic"].target, b.toxic_cloud_m, vot])
@@ -196,18 +228,13 @@ def export_handover(project: Project, path: str) -> str:
     cols = ["Name", "Category", "Xmin", "Ymin", "Zmin", "Xmax", "Ymax", "Zmax"]
     ws.append(cols)
     for e in project.equipment:
-        a = t.fwd_xyz(e.x, e.y, e.elevation)
-        b_ = t.fwd_xyz(e.x + e.length, e.y + e.width, e.elevation + e.height)
-        ws.append([e.tag, "Equipment"] + [round(v, 3) for v in a] + [round(v, 3) for v in b_])
+        ws.append([e.tag, "Equipment", *t.fwd_box(e.x, e.y, e.elevation, e.x + e.length, e.y + e.width, e.elevation + e.height)])
     for o in project.obstacles:
-        a = t.fwd_xyz(o.x, o.y, o.z0)
-        b_ = t.fwd_xyz(o.x + o.length, o.y + o.width, o.z1)
-        ws.append([o.name, "Obstruction"] + [round(v, 3) for v in a] + [round(v, 3) for v in b_])
+        ws.append([o.name, "Obstruction", *t.fwd_box(o.x, o.y, o.z0, o.x + o.length, o.y + o.width, o.z1)])
     for f in project.fittings:
         if f.include:
-            a = t.fwd_xyz(f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2)
-            b_ = t.fwd_xyz(f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)
-            ws.append([f.name, "Valve" if f.kind == "valve" else "Fitting"] + [round(v, 3) for v in a] + [round(v, 3) for v in b_])
+            ws.append([f.name, "Valve" if f.kind == "valve" else "Fitting",
+                       *t.fwd_box(f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2, f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)])
     _style_header(ws, len(cols))
 
     ws = wb.create_sheet("Detect3D set-up")
@@ -255,14 +282,18 @@ def export_detectors_csv(project: Project, path: str) -> str:
 
 def setup_checklist(project: Project) -> list[tuple]:
     ph = project.philosophy
-    t = Transform.from_settings(project.d3d_settings)
+    t = Transform.for_handover(project.d3d_settings)
+    ver = version_of(project.d3d_settings)
     vot = ph.target_voting()
     zones = "; ".join(z.name for z in project.zones) or "-"
     return [
         ("Import / build the 3D geometry (CAD .nwd/.rvm/.dwg or Detect3D geometry tool from plot plan).",
          "Use the 'Geometry' sheet boxes if no 3D model exists (FEED).", "EGPC §9.1 item 11; ISA §5.1"),
         ("Set project units and origin.",
-         f"Offset dx={t.dx}, dy={t.dy}, dz={t.dz}; rotation={t.rot_deg}°; scale={t.scale}", "-"),
+         f"Offset dx={num3(t.dx)}, dy={num3(t.dy)}, dz={num3(t.dz)}; rotation={t.rot_deg:g}°; scale={t.scale:g}"
+         + (f". The grid rotation of {float(project.d3d_settings.get('rot_deg', 0)):g}° is NOT applied, nor the offset: Detect3D zones are "
+            "aligned with the axes, so build the model in the frame of the study (use the 3D DXF of the drawing step as it is)"
+            if t.study_frame else ""), "-"),
         ("Create mapping zones / graded volumes.",
          f"{zones} (see 'Zones' sheet). Graded volume = equipment + {ph.graded_buffer_m} m.", "EGPC §8.2.2.1, §8.5 step 4"),
         ("Flame mapping: set design-basis fire size per zone.",
@@ -274,7 +305,9 @@ def setup_checklist(project: Project) -> list[tuple]:
          f"toxic {ph.toxic_alarm_ppm}/{ph.toxic_action_ppm} ppm", "EGPC §8.3, Table A2"),
         ("Import detector layout from Excel ('Detectors' sheet).",
          f"Angles: {'compass bearing CW from North' if t.angle == 'cw_north' else 'CCW from +X/East'}; "
-         f"tilt {'positive = down' if t.tilt == 'pos_down' else 'negative = down'}.", "Detect3D Excel import"),
+         f"tilt {'positive = down' if t.tilt == 'pos_down' else 'negative = down'}"
+         + (f" (Detect3D {ver}). Check one detector in Detect3D before you enter the rest." if ver else ", chosen by hand."),
+         "Detect3D Excel import"),
         ("Run coverage; report 0 / 1 / 2+ detector fractions per zone.",
          f"Target evaluated on {vot} coverage.", "ISA B.2.2 / B.3.2"),
         ("Optional: run optimiser (genetic algorithm) to refine.",
@@ -371,7 +404,7 @@ def _kind_from(v: str) -> str:
 
 
 def import_detectors(project: Project, rows: list, mapping: dict) -> list:
-    t = Transform.from_settings(project.d3d_settings)
+    t = Transform.for_handover(project.d3d_settings)
     zones = {z.name.lower(): z.id for z in project.zones}
     out = []
 
@@ -410,17 +443,14 @@ def import_detectors(project: Project, rows: list, mapping: dict) -> list:
     return out
 
 
-def _frac(v):
-    n = _num(v)
-    if n is None:
-        return None
-    return n / 100.0 if n > 1.0 else n
-
-
 def import_coverage(project: Project, rows: list, mapping: dict, default_hazard: str = "fire",
-                    source: str = "", method: str = "geographic") -> list:
-    zones = {z.name.lower(): z.id for z in project.zones}
-    out = []
+                    source: str = "", method: str = "geographic", skipped: list | None = None) -> list:
+    """Results of the rows whose zone has the name of a study zone. ``skipped`` collects why a row was left out."""
+    from .d3d_native import in_percent
+    zones = {z.name.strip().lower(): z.id for z in project.zones}
+    out, skipped = [], [] if skipped is None else skipped
+    cols = [mapping[k] for k in ("cov_0", "cov_1", "cov_2plus", "cov_1oon", "cov_2oon") if mapping.get(k) is not None]
+    div = 100.0 if in_percent(r[i] for r in rows for i in cols if i < len(r)) else 1.0
 
     def g(r, k):
         i = mapping.get(k)
@@ -429,13 +459,18 @@ def import_coverage(project: Project, rows: list, mapping: dict, default_hazard:
     for r in rows:
         zn = str(g(r, "zone") or "").strip().lower()
         if zn not in zones:
+            if zn:
+                skipped.append(f"'{g(r, 'zone')}' is no zone of the study")
             continue
+
+        def frac(k, r=r):
+            n = _num(g(r, k))
+            return None if n is None else n / div
         hz_raw = str(g(r, "hazard") or default_hazard).lower()
         hz = "toxic" if ("tox" in hz_raw or "h2s" in hz_raw) else (
             "gas" if ("gas" in hz_raw or "flam" in hz_raw) else (
                 "fire" if ("fire" in hz_raw or "flame" in hz_raw) else default_hazard))
-        c0, c1, c2 = _frac(g(r, "cov_0")), _frac(g(r, "cov_1")), _frac(g(r, "cov_2plus"))
-        one, two = _frac(g(r, "cov_1oon")), _frac(g(r, "cov_2oon"))
+        c0, c1, c2, one, two = (frac(k) for k in ("cov_0", "cov_1", "cov_2plus", "cov_1oon", "cov_2oon"))
         if c2 is None and two is not None:
             c2 = two
         if c1 is None and one is not None and c2 is not None:
@@ -445,6 +480,10 @@ def import_coverage(project: Project, rows: list, mapping: dict, default_hazard:
         if c1 is None and c0 is not None and c2 is not None:
             c1 = max(1.0 - c0 - c2, 0.0)
         if c2 is None and c1 is None and c0 is None:
+            continue
+        got = [v for v in (c0, c1, c2) if v is not None]
+        if min(got) < -0.001 or max(got) > 1.001 or len(got) == 3 and abs(sum(got) - 1) > 0.02:
+            skipped.append(f"'{g(r, 'zone')}' {hz}: 0 + 1 + 2 or more detectors do not add up to 100 % - check the columns")
             continue
         out.append(Detect3DResult(zone_id=zones[zn], hazard=hz, cov_0=c0, cov_1=c1, cov_2plus=c2,
                                   source_file=os.path.basename(source), method=method))

@@ -13,6 +13,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from .. import APP_NAME, __version__
+from .integrity import results_for, stale
 from . import refdata as R
 from .coverage import achieved, compute
 from .design_basis import all_decisions, zone_basis
@@ -294,7 +295,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
             done += 1
             if progress:
                 progress(int(80 * done / max(n_tot, 1)))
-            d3 = [x for x in project.d3d_results if x.zone_id == z.id and x.hazard == hz]
+            d3 = results_for(project, z.id, hz, False)
             if include_builtin_maps:
                 cr = compute(project, z, hz)
                 val = achieved(project, cr)
@@ -311,11 +312,13 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                        + (f", grade {x.grade} row" if x.grade else ""))
                 rows.append((z.name, HAZARD_EN[hz], src, _pct(x.cov_0), _pct(x.cov_1),
                              _pct(x.cov_2plus), _pct(one), _pct(two), _pct(r.target),
-                             verdict(val, r.target, r.min_acceptable)))
+                             "OUT OF DATE" if stale(project, x) else verdict(val, r.target, r.min_acceptable)))
     _table(doc, ["Zone", "Hazard", "Source", "0 det.", "1 det.", "2+ det.", "1ooN", "2ooN", "Target", "Result"],
            rows, font=7)
     doc.add_paragraph("PASS = target achieved; MARGINAL = below target but >= EGPC §8.5 minimum acceptable 80 % "
-                      "(A*/A only); FAIL = layout to be modified (add / re-aim / relocate detectors) and re-verified.")
+                      "(A*/A only); FAIL = layout to be modified (add / re-aim / relocate detectors) and re-verified."
+                      + (" OUT OF DATE = the zone, the detectors, the solids or the target size changed after this Detect3D result was "
+                         "imported; it does not count until Detect3D is run again." if any(stale(project, x) for x in project.d3d_results) else ""))
     if not project.d3d_targets and project.leak_sources and any(d.kind == "flame" for d in project.detectors):
         from .coverage import leak_source_visibility
         vis = leak_source_visibility(project)
