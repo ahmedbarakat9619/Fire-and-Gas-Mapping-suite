@@ -23,6 +23,12 @@ from .model import Detector, Project, Zone
 
 BEAM = "Open path IR (OPGD)"
 BEAM_COST = 2.5  # an open-path pair is worth it when it does the work of this many point detectors
+BEAM_COST_CONGESTED = 3.5  # between the machines of a congested area steel, scaffolding and people cut beams (ISA B.5.2)
+
+
+def beam_cost(project: Project, zone: Zone, z: float) -> float:
+    top = max([e.elevation + e.height for e in project.zone_equipment(zone.id)] or [zone.ceiling_z])
+    return BEAM_COST_CONGESTED if zone.congestion == "high" and z <= top + 0.5 else BEAM_COST
 
 
 def _beams(project: Project, zone: Zone, template: Detector, spacing: float, zs: list) -> list:
@@ -117,7 +123,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     for d in zone_detectors_for(project, zone, hazard):
         counts += detector_mask(project, zone, d, hazard, pts, solids)
     cands = _candidates(project, zone, hazard, template, spacing, beams)
-    cost = np.array([BEAM_COST if c.kind == "opgd" else 1.0 for c in cands])
+    cost = np.array([beam_cost(project, zone, c.z) if c.kind == "opgd" else 1.0 for c in cands])
     masks = []
     for i, c in enumerate(cands):
         masks.append(detector_mask(project, zone, c, hazard, pts, solids))
@@ -174,3 +180,105 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         c.zone_id = zone.id
         existing.add(c.tag)
     return chosen, history
+
+
+AIM_TILTS = (-10.0, -20.0, -30.0, -45.0, -60.0)
+
+
+def improve_existing(project: Project, zone: Zone, hazard: str, target: float, voting_k: int = 2, slack: float = 3.0,
+                     max_moves: int = 2, res: float | None = None) -> tuple[list, float, float]:
+    """The order of EGPC 7.2 for an operating plant, before anything is added: (a) turn the flame detectors, (b) one or two
+    small moves within the cable slack. The detectors of the project are not touched.
+
+    Returns ([{"id", "tag", "what": "aim" | "move", "old": {...}, "new": {...}}], coverage before, coverage after)."""
+    grid = build_grid(project, zone, res)
+    pts = grid.pts[grid.graded]
+    votes = zone_detectors_for(project, zone, hazard)
+    flagged = any(d.existing for d in project.detectors)
+    mine = [i for i, d in enumerate(votes) if d.existing or not flagged]
+    if not len(pts) or not mine:
+        return [], 0.0, 0.0
+    solids, n = project_solids(project), len(pts)
+    now = [replace(d) for d in votes]
+    masks = [detector_mask(project, zone, d, hazard, pts, solids) for d in now]
+    total = np.sum(masks, axis=0).astype(np.int16)
+
+    def score(cn):  # coverage first, then points on the way to it
+        return float((cn >= voting_k).sum()) / n + 0.05 * float(np.minimum(cn, voting_k).sum()) / (n * voting_k)
+
+    def cov(cn):
+        return float((cn >= voting_k).sum()) / n
+
+    def aims(d):
+        if d.kind != "flame":
+            return [d]
+        return [replace(d, pan_deg=float(p), tilt_deg=t) for p in range(0, 360, 15) for t in AIM_TILTS]
+
+    cache: dict = {}
+
+    def best_of(i, options, key):
+        if key not in cache:
+            cache[key] = [(o, detector_mask(project, zone, o, hazard, pts, solids)) for o in options]
+        rest = total - masks[i]
+        o, m = max(cache[key], key=lambda q: score(rest + q[1]))
+        return score(rest + m), o, m
+
+    before = cov(total)
+
+    def improve(make, limit):
+        nonlocal total
+        for _ in range(limit):
+            if cov(total) >= target:
+                return
+            have = score(total)
+            found = max((best_of(i, *make(i)) + (i,) for i in mine), key=lambda q: q[0])
+            if found[0] <= have + 1e-3:
+                return
+            _s, o, m, i = found
+            total = total - masks[i] + m
+            now[i], masks[i] = o, m
+
+    if hazard == "fire":
+        improve(lambda i: (aims(now[i]), ("a", i, now[i].x, now[i].y, now[i].z)), 3 * len(mine))
+    moved: set = set()
+
+    def places(i):
+        d = votes[i]
+        out = []
+        if slack > 0 and (i in moved or len(moved) < max_moves):
+            for r in (slack / 2, slack):
+                for a in range(0, 360, 45):
+                    dx, dy = r * math.cos(math.radians(a)), r * math.sin(math.radians(a))
+                    x, y = round(d.x + dx, 2), round(d.y + dy, 2)
+                    if zone.x0 - 1 <= x <= zone.x1 + 1 and zone.y0 - 1 <= y <= zone.y1 + 1:
+                        q = replace(d, x=x, y=y, pan_deg=now[i].pan_deg, tilt_deg=now[i].tilt_deg)
+                        if q.kind == "opgd":
+                            q = replace(q, x2=round(d.x2 + dx, 2), y2=round(d.y2 + dy, 2))
+                        out += [q] if q.kind != "flame" else [replace(q, pan_deg=float((q.pan_deg + p) % 360)) for p in (-30, 0, 30)]
+        return out
+
+    for _ in range(max_moves):
+        if cov(total) >= target:
+            break
+        have, found = score(total), None
+        for i in mine:
+            opts = places(i)
+            if not opts:
+                continue
+            q = best_of(i, opts, ("m", i, now[i].pan_deg, now[i].tilt_deg)) + (i,)
+            if found is None or q[0] > found[0]:
+                found = q
+        if not found or found[0] <= have + 0.01:  # a move costs a shutdown and a permit: only for a real gain
+            break
+        _s, o, m, i = found
+        total = total - masks[i] + m
+        now[i], masks[i] = o, m
+        moved.add(i)
+    keys = ("x", "y", "z", "pan_deg", "tilt_deg", "x2", "y2", "z2")
+    changes = []
+    for i in mine:
+        a, b = votes[i], now[i]
+        old, new = {k: getattr(a, k) for k in keys}, {k: getattr(b, k) for k in keys}
+        if old != new:
+            changes.append({"id": a.id, "tag": a.tag, "what": "move" if (a.x, a.y, a.z) != (b.x, b.y, b.z) else "aim", "old": old, "new": new})
+    return changes, before, cov(total)

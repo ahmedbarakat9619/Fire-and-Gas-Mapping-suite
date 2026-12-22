@@ -53,6 +53,7 @@ class Philosophy:
     opgd_action_lelm: float = 3.0
     toxic_alarm_ppm: float = 10.0
     toxic_action_ppm: float = 50.0
+    zone_voting: str = "any"  # any: every detector that covers a point counts | own: only the detectors of the zone
     graded_buffer_m: float = 2.0  # EGPC 8.2.2.1: extend >= 2 m around major equipment
     apply_egpc_relaxation: bool = True  # EGPC 8.5: A*/A acceptable at >= 80 %
     fire_actions: str = "Alarm, ESD, depressurisation, deluge"
@@ -213,6 +214,7 @@ class Fluid:
     idlh_ppm: Optional[float] = None
     toxic: bool = False
     ir_detectable: bool = True
+    cold_dense: bool = False  # released as a cold liquid: dense cloud first, then lighter than air
 
 
 @dataclass

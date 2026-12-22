@@ -67,6 +67,13 @@ def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGI
                             f"{names}: أثقل من الهواء — التسريب ينزل وينتشر على مستوى الأرض. منطقة الغاز من "
                             f"{zone.floor_z:g} م حتى أعلى مصدر تسريب ({max(hs):g} م) + {margin:g} م = {top:g} م، "
                             "والكواشف تُركّب منخفضة (ISA B.5.2-12).")
+    if "cold" in kinds:
+        cold = ", ".join(f.name for f in fl if f.buoyancy == "cold")
+        return VerticalRule(zone.floor_z, zone.ceiling_z, "cold",
+                            f"{names}: the vapour of a {cold} spill is cold and heavier than air, spreads at grade and rises only when "
+                            "it has warmed up. The full zone height is kept, with detectors low and high.",
+                            f"{names}: بخار تسريب {cold} السائل بارد وأثقل من الهواء، بينتشر على الأرض الأول وبعدين يصعد لما يدفى. "
+                            "الارتفاع كامل، والكواشف تحت وفوق.")
     if kinds == {"light"}:
         low = hs if project.zone_leak_sources(zone.id) else [e.elevation for e in project.zone_equipment(zone.id)]
         bot = max(zone.floor_z, math.floor(min(low) * 10) / 10)

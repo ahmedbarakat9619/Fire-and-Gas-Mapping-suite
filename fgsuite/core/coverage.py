@@ -177,9 +177,11 @@ def detector_mask(project: Project, zone: Zone, det: Detector, hazard: str, pts:
 
 
 def zone_detectors_for(project: Project, zone: Zone, hazard: str) -> list:
-    """Detectors that vote in this zone: assigned to the zone, or (if unassigned) located inside it."""
+    """Detectors that vote in this zone: its own, and every other one that reaches into it - a detector does not know zone
+    borders, and Detect3D counts all of them. A room is closed by walls the model may not hold, so only detectors standing in
+    its plan count there. ``philosophy.zone_voting = "own"`` keeps the vote inside the zone."""
     kinds = KINDS_FOR[hazard]
-    out = []
+    out, basis, own_only = [], None, project.philosophy.zone_voting == "own"
     for d in project.detectors:
         if d.kind not in kinds:
             continue
@@ -189,7 +191,22 @@ def zone_detectors_for(project: Project, zone: Zone, hazard: str) -> list:
         # not map this hazard (e.g. an open-path detector tagged to the fire zone of the same plot)
         if d.zone_id == zone.id or (inside and (own is None or not own.covers(hazard))):
             out.append(d)
+        elif not own_only and not inside and not zone.indoor and not (own is not None and own.indoor):
+            basis = basis or zone_basis(project, zone)
+            reach = d.range_m * basis.fire_range_factor if hazard == "fire" else (basis.gas_cloud_m if hazard == "gas" else basis.toxic_cloud_m) / 2
+            if _distance_to(zone, d) < reach:
+                out.append(d)
+        elif not own_only and inside:
+            out.append(d)
     return out
+
+
+def _distance_to(z: Zone, d: Detector) -> float:
+    """From the detector (or the box around its beam) to the zone box."""
+    ends = [(d.x, d.y, d.z)] + ([(d.x2, d.y2, d.z2)] if d.kind == "opgd" else [])
+    lo, hi = np.min(ends, axis=0), np.max(ends, axis=0)
+    a, b = np.array([z.x0, z.y0, z.floor_z]), np.array([z.x1, z.y1, z.ceiling_z])
+    return float(np.linalg.norm(np.maximum(0, np.maximum(a - hi, lo - b))))
 
 
 def leak_source_visibility(project: Project) -> list[tuple]:

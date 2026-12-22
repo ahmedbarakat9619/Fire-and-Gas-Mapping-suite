@@ -211,21 +211,48 @@ class Study:
     def auto_layout(self, d: dict) -> dict:
         """Detectors for every graded zone hazard that has not reached its target yet: technology and height from the fluid,
         voting and target from the philosophy. ``only``: list of "zone|hazard"."""
-        from ..core.optimizer import optimise
-        from ..core import placement as PL
-        p, rows, new = self.p, [], []
+        import copy
+
+        from ..core.optimizer import improve_existing, optimise
+        p, rows, new, changes = self.p, [], [], {}
         cov = self.coverage_all()
         need = 2 if p.philosophy.two_oo_n() else 1
         todo = [r for k, r in cov.items() if (not d.get("only") or k in d["only"]) and r["verdict"] != "PASS"]
+        w = copy.deepcopy(p)  # the proposal grows here: what is placed for one zone counts in the next one
+        old_first = p.info.phase == "existing" and d.get("existing_first", True)
         for n, r in enumerate(todo):
             self.progress["auto_layout"] = int(100 * n / max(len(todo), 1))
-            z, hz = p.zone(r["zone"]), r["hazard"]
-            got, hist = optimise(p, z, hz, self._template(z, hz), r["target"], need, int(d.get("n", 60)), self._spacing(z, hz), beams=d.get("beams", True))
+            z, hz = w.zone(r["zone"]), r["hazard"]
+            before, ch = None, []
+            if old_first:  # EGPC 7.2: turn, then move within the cable slack, then add
+                ch, before, _after = improve_existing(w, z, hz, r["target"], need, float(d.get("slack", 3.0)))
+                for c in ch:
+                    q = next(x for x in w.detectors if x.id == c["id"])
+                    for k, v in c["new"].items():
+                        setattr(q, k, v)
+                    first = changes.get(c["id"])
+                    changes[c["id"]] = {**c, "old": first["old"], "what": "move" if "move" in (c["what"], first["what"]) else "aim"} if first else c
+            got, hist = optimise(w, z, hz, self._template(z, hz), r["target"], need, int(d.get("n", 60)), self._spacing(z, hz), beams=d.get("beams", True))
+            w.detectors += got
             new += got
-            rows.append({"zone": z.id, "hazard": hz, "added": len(got), "before": _r(hist[0][1]) if hist else None,
-                         "after": _r(hist[-1][1]) if hist else None, "target": r["target"], "min_acc": r["min_acc"]})
+            start = hist[0][1] if hist else None
+            rows.append({"zone": z.id, "hazard": hz, "added": len(got), "changed": len(ch), "before": _r(before if ch else start), "start": _r(start),
+                         "after": _r(hist[-1][1]) if hist else None, "target": r["target"], "min_acc": r["min_acc"],
+                         "history": [[k, _r(c)] for k, c in hist], "ids": [x.id for x in got],
+                         "one": self._alarm_only_count(w, z, hz, r["target"], got) if need == 2 and len(got) >= 8 else None})
         self.progress["auto_layout"] = 100
-        return {"new": [asdict(x) for x in new], "rows": rows}
+        return {"new": [asdict(x) for x in new], "changes": list(changes.values()), "rows": rows}
+
+    def _alarm_only_count(self, w, z, hz, target, got):
+        """How many new detectors the same target takes when one detector is enough (1ooN, alarm): shown next to a big 2ooN count."""
+        from ..core.optimizer import optimise
+        ids = {x.id for x in got}
+        keep, w.detectors = w.detectors, [x for x in w.detectors if x.id not in ids]
+        try:
+            q, _h = optimise(w, z, hz, self._template(z, hz), target, 1, len(got), self._spacing(z, hz), beams=True)
+        finally:
+            w.detectors = keep
+        return len(q)
 
     def _spacing(self, z, hz) -> float:
         from ..core.design_basis import zone_basis

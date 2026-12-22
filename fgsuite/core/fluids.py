@@ -17,6 +17,7 @@ class FluidProps:
     toxic: bool
     ir_detectable: bool
     note: str = ""
+    cold_dense: bool = False  # stored as a cold or pressurised liquid: the cloud of a spill is denser than air at first
 
     @property
     def rel_density(self) -> float:
@@ -24,7 +25,10 @@ class FluidProps:
 
     @property
     def buoyancy(self) -> str:
+        """heavy | light | neutral, or "cold": lighter than air when warm, but a liquid release spreads low first."""
         rd = self.rel_density
+        if self.cold_dense and rd <= HEAVY_RD:
+            return "cold"
         return "heavy" if rd > HEAVY_RD else ("light" if rd < LIGHT_RD else "neutral")
 
 
@@ -84,13 +88,16 @@ def hydrogen_like(fp: "FluidProps | None") -> bool:
     return bool(fp) and fp.name.lower() in ("hydrogen", "nh3", "h2s")
 
 
+COLD_DENSE = ("LNG", "Ammonia", "NH3")
+
+
 def get(project, name: str) -> FluidProps | None:
     for f in getattr(project, "fluids", []) or []:
         if f.name.strip().lower() == (name or "").strip().lower():
-            return FluidProps(f.name, f.mw, f.lel_pct, f.idlh_ppm, f.toxic, f.ir_detectable, "project fluid")
+            return FluidProps(f.name, f.mw, f.lel_pct, f.idlh_ppm, f.toxic, f.ir_detectable, "project fluid", bool(getattr(f, "cold_dense", False)))
     for k, v in BUILTIN.items():
         if k.lower() == (name or "").strip().lower():
-            return FluidProps(k, *v)
+            return FluidProps(k, *v, cold_dense=k in COLD_DENSE)
     return None
 
 

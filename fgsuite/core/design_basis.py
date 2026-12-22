@@ -132,12 +132,19 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
                 "EGPC Annex C step 6 (extension)", zn))
     # Technology (any fluid: built-in library or project fluids)
     from . import fluids as F
-    for fp in F.zone_fluids(project, zone):
+    from .coverage import zone_detectors_for
+    need = [h for h in ("gas", "toxic") if zr[h].grade != "N/A"]
+    placed = [d for h in need for d in zone_detectors_for(project, zone, h)]
+    beams, points = sum(d.kind == "opgd" for d in placed), sum(d.kind == "point_gas" for d in placed)
+    for fp in F.zone_fluids(project, zone) if need else ():
         f, rd = fp.name, fp.rel_density
-        place_en = ("Heavier than air: detectors mounted low." if fp.buoyancy == "heavy" else
+        cold = fp.buoyancy == "cold"
+        place_en = ("Cold vapour of a liquid spill is denser than air at first: detectors low and high." if cold else
+                    "Heavier than air: detectors mounted low." if fp.buoyancy == "heavy" else
                     "Lighter than air: detectors above the sources / at high points." if fp.buoyancy == "light"
                     else "Near-neutral buoyancy: detectors at source height.")
-        place_ar = ("أثقل من الهواء: تُركّب الكواشف منخفضة." if fp.buoyancy == "heavy" else
+        place_ar = ("بخار التسريب السائل بارد وأثقل من الهواء في البداية: الكواشف تحت وفوق." if cold else
+                    "أثقل من الهواء: تُركّب الكواشف منخفضة." if fp.buoyancy == "heavy" else
                     "أخف من الهواء: تُركّب الكواشف أعلى مصادر التسريب." if fp.buoyancy == "light"
                     else "كثافة قريبة من الهواء: الكواشف على ارتفاع المصادر.")
         if fp.toxic:
@@ -145,15 +152,27 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
             en = f"{f} (IDLH {fp.idlh_ppm:g} ppm): toxic hazard - gas-specific point detectors. {place_en} {fp.note}"
             ar = f"{f}: غاز سام (IDLH {fp.idlh_ppm:g} ppm) — كواشف نقطية خاصة بالغاز. {place_ar}"
         elif fp.ir_detectable:
-            tech = "Point IR + Open-path IR" if zone.congestion != "high" else "Point IR (congested area)"
-            en = (f"{f} (MW {fp.mw:g}, RD {rd:.2f}): IR detectable, fails safe in 100 % v/v (EGPC A.3). "
-                  + ("Open-path IR gives wider coverage along walkways/perimeter. " if zone.congestion != "high"
-                     else "Congested area limits open-path beams (ISA B.5.2-17) - point detectors preferred. ")
-                  + place_en)
-            ar = (f"{f} (MW {fp.mw:g}): يُكتشف بالأشعة تحت الحمراء ويعمل في تركيز 100% (EGPC A.3). "
-                  + ("كاشف المسار المفتوح يعطي تغطية أوسع على الممرات والمحيط. " if zone.congestion != "high"
-                     else "المنطقة مزدحمة وتعيق مسار الشعاع (ISA B.5.2) لذلك نفضل الكواشف النقطية. ")
-                  + place_ar)
+            tight = zone.congestion == "high"
+            if beams and points:
+                tech = "Point IR + Open-path IR"
+            elif beams or points:
+                tech = "Open-path IR" if beams else "Point IR"
+            else:
+                tech = "Point IR (congested area)" if tight else "Point IR + Open-path IR"
+            if tight and beams:
+                why_en = ("The area is congested, which limits open-path beams (ISA B.5.2-17). They are used here because every path was "
+                          f"checked against the 3D model for a free line and one beam does the work of several point detectors ({beams} open-path"
+                          f", {points} point). The paths have to be kept free of scaffolding and new steel. ")
+                why_ar = ("المنطقة مزدحمة وده بيعيق الشعاع (ISA B.5.2)، لكن كل مسار هنا اتراجع على الموديل إنه فاضي، والشعاع الواحد بيغني عن كذا "
+                          f"كاشف نقطي ({beams} مسار مفتوح، {points} نقطي). لازم المسارات تفضل فاضية من السقالات وأي حديد جديد. ")
+            elif tight:
+                why_en = "Congested area limits open-path beams (ISA B.5.2-17) - point detectors preferred. "
+                why_ar = "المنطقة مزدحمة وتعيق مسار الشعاع (ISA B.5.2) لذلك نفضل الكواشف النقطية. "
+            else:
+                why_en = "Open-path IR gives wider coverage along walkways/perimeter. "
+                why_ar = "كاشف المسار المفتوح يعطي تغطية أوسع على الممرات والمحيط. "
+            en = f"{f} (MW {fp.mw:g}, RD {rd:.2f}): IR detectable, fails safe in 100 % v/v (EGPC A.3). " + why_en + place_en
+            ar = f"{f} (MW {fp.mw:g}): يُكتشف بالأشعة تحت الحمراء ويعمل في تركيز 100% (EGPC A.3). " + why_ar + place_ar
         else:
             tech = "Catalytic / gas-specific point detector"
             en = f"{f}: {fp.note or 'not detected by standard IR'} - use catalytic or gas-specific detectors. {place_en}"

@@ -217,16 +217,22 @@ def build(key: str, o: dict | None = None) -> Project:
     want = [h for h in ("fire", "gas", "toxic") if h in a["hazards"] or h == "toxic" and ppm > 0]
     if o.get("split") or len(want) == 1:
         p.zones = [Zone(name={"fire": "Fire zone", "gas": "Gas zone", "toxic": "Toxic zone"}[h], hazards=h, **base) for h in want]
-        for z in p.zones:
+        for z in list(p.zones):
             v = ZR.fire_vertical(p, z) if z.hazards == "fire" else ZR.gas_vertical(p, z)
             if z.hazards == "toxic":                             # where people are: walkways, escape routes, entrances
                 z.ceiling_z = min(H, 2.5)
                 notes.append(f"{z.name}: the graded volume is the level where people walk (0 - {z.ceiling_z:g} m), EGPC 8.2.2.2; "
                              "add a zone for every raised platform that is used.")
-            elif indoor and v.basis == "light" and H > 6:      # a high hall: the layer under the roof, where the gas collects
-                z.floor_z = round(H - 5, 2)
-                notes.append(f"{z.name}: the graded volume is the 5 m accumulation layer under the roof (light gas in a {H:g} m high hall); "
-                             "leaks near the equipment are covered by the detectors above the sources.")
+            elif indoor and v.basis == "light" and H > 6:      # a high hall: where the gas collects, and where it starts
+                z.floor_z, z.name, roof = round(H - 5, 2), "Gas zone - roof", z
+                buf, E = ph.graded_buffer_m, p.equipment
+                low = Zone(name="Gas zone - equipment", hazards="gas", **{
+                    **base, "graded_mode": "equipment", "ceiling_z": roof.floor_z, "floor_z": max(min(e.elevation for e in E), 0.0),
+                    "x0": round(max(x0, min(e.x for e in E) - buf), 2), "x1": round(min(x0 + L, max(e.x + e.length for e in E) + buf), 2),
+                    "y0": round(max(y0, min(e.y for e in E) - buf), 2), "y1": round(min(y0 + W, max(e.y + e.width for e in E) + buf), 2)})
+                p.zones.insert(p.zones.index(z) + 1, low)
+                notes.append(f"The gas of the {H:g} m high hall is mapped in two volumes: the 5 m accumulation layer under the roof "
+                             f"({roof.name}) and {buf:g} m around the equipment ({low.name}, EGPC 8.2.2.1).")
             elif v.basis != "none" and v.z1 - v.z0 >= .3 and not (indoor and v.basis == "fire"):
                 z.floor_z, z.ceiling_z = max(v.z0, 0.0), min(v.z1, H) if indoor else v.z1
             if indoor and z.hazards == "fire" and max(L, W) > 15:

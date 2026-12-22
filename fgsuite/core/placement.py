@@ -81,6 +81,9 @@ def mount_height(project: Project, zone: Zone, hazard: str) -> tuple[float, str,
     kinds = {f.buoyancy for f in fl}
     if kinds == {"heavy"}:
         return r(z0 + 0.5), "gas heavier than air: low, 0.3-0.5 m above the floor", "الغاز أثقل من الهوا: منخفض 0.3–0.5 م من الأرض"
+    if "cold" in kinds and not (hazard == "toxic" and z1 - z0 <= 2.6):
+        return (r(z0 + 0.5), "cold vapour of a liquid spill: low first, and a second level higher up",
+                "بخار بارد من تسريب سائل: منخفض الأول، ومستوى تاني أعلى")
     if hazard == "toxic" and z1 - z0 <= 2.6:
         return (r(z0 + 1.5), "zone of people at walking level: breathing height (EGPC 8.2.2.2)",
                 "منطقة تواجد أفراد على مستوى المشي: ارتفاع التنفس (EGPC 8.2.2.2)")
