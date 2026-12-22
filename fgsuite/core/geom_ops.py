@@ -291,8 +291,9 @@ def split_at(P, closed, p, q=None):
     return out
 
 
-def join(paths, tol=None):
-    """Weld open paths whose ends meet within tol -> [(points, closed)]. Longer welds are made at the mid point."""
+def join(paths, tol=None, dim=2):
+    """Weld open paths whose ends meet within tol -> [(points, closed)]. Longer welds are made at the mid point.
+    dim=3: the ends must meet in space, not only in the plan."""
     tol = WORLD["coincident"] if tol is None else tol
     left = [list(map(tuple, p)) for p in paths if len(p) > 1]
     out = []
@@ -301,7 +302,7 @@ def join(paths, tol=None):
         grown = True
         while grown:
             grown = False
-            if len(cur) > 2 and math.dist(cur[0][:2], cur[-1][:2]) <= tol:
+            if len(cur) > 2 and math.dist(cur[0][:dim], cur[-1][:dim]) <= tol:
                 break
             best = None
             for k, q in enumerate(left):
@@ -309,7 +310,7 @@ def join(paths, tol=None):
                     for rev in (0, 1):
                         a = cur[-1] if tail else cur[0]
                         b = q[-1] if rev else q[0]
-                        d = math.dist(a[:2], b[:2])
+                        d = math.dist(a[:dim], b[:dim])
                         if d <= tol and (best is None or d < best[0]):
                             best = (d, k, tail, rev)
             if best:
@@ -324,7 +325,7 @@ def join(paths, tol=None):
                 if not tail:
                     cur.reverse()
                 grown = True
-        closed = len(cur) > 3 and math.dist(cur[0][:2], cur[-1][:2]) <= tol
+        closed = len(cur) > 3 and math.dist(cur[0][:dim], cur[-1][:dim]) <= tol
         out.append((cur[:-1] if closed else cur, closed))
     return out
 

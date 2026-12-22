@@ -313,7 +313,8 @@ async function entityClick(w){ const j=await api('/api/trace/entity',{x:w[0],y:w
 async function splitClick(raw,w){ if(!splitT){ const it=itemAt(raw,i=>i.kind==='prism'&&!i.candidate); if(!it) return toast('Click inside a traced surface',true); splitT=it.id; sel=new Set([it.id]); setGuide(); renderTable(); draw(); return}
   draft.push(w); if(draft.length<2) return draw(); const [a,b]=draft; draft=[]; snapshot(); try{ await flushSave(); setState(await api('/api/trace/split',{id:splitT,a,b})); toast('Split done - set the height of each part in the table'); splitT=null}catch(e){HIST.drop()} setGuide(); draw()}
 async function pipe2eClick(raw){ if(!pipeP1){pipeP1=raw;setGuide();draw();return} const p1=pipeP1; pipeP1=null; setGuide();
-  const j=await api('/api/trace/pipe_edges',{p1,p2:raw,r:tolW(10)}); const r=j.pipe; draw(); if(r.error) return toast(r.error,true);
+  const j=await api('/api/trace/pipe_edges',{p1,p2:raw,r:tolW(10),levels:$('zdwg').checked}); const r=j.pipe; draw(); if(r.error) return toast(r.error,true);
+  if(r.path){ const it=addRun(r.path,r.od_nps,r.nps,'edges',`edges ${(r.od*1000).toFixed(0)} mm apart -> ${r.nps} · height from the drawing`); return toast(`${it.id}: ${r.nps} (measured ${(r.od*1000).toFixed(0)} mm)${zSays(r)}`)}
   snapshot(); const it=blank('pipe','pipe'); Object.assign(it,{x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2,od:r.od_nps,nps:r.nps,z:+$('newcl').value,src:'edges'});
   it.id=nextId('P');it.name=it.id+' '+r.nps;it.note=`edges ${(r.od*1000).toFixed(0)} mm apart -> ${r.nps}`;S.items.push(it);sel=new Set([it.id]);changed();tab('pipe');toast(`${it.id}: ${r.nps} (measured ${(r.od*1000).toFixed(0)} mm), length ${r.length} m`)}
 async function levelClick(raw,e){ const j=await api('/api/text_at',{x:raw[0],y:raw[1],r:tolW(6)}); const h=j.hit; if(!h) return toast('Click on a text',true);
@@ -412,16 +413,18 @@ function addRun(path2d,od,nps,src,note){ const z=+$('newcl').value; snapshot(); 
   Object.assign(it,{path:path2d.map(p=>[p[0],p[1],p.length>2?p[2]:z]),od,nps,z,src,note:note||''}); it.id=nextId('P'); it.name=it.id+' '+nps;
   S.items.push(it); sel=new Set([it.id]); changed(); tab('pipe'); return it}
 async function tracePipeClick(raw){ if(!graph) await ensureGraph(); guide('Following the pipe ...');
-  const j=await api('/api/trace/pipe',{x:raw[0],y:raw[1],r:tolW(8)}); const r=j.pipe; setGuide(); if(r.error) return toast(r.error,true);
-  const it=addRun(r.path,+(+r.od_nps).toFixed(4),r.nps,'trace',`traced: edges ${(r.od*1000).toFixed(0)} mm apart, ${r.gaps.length} fitting gap(s)`);
-  let msg=`${it.id}: ${r.nps} · ${r.length.toFixed(2)} m · ${r.path.length-1} legs/bends`;
+  const j=await api('/api/trace/pipe',{x:raw[0],y:raw[1],r:tolW(8),levels:$('zdwg').checked}); const r=j.pipe; setGuide(); if(r.error) return toast(r.error,true);
+  const it=addRun(r.path,+(+r.od_nps).toFixed(4),r.nps,'trace',`traced: edges ${(r.od*1000).toFixed(0)} mm apart, ${r.gaps.length} fitting gap(s)${r.levels?' · height from the drawing':''}`);
+  let msg=`${it.id}: ${r.nps} · ${r.length.toFixed(2)} m · ${r.path.length-1} legs/bends${zSays(r)}`;
   if(r.gaps.length&&$('gapleaks').checked){ const tags=new Set(S.leaks.map(l=>l.tag)); let n=1;
     for(const g of r.gaps){ while(tags.has('LS-'+String(n).padStart(2,'0'))) n++; const t='LS-'+String(n).padStart(2,'0'); tags.add(t);
-      S.leaks.push({tag:t,x:g.x,y:g.y,z:+$('newcl').value,kind:'fitting',confirmed:false,note:`fitting gap ${g.length} m on ${it.id} (valve / flange?)`})}
+      S.leaks.push({tag:t,x:g.x,y:g.y,z:g.z!==undefined?g.z:+$('newcl').value,kind:'fitting',confirmed:false,note:`fitting gap ${g.length} m on ${it.id} (valve / flange?)`})}
     changedLeaks(); msg+=` · ${r.gaps.length} leak proposals (valves/flanges) in the Leak sources tab`}
   const br=r.branches.filter(b=>!b.end_tee).length; if(br) msg+=` · ${br} branch(es) - click them to trace`; toast(msg)}
-async function centrelineClick(raw){ if(!graph) await ensureGraph(); const j=await api('/api/trace/centreline',{x:raw[0],y:raw[1],r:tolW(8)}); const r=j.line;
-  if(r.error) return toast(r.error,true); const n=$('newnps').value; const it=addRun(r.path,NPS[n],n,'centreline'); toast(`${it.id}: ${n} · ${r.length.toFixed(2)} m along the centre line`)}
+// what the height of a new pipe comes from, for its message
+function zSays(r){ if(!r.levels) return ` · CL ${(+$('newcl').value).toFixed(2)} m as typed`; const [a,b]=r.levels, s=(r.steps||[])[0]; return ` · CL ${b-a<.005?a.toFixed(2):a.toFixed(2)+' to '+b.toFixed(2)} m from the drawing`+(a<-.005?' · BELOW GROUND: check it':'')+(r.more?` · ${r.more} more above it: click again`:'')+(s?` · stopped at ${s.z.toFixed(2)} m: the next line is at ${s.to.toFixed(2)} m with no riser drawn`:'')}
+async function centrelineClick(raw){ if(!graph) await ensureGraph(); const j=await api('/api/trace/centreline',{x:raw[0],y:raw[1],r:tolW(8),levels:$('zdwg').checked}); const r=j.line;
+  if(r.error) return toast(r.error,true); const n=$('newnps').value; const it=addRun(r.path,NPS[n],n,'centreline',r.levels?'height from the drawing':''); toast(`${it.id}: ${n} · ${r.length.toFixed(2)} m along the centre line${zSays(r)}`)}
 function routeClick(w){ const z=route.length?route[route.length-1][2]:+$('newcl').value; const p=[+w[0].toFixed(4),+w[1].toFixed(4),z];
   if(route.length&&Math.hypot(p[0]-route[route.length-1][0],p[1]-route[route.length-1][1])<tolW(2)) return; route.push(p); draw()}
 function finishRoute(){ if(route.length<2) return toast('At least 2 points',true); const n=$('newnps').value, pts=route.slice(); route=[];

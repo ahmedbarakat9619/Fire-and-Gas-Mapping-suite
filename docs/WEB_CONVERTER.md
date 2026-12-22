@@ -82,7 +82,10 @@
 - **الطبقات المقفولة** في AutoCAD بتفتح مقفولة هنا كمان: ظاهرة، ومابتتحددش ومابتتتبعش. فك القفل من Layers لما تحتاجها.
 - **الارتفاع المشترك** للرسمة هو الارتفاع اللي عليه أكتر العناصر. والخطوط اللي فوق بعض على ارتفاعات مختلفة (أدوار الرف) بتتقال لوحدها، مش «تكرار».
 - **أسماء الطبقات العربي** (مواسير، تانك، مبنى، جدار، منطقة، مسار...) بتاخد الدور المناسب تلقائي.
-- **ملحوظة:** الرسمة بتتقري كمسقط. ارتفاع المواسير المرسومة 3D مش بيتنقل للماسورة، اكتبه (CL / BOP / TOP وميل الخط).
+- **المواسير المرسومة 3D** بتاخد ارتفاعها وميلها والأجزاء الرأسية من الرسمة لوحدها، في Centreline وTrace pipe وPipe by two edges وConvert والتعرّف التلقائي. الاختيار `Z from drawing` في الشريط اللي فوق، وشغال من الأول. الخط المرسوم على Z = 0 بياخد الـ CL اللي انت كاتبه.
+  - مواسير فوق بعض: كل كليك في نفس المكان بياخد الدور اللي بعده.
+  - لو الخط كمّل على ارتفاع تاني من غير ماسورة رأسية مرسومة، الماسورة بتقف عنده والرسالة بتقولك.
+  - الارتفاع بيتاخد زي ما هو مرسوم. لو أرضية الرسمة على +100.000 مثلاً، نزّل المواسير بـ dZ.
 
 ### الجديد في الإصدار 6.3: واجهة الاستوديو
 
@@ -263,7 +266,9 @@ valves & leaks → 3D check → export.
 - The **common elevation** of a drawing is the one most items have. Lines that lie over each other at different heights (rack tiers) are reported as such, no longer as duplicates. A polyline with a single point counts as zero length.
 - **Arabic layer names** (مواسير، تانك، مبنى، جدار، منطقة، مسار ...) get their role automatically.
 - Messages about a drawing disappear when another drawing is opened. Dark CAD colours are lifted to a contrast of 3:1.
-- The drawing is read as a plan: heights of pipes drawn in 3D are not taken over; type the elevation (CL / BOP / TOP) and the end elevation.
+- **Pipes drawn in 3D** bring their own height, slope and risers: Centreline, Trace pipe, Pipe by two edges, Convert to pipe and Auto-detect read Z from the lines (`Z from drawing` in the options strip, on by default). A line at Z = 0 uses the typed CL. The message after each pipe says which one was used.
+  - Pipes above each other: every further click on the same place takes the next tier. Pipes that only cross in the plan are not joined; where a line goes on at another height without a riser the pipe stops and the message says so.
+  - The two edge lines of a pipe are taken as drawn at centre-line height. Heights are used as drawn: when grade is e.g. +100.000 in the drawing, move the pipes down with dZ.
 
 ### New in v6.3: the studio interface
 

@@ -17,7 +17,9 @@ LAYER_COLORS = {"D3D_PIPES": 4, "D3D_VALVES": 1, "D3D_FITTINGS": 6, "D3D_EQUIPME
 
 
 # ----------------------------------------------------------------------------- recognition -> project rows
-def from_recognition(project, rec, default_z: float | None = None, keep_existing: bool = False) -> dict:
+def from_recognition(project, rec, default_z: float | None = None, keep_existing: bool = False, levels=None) -> dict:
+    """``levels``: core.levels.Levels of the drawing; pipes drawn in 3D take their height from it."""
+    from . import levels as LV
     from .piping import attach_elevations, gap_kind, leak_candidates
     el = attach_elevations(rec.runs, rec.elevations)
     zs = [z for z, _ in el.values()]
@@ -28,8 +30,12 @@ def from_recognition(project, rec, default_z: float | None = None, keep_existing
     for i, r in enumerate(rec.runs):
         (x1, y1), (x2, y2) = r.endpoints()
         z, txt = el.get(i, (z0, "default elevation"))
-        project.pipe_runs.append(PipeRun(name=f"P{i + 1:02d} {r.nps}", x1=round(x1, 3), y1=round(y1, 3), z1=z,
-                                         x2=round(x2, 3), y2=round(y2, 3), z2=z, od=r.od, nps=r.nps,
+        p3 = LV.of_path(levels, [(x1, y1), (x2, y2)], r.od)
+        z1, z2 = (p3[0][2], p3[-1][2]) if p3 else (z, z)
+        if p3:
+            txt, el[i] = LV.NOTE, (round((z1 + z2) / 2, 3), LV.NOTE)
+        project.pipe_runs.append(PipeRun(name=f"P{i + 1:02d} {r.nps}", x1=round(x1, 3), y1=round(y1, 3), z1=z1,
+                                         x2=round(x2, 3), y2=round(y2, 3), z2=z2, od=r.od, nps=r.nps,
                                          source=f"detected; {txt}"))
     for j, g in enumerate(rec.gaps):
         x, y = g.point()

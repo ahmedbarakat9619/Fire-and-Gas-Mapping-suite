@@ -401,9 +401,17 @@ def recognise(s: Session) -> dict:
                     pass
     rec.elevations = P.parse_elevations(all_texts, C.UNITS.get(st.units, 1.0))
     el = P.attach_elevations(rec.runs, rec.elevations)
+    from . import levels as LV
+    drawn, sloped = LV.of_session(s), {}
     for i, r in enumerate(rec.runs):
         (x1, y1), (x2, y2) = r.endpoints()
         z, src = el.get(i, (df.pipe_cl_z, "default elevation"))
+        p3 = LV.of_path(drawn, [(x1, y1), (x2, y2)], r.od)
+        if p3:                                  # drawn in 3D: exact, a text is only the nearest one
+            z = (p3[0][2] + p3[-1][2]) / 2
+            src = LV.NOTE + (" - below ground: check it" if z < 0 else "") + (f" (nearest text: {src})" if i in el else "")
+            if LV.span(p3)["levels"][1] - LV.span(p3)["levels"][0] > .005:
+                sloped[f"P{i + 1:03d}"] = p3
         inc, note = True, src
         if role_of(r.layer) == "auto" and r.od >= df.suspect_pipe_od and i not in el:
             inc, note = False, f"suspect: {r.nps} on layer '{r.layer}' without elevation text - wall/fence? (excluded)"
@@ -536,6 +544,15 @@ def recognise(s: Session) -> dict:
                           r=round(r, 4), z0=0.0, z1=round(h, 3)))
     from . import recognise_map
     recognise_map.tag(s, items)           # proposed library type, confidence and reason
+    for it in items:                      # pipes that fall or climb keep both ends
+        if it.id in sloped:
+            it.kind, it.path = "run", sloped[it.id]
+            it.z = it.path[0][2]
+    for q in leaks + [i for i in items if i.kind == "valve"]:
+        host = min((i for i in items if i.id in sloped and i.include), default=None,
+                   key=lambda i: math.dist((q.x, q.y), SH.nearest_on_path(i.path, q.x, q.y)[1][:2]))
+        if host is not None and math.dist((q.x, q.y), SH.nearest_on_path(host.path, q.x, q.y)[1][:2]) < .6:
+            q.z = LV.z_at(host.path, q.x, q.y)
     s.items, s.leaks = items, leaks
     summary = {k: sum(1 for it in items if it.cls == k) for k in ("pipe", "valve", "equipment", "building",
                                                                      "structure", "vessel")}

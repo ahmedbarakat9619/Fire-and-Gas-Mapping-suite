@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ..core import assets as AS
 from ..core import cad_convert as K
+from ..core import levels as LV
 from .page import PAGE
 from .app_page import APP_PAGE
 from . import geo_api as GA
@@ -325,6 +326,10 @@ def make_handler(st: State):
                     elif u.path == "/api/trace/pipe_edges":
                         g = st.trace_graph(purpose="snap")
                         r = K.SG.pipe_from_edges(g, d["p1"], d["p2"], float(d["r"]))
+                        if "od" in r and d.get("levels", True):
+                            p3 = LV.of_path(LV.of_session(s), [[r["x1"], r["y1"]], [r["x2"], r["y2"]]], r["od"], d["p1"], s.items)
+                            if p3:
+                                r.update(path=p3, **LV.span(p3))
                         if "od" in r:
                             od, nps = K.P._match_od(r["od"])
                             r["nps"] = nps or f"OD {r['od']:.3f} m"
@@ -333,12 +338,22 @@ def make_handler(st: State):
                     elif u.path == "/api/trace/pipe":
                         g = st.trace_graph(purpose="snap")
                         r = K.SH.trace_pipe(g, float(d["x"]), float(d["y"]), float(d["r"]))
+                        if "od" in r and d.get("levels", True):
+                            p3 = LV.of_path(LV.of_session(s), r["path"], r["od"], (float(d["x"]), float(d["y"])), s.items)
+                            if p3:
+                                r.update(path=p3, length=round(K.SH.path_length(p3), 3), **LV.span(p3))
+                                for q in r["gaps"]:
+                                    q["z"] = LV.z_at(p3, q["x"], q["y"])
                         if "od" in r:
                             od, nps = K.P._match_od(r["od"])
                             r["nps"] = nps or f"OD {r['od'] * 1000:.0f} mm"
                             r["od_nps"] = od or r["od"]
                         return self._json({"pipe": r})
                     elif u.path == "/api/trace/centreline":
+                        r = LV.follow(LV.of_session(s), float(d["x"]), float(d["y"]), float(d["r"]), s.d().trace_snap,
+                                      s.items) if d.get("levels", True) and d.get("through_tees", True) else None
+                        if r:
+                            return self._json({"line": r})
                         g = st.trace_graph(purpose="snap")
                         return self._json({"line": K.SH.centreline_chain(g, float(d["x"]), float(d["y"]), float(d["r"]),
                                                                           bool(d.get("through_tees", True)))})

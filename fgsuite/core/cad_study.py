@@ -168,6 +168,16 @@ def _is_barrel(r, runs) -> bool:
     return False
 
 
+def levels_of(idx, st):
+    """Heights of the lines of the plot window, None for a drawing that is flat at Z = 0."""
+    from .cad_convert import _visible_ids
+    from .levels import Levels
+    if not idx.has_z:
+        return None
+    skip = {str(l).lower() for l in st.skip_layers or ()}
+    return Levels(idx, st, _visible_ids(idx, skip, st.window), skip)
+
+
 def auto_from_cad(project, proc: ProcessData) -> AutoResult:
     from . import model3d as M3
     from . import piping as PP
@@ -177,7 +187,7 @@ def auto_from_cad(project, proc: ProcessData) -> AutoResult:
         raise ValueError("No CAD drawing loaded.")
     doc = get_index(st.source).doc
     rec = PP.recognise(doc, st)
-    M3.from_recognition(project, rec)
+    M3.from_recognition(project, rec, levels=levels_of(get_index(st.source), st))
     detected = [x for x in project.pipe_runs if x.source.startswith("detected")]  # same order as rec.runs
     layer_of = {pr.id: r.layer for r, pr in zip(rec.runs, detected)}
     win = _window_local(project)

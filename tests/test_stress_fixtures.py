@@ -22,6 +22,7 @@ from fgsuite.core import cad as C
 from fgsuite.core import cad_convert as K
 from fgsuite.core import cad_export as CX
 from fgsuite.core import doctor as D
+from fgsuite.core import levels as LV
 from fgsuite.core import surface_graph as SG
 from fgsuite.core import trace_ops as T
 from fgsuite.core.cad_select import Selector
@@ -510,6 +511,10 @@ def test_sloped_pipes_keep_their_ends(sheet):
         run = np.cumsum([0, *L]) / sum(L)
         assert [q[2] for q in path] == pytest.approx([p["z"] + t * (p["z2"] - p["z"]) for t in run], abs=1e-3)      # one slope over the corner
         assert Selector(d.s).pick(*d.to(p["at"]), .05)[0]["layer"] == p["layer"]
+        r = LV.follow(LV.of_session(d.s), *d.to(p["at"]), .05)                         # the same heights straight from the drawing
+        assert r["levels"] == pytest.approx(sorted((p["z"], p["z2"])), abs=1e-4) and r["more"] == 0
+        elbow = math.pi / 2 * .2286 if p["name"] == "falls" else 0                     # its end meets the 90 deg elbow symbol
+        assert r["length"] == pytest.approx(sum(math.dist(a, b) for a, b in zip(path, path[1:])) + elbow, abs=2e-3)
     blocks = {d.idx.blocks[i] for i in range(len(d.idx.blocks))}
     assert {"ESDV", "PSV", "GATE", "BALL", "CV"} <= blocks and set(d.e["valve_tags"]) <= {t[0] for t in d.idx.texts}
 

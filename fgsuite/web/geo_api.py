@@ -11,6 +11,7 @@ from ..core import cad_convert as K
 from ..core.assets import OCC, POLICIES
 from ..core import doctor as DR
 from ..core import edit_ops as EO
+from ..core import levels as LV
 from ..core import trace_ops as TO
 from ..core.cad_select import Selector, connected_items, selector_key
 from ..core.tolerances import LIMITS, SCREEN, WORLD
@@ -64,16 +65,24 @@ def _select(st, d):
 def _convert(st, d):
     s = st.s
     geoms = [dict(g) for g in d.get("geoms", [])]
-    if d.get("ids"):
-        geoms += selector(st).geometry([int(i) for i in d["ids"]])
+    made, msg, ids = [], [], [int(i) for i in d.get("ids") or []]
+    if ids and d["type"] in LV.PIPE_TYPES and d.get("levels", True):      # lines drawn in 3D bring their own height
+        made, ids = LV.pipes_from_lines(LV.of_session(s), ids, d["type"], d.get("params"), REGISTRY)
+        if made:
+            z = [q[2] for i in made for q in i.path]
+            msg.append(f"centre line {min(z):.2f} to {max(z):.2f} m, from the drawing")
+    if ids:
+        geoms += selector(st).geometry(ids)
     old = [i for i in s.items if i.id in set(d.get("items", [])) and i.kind in ("ref", "prism") and not i.lock]
     for i in old:
         closed = i.kind == "prism" or i.closed
         g = {"pts": [tuple(p[:2]) for p in (i.pts if i.kind == "prism" else i.path)], "closed": closed, "layer": i.layer}
         geoms.append({**g, "ctrl": i.ctrl} if i.ctrl else g)
-    if not geoms:
+    if not geoms and not made:
         raise ValueError("Select drawing lines or construction lines first.")
-    made, msg = REGISTRY.convert(d["type"], geoms, d.get("params"))
+    if geoms:
+        more, why = REGISTRY.convert(d["type"], geoms, d.get("params"))
+        made, msg = made + more, msg + why
     if not made:
         raise ValueError(" ".join(msg) or "These lines do not make this shape.")
     if len(made) > 5000:

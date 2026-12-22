@@ -329,10 +329,10 @@ def entity_in_window(e, window) -> bool:
 
 
 # ----------------------------------------------------------------------------- polylines for previews / analysis
-def segments(entities, transform: CadTransform | None = None, cap: float | None = None) -> list:
+def segments(entities, transform: CadTransform | None = None, cap: float | None = None, z: bool = False) -> list:
     """Return [(layer, [(x, y), ...]), ...] polylines (local coords if a transform is given).
-    ``cap``: largest chord error of curves in drawing units."""
-    tf = (lambda x, y: transform.to_local(x, y)) if transform else (lambda x, y: (x, y))
+    ``cap``: largest chord error of curves in drawing units. ``z``: (x, y, z) points, drawing coordinates only."""
+    tf = (lambda x, y, *h: transform.to_local(x, y)) if transform else (lambda x, y, *h: (x, y, *h) if z else (x, y))
     out = []
     for e in entities:
         t = e.dxftype()
@@ -340,28 +340,28 @@ def segments(entities, transform: CadTransform | None = None, cap: float | None 
         try:
             if t == "LINE":
                 s, f = e.dxf.start, e.dxf.end
-                out.append((lay, [tf(s.x, s.y), tf(f.x, f.y)]))
+                out.append((lay, [tf(s.x, s.y, s.z), tf(f.x, f.y, f.z)]))
             elif t in ("LWPOLYLINE", "POLYLINE", "SPLINE", "ELLIPSE", "ARC", "CIRCLE"):
-                pts = _flat(e, cap=cap)
+                pts = _flat(e, cap=cap, z=z)
                 if len(pts) > 1:
-                    out.append((lay, [tf(x, y) for x, y in pts]))
+                    out.append((lay, [tf(*q) for q in pts]))
             elif t in ("SOLID", "TRACE", "3DFACE"):
                 v = [e.dxf.get(k) for k in ("vtx0", "vtx1", "vtx3", "vtx2")]
                 v = [p if t == "3DFACE" else e.ocs().to_wcs(p) for p in v if p is not None]
-                out.append((lay, [tf(p.x, p.y) for p in v + v[:1]]))
+                out.append((lay, [tf(p.x, p.y, p.z) for p in v + v[:1]]))
         except Exception:  # noqa: BLE001
             continue
     return out
 
 
-def _flat(e, rel: float = 0.01, cap: float | None = None) -> list:
+def _flat(e, rel: float = 0.01, cap: float | None = None, z: bool = False) -> list:
     """WCS points of a curve entity (handles OCS / mirrored extrusion, bulges, splines, ellipses). The chord error
     is ``rel`` x the size of the entity, never more than ``cap`` (so big arcs stay round)."""
     tol = rel * _size(e)
     if cap:
         tol = min(tol, cap)
     p = dxfpath.make_path(e)
-    return [(v.x, v.y) for v in p.flattening(max(tol, 1e-9))]
+    return [(v.x, v.y, v.z) if z else (v.x, v.y) for v in p.flattening(max(tol, 1e-9))]
 
 
 def _plan_circle(e):
@@ -414,7 +414,9 @@ def _elevation(v):
 
 
 def _same_z(a, b) -> bool:
-    return all(p == q or p != p and q != q or abs(p - q) <= 1e-6 * (1 + abs(p)) for p, q in zip(a, b))
+    """Two lines at the same height all along (None = at Z = 0)."""
+    a, b = (0.0 if v is None else v for v in (a, b))
+    return bool((abs(a - b) <= 1e-6 * (1 + abs(a))).all()) if hasattr(a - b, "all") else a == b
 
 
 def _far_end(z):
@@ -636,6 +638,9 @@ class DrawingIndex:
         cap = CURVE_TOL * max(x[2] - x[0], x[3] - x[1]) if rough else None
         polys, layers, closed, circles = [], [], [], []
         self.types, self.handles, self.blocks, elev = [], [], [], []   # of every polyline
+        self.zs = []               # height of every point of a polyline, None = all at Z = 0
+        self.over = {}             # polyline -> heights of the lines lying exactly over it (tiers)
+        self.vertical = []         # (layer, [[x, y, z], ...]): risers, a point in the plan
         seen, n = {}, max(len(flat), 1)
         self.duplicates = self.zero_length = self.hatches = self.stacked = 0
         for k, v in enumerate(flat):
@@ -653,11 +658,12 @@ class DrawingIndex:
                         self.handles.append(root[k][0])
                         self.blocks.append(root[k][1])
                         elev.append(np.nan)
+                        self.zs.append(None)
                         self.hatches += 1
                 except Exception:  # noqa: BLE001
                     self.log["HATCH"] += 1
                 continue
-            segs = segments([v], cap=cap)
+            segs = segments([v], cap=cap, z=True)
             if not segs and t in ("LWPOLYLINE", "POLYLINE") and len(v) < 2:
                 self.zero_length += 1          # a polyline of one point: nothing is lost
             elif not segs and t != "POINT":
@@ -665,28 +671,38 @@ class DrawingIndex:
             for lay, pts in segs:
                 if len(pts) < 2:
                     continue
-                q = np.asarray(pts, float)
+                q3 = np.asarray(pts, float)
+                q, h = q3[:, :2].copy(), q3[:, 2]
                 if not np.isfinite(q).all():
                     self.log["bad coordinates"] += 1
                     continue
+                h = h.copy() if np.isfinite(h).all() and np.abs(h).max() > 1e-9 else None
                 if float(np.ptp(q, 0).max()) <= 1e-12 * (1 + float(np.abs(q).max())):
-                    self.zero_length += 1
+                    if h is not None and float(np.ptp(h)) > 1e-9 * (1 + float(np.abs(h).max())):
+                        self.vertical.append((lay, q3))
+                    else:
+                        self.zero_length += 1
                     continue
-                key = (lay, q.tobytes() if (q[0, 0], q[0, 1]) <= (q[-1, 0], q[-1, 1]) else q[::-1].tobytes())
-                z = _elevation(v)
+                fwd = (q[0, 0], q[0, 1]) <= (q[-1, 0], q[-1, 1])
+                key = (lay, q.tobytes() if fwd else q[::-1].tobytes())
                 if key in seen:   # drawn twice, also when the second one runs the other way
-                    if _same_z(z, seen[key]):
+                    i, f0 = seen[key]
+                    if h is not None and fwd != f0:
+                        h = h[::-1]
+                    if any(_same_z(h, o) for o in (self.zs[i], *self.over.get(i, ()))):
                         self.duplicates += 1
                     else:
                         self.stacked += 1      # tiers of a rack: the plan needs the line once
+                        self.over.setdefault(i, []).append(h)
                     continue
-                seen[key] = z
+                seen[key] = len(polys), fwd
+                self.zs.append(h)
                 polys.append(q)
                 layers.append(lay)
                 self.types.append(t)
                 self.handles.append(root[k][0])
                 self.blocks.append(root[k][1])
-                elev.append(z)
+                elev.append(_elevation(v))
                 closed.append(t in ("CIRCLE", "SOLID", "TRACE", "3DFACE") or bool(getattr(v, "closed", False))
                               or bool(getattr(v, "is_closed", False)) or
                               (len(q) > 3 and abs(q[0, 0] - q[-1, 0]) + abs(q[0, 1] - q[-1, 1]) < 1e-9 * (1 + abs(q).max())))
@@ -713,6 +729,17 @@ class DrawingIndex:
         self.stray = core_extents(bb)[1]
         self._cache = {}
         prog(100, "done")
+
+    @property
+    def has_z(self) -> bool:
+        return bool(self.vertical or self.over) or any(z is not None for z in self.zs)
+
+    def heights(self, i) -> list:
+        """The heights (one array per tier, drawing units) of the points of polyline i; [] for a hatch."""
+        import numpy as np
+        if self.types[i] == "HATCH":
+            return []
+        return [np.zeros(len(self.polys[i])) if z is None else z for z in (self.zs[i], *self.over.get(i, ()))]
 
     def _stray_z(self, z):
         """Items away from the common elevation of the drawing: they are flattened to the plan (DXF units)."""
@@ -765,8 +792,8 @@ class DrawingIndex:
                 "The plan holds that line once.")
         if len(self.z_stray):
             add("stray_z", "info", f"{len(self.z_stray)} item(s) are not on the common elevation Z = {self.z_common:g} "
-                f"(Z from {self.z_range[0]:g} to {self.z_range[1]:g} in drawing units). They are used flat on the plan, "
-                "so their ends still meet.", [str(self.layers[i]) for i in self.z_stray[:2000]])
+                f"(Z from {self.z_range[0]:g} to {self.z_range[1]:g} in drawing units). The plan shows them flat, so their "
+                "ends still meet; pipes made from them take their height.", [str(self.layers[i]) for i in self.z_stray[:2000]])
         lk = self.locked_layers()
         if lk:
             add("locked_layers", "info", f"{len(lk)} layer(s) are locked in AutoCAD: shown, but not picked or traced. "

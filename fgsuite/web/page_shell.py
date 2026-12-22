@@ -49,10 +49,11 @@ function libCat(c){ PREF.libc=PREF.libc||{}; for(const k in PREF.libc) PREF.libc
 { const s=setMode; setMode=async function(m){ const r=await s(m); railSync(); stripMore(); ctxFit(); return r} }
 
 // ================================================================ options strip: what only some tools need
-function stripMore(){ const ww=['wall','arcwall'].includes(mode); $('arcseg').style.display=PT&&PT.d||ww?'':'none'; for(const id of ['lclz2','lnewod','lnewins']) $(id).style.display=mode==='route'?'':'none'; for(const b of $('arcseg').children) b.classList.toggle('on',ww?(b.dataset.arc==='a')===(mode==='arcwall'):!!(PT&&PT.d&&(b.dataset.arc==='a')===!!PT.d.arc))}
+function stripMore(){ const ww=['wall','arcwall'].includes(mode); $('arcseg').style.display=PT&&PT.d||ww?'':'none'; for(const id of ['lclz2','lnewod','lnewins']) $(id).style.display=mode==='route'?'':'none'; $('lzdwg').style.display=['tpipe','cline','pipe2e'].includes(mode)?'':'none'; for(const b of $('arcseg').children) b.classList.toggle('on',ww?(b.dataset.arc==='a')===(mode==='arcwall'):!!(PT&&PT.d&&(b.dataset.arc==='a')===!!PT.d.arc))}
 { const f=setGuide; setGuide=function(){ const r=f(); if($('arcseg').style.display!=='none'||PT&&PT.d) stripMore(); return r} }
 $('arcseg').addEventListener('click',e=>{ const b=e.target.closest('[data-arc]'); if(!b) return; if(['wall','arcwall'].includes(mode)){ setMode(b.dataset.arc==='a'?'arcwall':'wall'); return} if(!PT||!PT.d) return; if(!pathKey(b.dataset.arc,{})) toast('Click the first point, then choose the arc'); stripMore()});
 $('selhow').value=PREF.selhow||''; $('selhow').addEventListener('change',e=>{ PREF.selhow=e.target.value; e.target.blur(); savePref()});
+$('zdwg').checked=PREF.zdwg!==false; $('zdwg').addEventListener('change',e=>{ PREF.zdwg=e.target.checked; savePref()});
 $('selrun').checked=!!PREF.selrun; $('selrun').addEventListener('change',e=>{ PREF.selrun=e.target.checked; savePref()});
 async function selRun(){ if(DSEL.size) return dselMore('connected'); if(!sel.size) return; try{ await flushSave(); const j=await api('/api/select',{how:'run',ids:[...sel]}); sel=new Set(j.ids.filter(i=>S.items.some(q=>q.id===i))); renderTable(); draw(); ov3Later()}catch(e){} }
 { const f=pickSel; pickSel=function(d){ f(d); if(PREF.selrun&&!d.alt&&(sel.size||DSEL.size)) selRun()} }
