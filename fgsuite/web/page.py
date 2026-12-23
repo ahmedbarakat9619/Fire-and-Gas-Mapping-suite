@@ -336,8 +336,8 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
  </div></div>
 
  <div class="step" id="st7"><div class="hd" onclick="openStep(7)"><span class="n">7</span>Export<span class="st" id="st7s"></span></div><div class="bd">
-  <label>Output folder</label><input type="text" id="outdir">
-  <div class="row" style="margin-top:6px"><button class="p" onclick="doExport()">Export 2D + 3D</button></div>
+  <label>Output folder</label><div class="row" style="flex-wrap:nowrap"><input type="text" id="outdir" style="flex:1;min-width:0"><button onclick="browseOut()">Browse…</button></div>
+  <div class="row" style="margin-top:6px"><button class="p" onclick="doExport()">Export 2D + 3D…</button><button onclick="doExport(true)">Export to this folder</button></div>
   <div id="expopt" style="margin-top:8px"></div><div id="exp" style="margin-top:8px"></div>
   <p class="hint">2D local DXF, 3D obstructions DXF (3DFACE), Detect3D items xlsx (CAD Creation boxes, a "use 3D DXF import" list, leak sources), CSV, overlay PNG, session JSON. Candidates and excluded items are not exported.</p>
  </div></div>

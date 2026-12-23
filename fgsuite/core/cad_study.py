@@ -48,6 +48,7 @@ class AutoResult:
     fittings: int = 0
     leaks: int = 0
     equipment: int = 0
+    review: int = 0               # shapes the engineer has to decide on
     zones: list = field(default_factory=list)
     single_line: bool = False
     assumptions: int = 0
@@ -153,27 +154,6 @@ def main_network(runs: list) -> list:
     return max(groups.values(), key=lambda g: sum(math.hypot(r.x2 - r.x1, r.y2 - r.y1) for r in g))
 
 
-def _is_barrel(r, runs) -> bool:
-    """Large-bore run continuing a smaller collinear run through a reducer (pig trap barrel, filter body...)."""
-    if math.hypot(r.x2 - r.x1, r.y2 - r.y1) < 1.5:
-        return False
-    ang = math.atan2(r.y2 - r.y1, r.x2 - r.x1) % math.pi
-    for o in runs:
-        if o is r or o.od >= 0.9 * r.od:
-            continue
-        ao = math.atan2(o.y2 - o.y1, o.x2 - o.x1) % math.pi
-        if abs(ao - ang) > 0.02 and abs(abs(ao - ang) - math.pi) > 0.02:
-            continue
-        if _seg_dist((o.x1, o.y1), (r.x1, r.y1), (r.x2, r.y2)) > 3 * r.od and \
-                _seg_dist((o.x2, o.y2), (r.x1, r.y1), (r.x2, r.y2)) > 3 * r.od:
-            continue  # not on the same line
-        ends_r = ((r.x1, r.y1), (r.x2, r.y2))
-        ends_o = ((o.x1, o.y1), (o.x2, o.y2))
-        if min(math.dist(a, b) for a in ends_r for b in ends_o) <= 0.8:
-            return True
-    return False
-
-
 EQ_TYPE = {"tank": "Atmospheric storage tank", "column": "Column/tower/contactor", "pump": "Centrifugal pump",
            "pump_skid": "Centrifugal pump", "compressor": "Compressor/expander", "turbine": "Compressor/expander",
            "hex_st": "Shell & tube heat exchanger", "finfan": "Air-cooled heat exchanger",
@@ -215,9 +195,9 @@ def read_label(texts, box) -> tuple:
     return tag, fluid, said
 
 
-def _equipment_from(items, roles: dict, proc: ProcessData) -> list:
-    """[(Equipment, item)] of the drawn / recognised items that hold the process fluid. Buildings, structures and shapes
-    on layers without a role are no hazard sources."""
+def _traced(items, roles, texts, runs) -> list:
+    """[(Verdict, box, item)] of what the engineer drew: it stands there for sure, the engine tells what it is."""
+    from . import equip as EQ
     out = []
     for it in items:
         role, key = roles.get(it.layer, "auto"), it.asset if it.kind == "asset" else ""
@@ -226,25 +206,52 @@ def _equipment_from(items, roles: dict, proc: ProcessData) -> list:
         if it.kind != "asset":
             if not (it.cls in ("vessel", "equipment") and (role == "equipment" or it.cls == "vessel" or not it.layer)):
                 continue
-            key = it.rec_type or {"sphere": "sphere_tank", "vcyl": "tank" if it.r >= 1.5 else "vessel_v"}.get(it.kind, "box")
-        if key not in EQ_TYPE:
+            key = it.rec_type if EQ.kind_of(it.rec_type) else "sphere_tank" if it.kind == "sphere" else ""
+        elif key not in EQ_TYPE:
             continue
         P = it.footprint()
-        xs, ys = [q[0] for q in P], [q[1] for q in P]
-        z0, z1 = it.zrange()
-        tank = key == "tank"
+        q = EQ.Shape((min(p[0] for p in P), min(p[1] for p in P), max(p[0] for p in P), max(p[1] for p in P)), it.kind in ("vcyl", "sphere"),
+                     it.layer, "", role, True, key)
+        q.item, q.fixed = it, EQ_TYPE.get(key) if it.kind == "asset" else None
+        out.append(q)
+    EQ.give_texts(out, texts)
+    got = []
+    for q in out:
+        q.pipes = EQ.pipes_at(q.box, runs)
+        got.append((EQ.judge(q), q.box, q.item))
+    return got
+
+
+def _equipment_from(found, proc: ProcessData) -> tuple:
+    """([(Equipment, item, Verdict)], what the engineer has to decide) of the shapes the engine judged. Buildings, structures
+    and shapes nothing speaks for are no hazard sources."""
+    from . import equip as EQ
+    out, ask = [], []
+    for v, (x0, y0, x1, y1), it in found:
+        if v.conf < EQ.ASK:
+            continue
+        z0, z1 = it.zrange() if it is not None else (0.0, 1.0)
+        if v.conf < EQ.SURE or it is None:
+            ask.append({"key": v.key, "eq_type": v.eq_type, "tag": v.tag, "conf": v.conf, "why": "; ".join(v.why),
+                        "box": [round(q, 2) for q in (x0, y0, x1, y1)], "z": [round(z0, 2), round(z1, 2)]})
+            continue
+        eq = EQ_TYPE.get(it.asset, v.eq_type) if it.kind == "asset" else v.eq_type
+        flat = v.key in ("tank", "sump")
         out.append((Equipment(
-            tag=it.name or it.id, eq_type=EQ_TYPE[key], fluid=proc.fluid, pressure_psig=0.0 if tank else round(proc.psig, 1),
-            temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas, x=round(min(xs), 2), y=round(min(ys), 2),
-            length=round(max(xs) - min(xs), 2), width=round(max(ys) - min(ys), 2), elevation=round(z0, 2),
+            tag=v.tag or it.name or it.id, eq_type=eq, fluid=proc.fluid, pressure_psig=0.0 if flat else round(proc.psig, 1),
+            temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas, x=round(x0, 2), y=round(y0, 2),
+            length=round(x1 - x0, 2), width=round(y1 - y0, 2), elevation=round(z0, 2),
             height=round(z1 - z0, 2), solid=False,
-            notes="auto from CAD: outline of the drawing" + (", type not known - check" if key in ("box", "poly_solid") else "")
-                  + (", atmospheric pressure assumed" if tank else "")), it))
+            notes=f"auto from CAD: {v.conf:.0%} - {'; '.join(v.why)}" + (", type not known - check" if not v.key else "")
+                  + (", atmospheric pressure assumed" if flat else "")), it, v))
     box = lambda e: (e.x, e.y, e.x + e.length, e.y + e.width)  # noqa: E731
     inside = lambda a, b: a[0] >= b[0] - .01 and a[1] >= b[1] - .01 and a[2] <= b[2] + .01 and a[3] <= b[3] + .01  # noqa: E731
-    return [(e, it) for i, (e, it) in enumerate(out)
-            if not any(j != i and inside(box(e), box(o)) and (j < i or not inside(box(o), box(e)))
-                       for j, (o, _i) in enumerate(out))]  # a detail inside an outline (motor on its skid) is part of it
+    out = [q for i, q in enumerate(out)
+           if not any(j != i and inside(box(q[0]), box(o[0])) and (j < i or not inside(box(o[0]), box(q[0])))
+                      for j, o in enumerate(out))]  # a detail inside an outline (motor on its skid) is part of it
+    ask = [q for i, q in enumerate(ask) if not any(inside(q["box"], box(o[0])) or inside(box(o[0]), q["box"]) for o in out)
+           and not any(j != i and inside(q["box"], o["box"]) and (j < i or not inside(o["box"], q["box"])) for j, o in enumerate(ask))]
+    return out, ask
 
 
 def _clusters(boxes: list, gap: float) -> list:
@@ -277,10 +284,12 @@ def levels_of(idx, st):
 
 
 def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = None, keep_pipes: bool = False,
-                  texts=(), areas=()) -> AutoResult:
+                  texts=(), areas=(), found=None, leaks=None, graph=None) -> AutoResult:
     """``items``: what was traced in the drawing or recognised in it (cad_convert.Item); ``roles``: layer -> role;
     ``keep_pipes``: the pipe runs of the study came from the traced model, do not look for them again; ``texts``: [(text, x, y,
-    ...)] and ``areas``: cad_convert.drawn_areas, both in local metres. Every guess is written down as an assumption."""
+    ...)] and ``areas``: cad_convert.drawn_areas, both in local metres; ``found``: what equip.survey made of the drawing, else the
+    ``items`` were drawn by the engineer; ``leaks``: cad_convert.Leak proposals of it; ``graph``: snap graph. Every guess is written down as an assumption."""
+    from . import equip as EQ
     from . import model3d as M3
     from . import piping as PP
     res = AutoResult()
@@ -309,7 +318,13 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
     res.fittings = len(project.fittings)
     # leak-source proposals, only from included runs
     inc = (rec.runs if keep_pipes else [r for r, pr in zip(rec.runs, detected) if pr.include]) if rec else []
-    cands = PP.leak_candidates(inc, rec.gaps, rec.circles) if inc else []
+    if found is None:
+        found = _traced(items, roles or {}, said, inc or [r for r in project.pipe_runs if r.include])
+    if leaks is not None:
+        cands = [{"kind": k.kind, "x": k.x, "y": k.y, "z": k.z, "why": k.note} for k in leaks]
+    else:
+        cands = [{**c, "why": f"{c['why']} ({c['conf']:.0%})"} for c in
+                 EQ.leak_points(inc, rec.circles if rec else (), said, graph, [(v, b) for v, b, _i in found])] if inc or found and not project.leak_sources else []
     zs = [r.z1 for r in project.pipe_runs if r.include]
     z_leak = round(sum(zs) / len(zs), 3) if zs else 1.0
     before = len(project.leak_sources)
@@ -323,7 +338,12 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
     # equipment from the piping (needed for hazard ranking): manifold + large-bore items (traps)
     inc_runs = [r for r in project.pipe_runs if r.include]
     boxes = []
-    drawn = _equipment_from(items, roles or {}, proc)
+    drawn, ask = _equipment_from(found, proc)
+    project.d3d_settings["eq_review"] = ask
+    res.review = len(ask)
+    if ask:
+        res.notes.append(f"{len(ask)} drawn shape{'s' if len(ask) > 1 else ''} may be equipment, but the drawing does not say enough: decide in "
+                         "Areas and equipment.")
     if inc_runs or drawn:
         project.equipment[:] = [e for e in project.equipment if not e.notes.startswith("auto from CAD")]
     if inc_runs:
@@ -337,17 +357,8 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
             temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas, x=min(xs), y=min(ys),
             length=max(xs) - min(xs) or 0.5, width=max(ys) - min(ys) or 0.5, height=round(top, 2), solid=False,
             notes="auto from CAD: piping footprint (for hazard ranking; the pipes themselves are the obstructions)"))
-        for r in inc_runs:
-            if _is_barrel(r, inc_runs):
-                project.equipment.append(Equipment(
-                    tag=f"TRAP-{len(project.equipment):02d}", eq_type="Pig launcher/receiver", fluid=proc.fluid,
-                    pressure_psig=round(proc.psig, 1), temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas,
-                    x=min(r.x1, r.x2) - r.od / 2, y=min(r.y1, r.y2) - r.od / 2,
-                    length=abs(r.x2 - r.x1) + r.od, width=abs(r.y2 - r.y1) + r.od,
-                    elevation=max(0.0, r.z1 - r.od / 2), height=r.od,
-                    notes=f"auto from CAD: large-bore run {r.nps} (pig trap / barrel?) - check type"))
     guess: list = []
-    for e, it in drawn:
+    for e, it, v in drawn:
         tag, fluid, words = read_label(said, (e.x, e.y, e.x + e.length, e.y + e.width))
         if fluid == "":
             res.notes.append(f"{tag or e.tag}: '{words}' on the drawing - no flammable or toxic content, kept as an obstruction only.")
@@ -360,9 +371,11 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
                 e.h2s_ppm = proc.h2s_ppm if proc.tox_gas == "H2S" else 0.0
             guess.append(f"{e.tag}: service '{fluid}' read from the text '{words}'; its pressure and temperature are still the common values.")
         if "type not known" in e.notes:
-            guess.append(f"{e.tag}: type taken as '{e.eq_type}' from a plain outline.")
-        if "atmospheric" in e.notes:
-            guess.append(f"{e.tag}: round outline taken as an atmospheric storage tank (0 barg).")
+            guess.append(f"{e.tag}: nothing on the drawing tells its type, taken as '{e.eq_type}'.")
+        elif v.conf < .75:
+            guess.append(f"{e.tag}: recognised as {v.kind.en.lower()} with {v.conf:.0%} confidence ({'; '.join(v.why)}).")
+        if "atmospheric" in e.notes and v.key == "tank":
+            guess.append(f"{e.tag}: atmospheric storage tank assumed (0 barg).")
         if "default" in (it.note or "") or not it.note:
             guess.append(f"{e.tag}: height {e.height:g} m is a default, the drawing gives none.")
         project.equipment.append(e)
@@ -375,7 +388,7 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
             project.null_zones.clear()
         buf = project.philosophy.graded_buffer_m
         fp = F.get(project, proc.fluid)
-        toxic = bool(fp and fp.toxic or proc.h2s_ppm >= 100)
+        toxic = bool(fp and fp.toxic or proc.h2s_ppm >= 100) and project.philosophy.toxic_gas is not False
         mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)  # noqa: E731
         for a in (a for a in areas if a["kind"] == "zone"):  # the areas the drawing itself defines come first
             b = a["box"]

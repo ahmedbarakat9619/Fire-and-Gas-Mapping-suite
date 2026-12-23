@@ -7,6 +7,7 @@ the page keeps its own undo history. Calculations answer with plain JSON (number
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -38,6 +39,9 @@ class Study:
         self.pending_scan = None
         self.progress = {}
         self.cov_cache = {}
+        self._folder = None      # chosen output folder, read from the work folder on first use
+        self.folders = set()     # every folder files were written to (the page may read them back)
+        self.now = ""            # folder of the request being answered
 
     # ------------------------------------------------------------------ persistence
     def autosave_path(self):
@@ -53,6 +57,8 @@ class Study:
             pass
 
     def set_project(self, p: Project, path: str = "", dirty=False):
+        from ..core.streams import infer
+        infer(p)
         self.p, self.path, self.dirty = p, path, dirty
         self.cov_cache = {}
         self.pending_scan = None
@@ -154,7 +160,7 @@ class Study:
                 "det_kinds": R.DETECTOR_KINDS, "det_kinds_ar": R.DETECTOR_KIND_AR,
                 "required_inputs": R.REQUIRED_INPUTS, "fluids": FL.names(self.p),
                 "min_setpoint": R.MIN_SETPOINT_BY_GAS, "egpc": R.EGPC, "isa": R.ISA,
-                "native_dialogs": native.available()}
+                "native_dialogs": native.available(), "folder_dialog": native.has_folders()}
 
     def state(self, with_refs=False) -> dict:
         out = {"project": self.p.to_dict(), "path": self.path, "dirty": self.dirty, "derived": self.derived(),
@@ -352,6 +358,7 @@ class Study:
         opts["auto"]: only what changed in the drawing since the last copy is written, and what the engineer
         deleted in the study stays deleted."""
         from ..core import cad_convert as K
+        from ..core import streams as ST
         if sess is None:
             raise ValueError("Open a drawing in the Drawing workspace first.")
         p = self.p
@@ -366,9 +373,11 @@ class Study:
             if o.name.startswith("[drw] "):
                 old["obs"].setdefault(o.name, []).append(o)
 
-        def keep(kind, new, key):
+        def keep(kind, new, key, stream=""):
             """Same identity as before; None when the engineer deleted it in the study."""
             now.setdefault(kind, []).append(key)
+            if hasattr(new, "stream"):
+                new.stream = now.setdefault("streams", {})[f"{kind}|{key}"] = stream
             was = old[kind].get(key)
             if isinstance(was, list):
                 was = was.pop(0) if was else None
@@ -379,6 +388,8 @@ class Study:
             new.id = was.id
             if hasattr(new, "include"):
                 new.include = was.include
+            if hasattr(new, "stream") and not was.stream.startswith("auto:") and last.get("streams", {}).get(f"{kind}|{key}", "") == stream:
+                new.stream = was.stream           # chosen in the study; the drawing says nothing new
             return new
         p.pipe_runs = [r for r in p.pipe_runs if r.source != tag]
         p.fittings = [f for f in p.fittings if not f.name.startswith("[drw] ")]
@@ -398,19 +409,19 @@ class Study:
                         continue
                     new = PipeRun(name=f"{it.name}-{k + 1}", x1=_r(a[0]), y1=_r(a[1]), z1=_r(a[2]), x2=_r(b[0]),
                                   y2=_r(b[1]), z2=_r(b[2]), od=it.od, nps=it.nps, source=tag)
-                    if keep("run", new, new.name):
+                    if keep("run", new, new.name, it.stream):
                         p.pipe_runs.append(new)
                         n["runs"] += 1
             elif it.kind == "valve" and not seen:
                 new = Fitting(name="[drw] " + it.name, kind="valve", x=it.x, y=it.y, z=it.z, lx=it.lx, ly=it.ly, lz=it.lz)
-                if keep("fit", new, new.name):
+                if keep("fit", new, new.name, it.stream):
                     p.fittings.append(new)
                     n["fittings"] += 1
             elif it.kind == "asset" and (kind := _fitting_kind(it.asset)):
                 for o in obstacles_of(it, by, kids, sess.options()):
                     new = Fitting(name=o.name, kind=kind, x=_r(o.x + o.length / 2), y=_r(o.y + o.width / 2), z=_r((o.z0 + o.z1) / 2), lx=o.length, ly=o.width,
                                   lz=_r(o.z1 - o.z0), shape=o.shape, rings=o.rings, blocks=o.blocks, asset=o.asset)
-                    if keep("fit", new, new.name):
+                    if keep("fit", new, new.name, it.stream):
                         p.fittings.append(new)
                         n["fittings"] += 1
             else:
@@ -444,11 +455,22 @@ class Study:
                 p.leak_sources.append(new)
                 n["leaks"] += 1
         n["zones"] = self._zones_from_drawing(sess, last.get("zone_vals", {}), now.setdefault("zone_vals", {}), auto)
+        eq0 = len(p.equipment)
+        ST.update(p)
+        n["equipment"] = len(p.equipment) - eq0
         if sess.settings:
             p.cad = {**dict(sess.settings), "linked": True}
         p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess), "last": now}
         self.dirty = True
         return n
+
+    def _graph(self, sess):
+        """The snap graph of the open drawing (kept by the drawing workspace), None without one."""
+        ds = self.drawing_state
+        try:
+            return ds.trace_graph(purpose="snap") if ds is not None and ds.s is sess else None
+        except (ValueError, OSError):
+            return None
 
     def auto_cad(self, sess, d: dict) -> dict:
         """Zones, equipment, obstacles and leak sources from the open drawing: the model the engineer traced when there
@@ -464,10 +486,11 @@ class Study:
             items, model = mine, sess
         else:
             model = copy.deepcopy(sess)
-            K.recognise(model)
+            K.recognise(model, self._graph(sess))
             items = [i for i in model.items if i.include]
         pipes = bool(mine) and any(r.source == "drawing" for r in p.pipe_runs)
-        r = CS.auto_from_cad(p, proc, items, sess.roles, keep_pipes=pipes, texts=K.local_texts(sess, 10 ** 9), areas=K.drawn_areas(sess))
+        r = CS.auto_from_cad(p, proc, items, sess.roles, keep_pipes=pipes, texts=K.local_texts(sess, 10 ** 9), areas=K.drawn_areas(sess),
+                             found=None if mine else model.found, leaks=None if mine else model.leaks, graph=self._graph(sess))
         if not (r.equipment or r.runs):
             raise ValueError("No pipes or equipment were found in the drawing. Give the layers a role (piping / equipment) in the "
                              "Drawing workspace, or trace the equipment there, then try again.")
@@ -485,6 +508,16 @@ class Study:
                 for o in obstacles_of(it, by, kids, model.options()):
                     o.name = o.name.replace("[drw] ", "[auto] ", 1)
                     p.obstacles.append(o)
+        from ..core import streams as ST
+        s = ST.of(proc.fluid, p, pressure_psig=round(proc.psig, 1), temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas)
+        m = ST.main(p)
+        if m is not None and m.fluid == s.fluid:       # keep the name and the flash / boiling points typed by the engineer
+            s.name, s.flash_point_c, s.nbp_c = m.name, m.flash_point_c, m.nbp_c
+        ST.set_main(p, s)
+        for e in p.equipment:
+            if e.notes.startswith("auto from CAD") and e.stream is None:
+                ST.follow(e, s)
+        ST.update(p)
         self.dirty = True
         return asdict(r)
 
@@ -496,7 +529,8 @@ class Study:
         s = getattr(self.drawing_state, "s", None)
         same = bool(ln and s is not None and _same_file(s.source, ln.get("source")))
         sig = K.signature(s) if same else ln.get("sig")
-        return {"linked": same, "changed": same and sig != ln.get("sig"),
+        drawn = not ln and s is not None and (bool(getattr(s, "zones", None)) or any(i.include and not i.candidate and i.kind not in K.REF_KINDS for i in getattr(s, "items", ())))
+        return {"linked": same, "changed": same and sig != ln.get("sig"), "fresh": drawn,
                 "missing": self.missing_drawing(),
                 "results_stale": bool(self.p.d3d_results and res and ln and res != sig)}
 
@@ -581,8 +615,39 @@ class Study:
         return n
 
     # ------------------------------------------------------------------ helpers for files
+    @property
+    def out_folder(self) -> str:
+        """The folder the user chose for the files last time (kept between runs), "" = none or it is gone."""
+        if self._folder is None:
+            try:
+                with open(os.path.join(self.workdir, "_folders.json"), encoding="utf-8") as fh:
+                    self._folder = str(json.load(fh).get("out") or "")
+            except (OSError, ValueError, AttributeError):
+                self._folder = ""
+        return self._folder if self._folder and os.path.isdir(self._folder) else ""
+
+    def set_out_folder(self, path: str):
+        """Files go here from now on; a folder that cannot be written is refused with a clear message."""
+        path = os.path.abspath(path.strip().strip('"'))
+        try:
+            os.makedirs(path, exist_ok=True)
+            t = os.path.join(path, f"_fg_{os.getpid()}.tmp")
+            with open(t, "w"):
+                pass
+            os.remove(t)
+        except OSError:
+            raise ValueError(f"The folder cannot be written: {path}. Choose another one.") from None
+        self._folder = path
+        self.folders.add(path)
+        try:
+            with open(os.path.join(self.workdir, "_folders.json"), "w", encoding="utf-8") as fh:
+                json.dump({"out": path}, fh, ensure_ascii=False)
+        except OSError:
+            pass
+        return path
+
     def out_path(self, name: str) -> str:
-        base = os.path.dirname(self.path) if self.path else os.path.join(self.workdir, "outputs")
+        base = self.now or (os.path.dirname(self.path) if self.path else os.path.join(self.workdir, "outputs"))
         os.makedirs(base, exist_ok=True)
         return os.path.join(base, name)
 
@@ -688,15 +753,18 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
     from ..core import d3d_native as N
     p = st.p
     with st.lock:
+        st.now = st.set_out_folder(d["dir"]) if d.get("dir") else ""
         if path == "/study/state":
             return st.state(with_refs=True)
         if path == "/study/progress":
             return st.progress
         if path == "/study/project":  # whole project from the page
             st.p = Project.from_dict(d["project"])
+            from ..core import streams as ST
+            ch = ST.update(st.p)                   # what follows from the fluids and the pipes: the page takes it over
             st.dirty = True
             st.autosave()
-            return st.state()
+            return {**st.state(), "patched": ch}
         if path == "/study/new":
             st.set_project(Project())
             _drawing_of(st, drawing_state)
@@ -902,7 +970,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             kind = d.get("kind", "open")
             flt = [tuple(x) for x in d.get("filters", [])] or None
             if kind == "folder":
-                r = native.pick_folder(d.get("title", "Folder"))
+                r = native.pick_folder(d.get("title", "Folder"), d.get("initial") or st.out_folder)
             elif kind == "save":
                 r = native.save_file(d.get("title", "Save"), flt, d.get("initial", ""))
             else:

@@ -20,7 +20,7 @@ LAYER_COLORS = {"D3D_PIPES": 4, "D3D_VALVES": 1, "D3D_FITTINGS": 6, "D3D_EQUIPME
 def from_recognition(project, rec, default_z: float | None = None, keep_existing: bool = False, levels=None) -> dict:
     """``levels``: core.levels.Levels of the drawing; pipes drawn in 3D take their height from it."""
     from . import levels as LV
-    from .piping import attach_elevations, gap_kind, leak_candidates
+    from .piping import attach_elevations, gap_kind
     el = attach_elevations(rec.runs, rec.elevations)
     zs = [z for z, _ in el.values()]
     z0 = default_z if default_z is not None else (Counter(round(z, 3) for z in zs).most_common(1)[0][0] if zs else 1.0)
@@ -51,7 +51,8 @@ def from_recognition(project, rec, default_z: float | None = None, keep_existing
         project.fittings.append(Fitting(name=f"V{j + 1:02d} {g.nps} {k}", kind=k, x=round(x, 3), y=round(y, 3),
                                         z=run_z, lx=round(L if along else W, 3), ly=round(W if along else L, 3),
                                         lz=round(W, 3)))
-    props = leak_candidates(rec.runs, rec.gaps, rec.circles)
+    from .equip import leak_points
+    props = leak_points(rec.runs, rec.circles)
     return {"runs": len(rec.runs), "fittings": len(project.fittings), "elevations": len(el), "default_z": z0,
             "leak_candidates": props}
 
@@ -62,9 +63,9 @@ def add_leak_proposals(project, props: list, z: float = 1.0, fluid: str = "") ->
     for i, c in enumerate(props):
         if (round(c["x"], 1), round(c["y"], 1)) in have:
             continue
-        pre = "SB" if c["kind"] == "small_bore" else "L"
+        pre = {"small_bore": "SB", "flange": "FL", "valve": "VL", "vent": "VT", "drain": "DR", "instrument": "IN", "seal": "SL"}.get(c["kind"], "L")
         project.leak_sources.append(LeakSource(tag=f"{pre}-?{len(project.leak_sources) + 1:02d}", kind=c["kind"],
-                                               description=c.get("why", ""), x=c["x"], y=c["y"], z=z, fluid=fluid,
+                                               description=c.get("why", ""), x=c["x"], y=c["y"], z=c.get("z", z), fluid=fluid,
                                                confirmed=False))
         n += 1
     return n

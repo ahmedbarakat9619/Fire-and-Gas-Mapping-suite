@@ -49,7 +49,7 @@ ROLE_HELP = {
 }
 _KW = [  # (role, keywords) - first match wins; matched against the upper-case layer name
     ("hide", ("DEFPOINTS", "VIEWPORT", "VPORT", "TITLE", "BORDER", "FRAME", "XREF", "LOGO", "REVISION")),
-    ("annotation", ("TEXT", "TXT", "DIM", "ANNO", "HATCH", "NOTE", "GRID", "AXIS", "CENTER", "CENTRE", "LEADER",
+    ("annotation", ("TEXT", "TXT", "DIM", "ANNO", "HATCH", "HACHURE", "NOTE", "GRID", "AXIS", "CENTER", "CENTRE", "LEADER",
                     "TAG", "BUBBLE", "SYMB", "NORTH", "ARROW", "FENCE", "BOUNDARY", "LIMIT", "ROAD", "MATCH",
                     "CLOUD", "COORD", "LEGEND", "TABLE", "نصوص", "أبعاد", "ابعاد", "محاور", "ملاحظات", "حدود", "منطقة", "مسار",
                     "طريق", "أسوار")),
@@ -59,7 +59,7 @@ _KW = [  # (role, keywords) - first match wins; matched against the upper-case l
     ("building", ("BUILD", "BLDG", "WALL", "ROOM", "SHELTER", "HOUSE", "CABIN", "KIOSK", "SUBSTATION", "مبنى", "مبني", "مباني", "جدار",
                   "جدران", "حائط", "حوائط", "غرفة", "غرف")),
     ("structure", ("STRUCT", "STEEL", "CONC", "PLATFORM", "RACK", "SUPPORT", "SLEEPER", "FOUND", "PIT", "DYKE",
-                   "BUND", "STAIR", "LADDER", "GRATING", "خرسان", "هيكل", "منصة", "سلالم")),
+                   "BUND", "STAIR", "LADDER", "GRATING", "RAIL", "GUARD", "DRAIL", "FENDER", "BOLLARD", "MOORING", "خرسان", "هيكل", "منصة", "سلالم")),
 ]
 LAYER_3D = {"pipe": "D3D_PIPES", "valve": "D3D_VALVES", "equipment": "D3D_EQUIPMENT", "building": "D3D_BUILDINGS",
             "structure": "D3D_STRUCTURES", "vessel": "D3D_VESSELS", "slab": "D3D_SLABS", "pit": "D3D_PITS",
@@ -193,6 +193,7 @@ class Item:
     conf: float = 0.0        # candidates: confidence 0..1 and why it was proposed as this type
     reason: str = ""
     rec_type: str = ""       # candidates: the library type the reason speaks about
+    stream: str = ""         # fluid of the study inside a pipe / valve, "" = the main one
 
     @classmethod
     def from_dict(cls, d):
@@ -389,8 +390,9 @@ def open_drawing(path: str, progress=None) -> Session:
 
 
 # ============================================================================ recognise
-def recognise(s: Session) -> dict:
-    doc = C.read(s.source)
+def recognise(s: Session, graph=None) -> dict:
+    """``graph``: the snap graph of the drawing when it is at hand (flanged joints and closures are read from it)."""
+    doc = C.get_index(s.source).doc
     st = s.cad_settings()
     df = s.d()
     roles = s.roles
@@ -456,21 +458,6 @@ def recognise(s: Session) -> dict:
         items.append(Item(id=f"V{nv:03d}", kind="valve", cls="valve", name=f"V{nv:03d} {g.nps} {k}", include=v_inc,
                           note=f"gap {g.length:.2f} m in a {g.nps} run", x=round(x, 4), y=round(y, 4), z=round(z, 4),
                           lx=round(L if along_x else W, 3), ly=round(W if along_x else L, 3), lz=round(W, 3)))
-    live_runs = [r for r, it in zip(rec.runs, [i for i in items if i.kind == "pipe"]) if it.include]
-    for c in P.leak_candidates(live_runs, rec.gaps, rec.circles):
-        z = df.pipe_cl_z
-        best = None
-        for it in items:
-            if it.kind == "pipe" and it.include:
-                d = P.dist_point_run(c["x"], c["y"], _as_run(it))
-                if best is None or d < best[0]:
-                    best = (d, it)
-        if best:
-            z = best[1].z
-        pre = "SB" if c["kind"] == "small_bore" else "L"
-        leaks.append(Leak(tag=f"{pre}-{len(leaks) + 1:02d}", x=c["x"], y=c["y"], z=round(z, 3), kind=c["kind"],
-                          confirmed=False, note=c.get("why", "")))
-
     # ---- closed outlines and vessels on equipment / building / structure / auto layers
     outline_roles = ("equipment", "building", "structure", "auto")
     tf = st.transform()
@@ -586,8 +573,26 @@ def recognise(s: Session) -> dict:
         items.append(Item(id=f"VS{n['vessel']:03d}", kind="vcyl", cls="vessel", name=f"VS{n['vessel']:03d}",
                           layer=lay, note=f"circle r={r:.2f} m on '{lay}'; {why}", x=round(x, 4), y=round(y, 4),
                           r=round(r, 4), z0=0.0, z1=round(h, 3)))
+    from . import equip as EQ
     from . import recognise_map
     recognise_map.tag(s, items)           # proposed library type, confidence and reason
+    live = [r for r, it in zip(rec.runs, [i for i in items if i.kind == "pipe"]) if it.include]
+    if graph is None and live:
+        graph = build_trace_graph(s, df.trace_snap, df.trace_gap, "snap")
+    found = EQ.survey(s, items, live, all_texts, graph)
+    s.found = found
+    for c in EQ.leak_points(live, rec.circles, all_texts, graph, [(v, b) for v, b, _i in found]):
+        z, best = df.pipe_cl_z, None
+        for it in items if not c.get("equipment") else ():
+            if it.kind == "pipe" and it.include:
+                d = P.dist_point_run(c["x"], c["y"], _as_run(it))
+                if best is None or d < best[0]:
+                    best = (d, it)
+        if best:
+            z = best[1].z
+        pre = {"small_bore": "SB", "flange": "FL", "valve": "VL", "vent": "VT", "drain": "DR", "instrument": "IN", "seal": "SL"}.get(c["kind"], "L")
+        leaks.append(Leak(tag=f"{pre}-{len(leaks) + 1:02d}", x=c["x"], y=c["y"], z=round(z, 3), kind=c["kind"],
+                          confirmed=False, note=f"{c['why']} ({c['conf']:.0%})"))
     for it in items:                      # pipes that fall or climb keep both ends
         if it.id in sloped:
             it.kind, it.path = "run", sloped[it.id]
@@ -1526,7 +1531,7 @@ def all_issues(s: Session) -> dict:
     return {it.id: q for it in s.items if not it.candidate and it.include for q in [item_issues(it)] if q}
 
 
-_NEW_FIELDS = ("params", "rot", "flip", "occ", "policy")   # only counted when used: files of older versions keep their stamp
+_NEW_FIELDS = ("params", "rot", "flip", "occ", "policy", "stream")   # only counted when used: files of older versions keep their stamp
 
 
 def signature(s: Session) -> str:

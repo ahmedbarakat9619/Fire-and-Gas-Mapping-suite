@@ -8,7 +8,7 @@ from fgsuite.core import fluids as F
 from fgsuite.core import placement as PL
 from fgsuite.core import refdata as R
 from fgsuite.core.design_basis import all_decisions
-from fgsuite.core.model import Detector, Equipment, Project, Zone
+from fgsuite.core.model import Detector, Equipment, Project, Stream, Zone
 from fgsuite.core.ranking import rank_equipment, rank_zone
 from fgsuite.core.workflow import STEPS, guide
 from fgsuite.web.study import Study, handle
@@ -84,12 +84,14 @@ def test_the_guide_leads_to_the_next_missing_thing():
     g = guide(p)
     assert [s["id"] for s in g["steps"]] == [s[0] for s in STEPS] and g["next"]["ws"] == "project" and len(g["deliverables"]) == 11
     p.info.name = "Pumps"
+    assert (guide(p)["next"]["ws"], guide(p)["next"]["at"]) == ("project", "stream")           # the fluid and its conditions first
+    p.streams.append(Stream(fluid="Crude oil", pressure_psig=100, temp_c=40))
     assert guide(p)["next"]["ws"] == "plant"
     p = A.build("pump_station", {"name": "Pumps", "split": True})
     assert guide(p)["next"] == {"ws": "layout", "lv": "todo", "en": "Fire zone / Fire: no detector", "ar": guide(p)["next"]["ar"],
                                 "at": p.zones[0].id + "|fire"}
     p.zones[0].grade_override = {"fire": "A"}
-    assert guide(p)["next"]["at"] == "override"
+    assert guide(p)["next"]["at"] == p.zones[0].id + "|fire"
     p.philosophy.point_alarm_pct = 70
     assert guide(p)["next"]["at"] == "setpoints"
 

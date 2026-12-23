@@ -13,6 +13,7 @@ from ..core import doctor as DR
 from ..core import edit_ops as EO
 from ..core import levels as LV
 from ..core import trace_ops as TO
+from ..core import walk as WK
 from ..core.cad_select import Selector, connected_items, selector_key
 from ..core.tolerances import LIMITS, SCREEN, WORLD
 from ..core.asset_library import CATS
@@ -150,13 +151,34 @@ def _path(st, d):
     g = st.trace_graph(build=False, purpose="path") if st.s else None
     if g is None:
         return {"path": None, "ready": False}
-    return {"path": TO.shortest_path(g, d["a"][:2], d["b"][:2], float(d["r"]), avoid=d.get("avoid")), "ready": True}
+    fine, a, b, r, done = st.trace_graph(build=False, purpose="snap"), d["a"][:2], d["b"][:2], float(d["r"]), d.get("avoid") or []
+    ways = WK.between(fine, g, a, b, r, done) if fine is not None else []
+    out = {"path": ways[0] if ways else None, "options": ways, "ready": True}
+    if d.get("first"):                                  # how the outline would be closed from there
+        e = ways[0]["pts"] if ways else [a, a]
+        c = WK.between(fine, None, e[-1], d["first"][:2], r, done[1:] + [a] + e[1:-1])
+        out["close"] = c[0] if c else None
+    return out
+
+
+def _edges(st, d):
+    """Pipe between two lines, while the mouse moves: the line under the cursor, then the pipe to the second line."""
+    g = st.trace_graph(build=False, purpose="snap") if st.s else None
+    if g is None or g._seg_grid is None:
+        return {"ready": False}
+    if not d.get("p2"):
+        return {"edge": WK.edge_at(g, d["p1"], float(d["r"])), "ready": True}
+    r = WK.pipe_between(g, d["p1"], d["p2"], float(d["r"]))
+    if "od" in r:
+        od, nps = K.P._match_od(r["od"])
+        r["od_nps"], r["nps"] = od or r["od"], nps or f"OD {r['od'] * 1000:.0f} mm"
+    return {"pipe": r, "ready": True}
 
 
 ROUTES = {"/api/registry": _registry, "/api/select": _select, "/api/convert": _convert, "/api/edit": _edit,
           "/api/doctor": _doctor, "/api/doctor/fix": _doctor_fix, "/api/trace/auto": _auto, "/api/trace/gaps": _gaps,
-          "/api/trace/path": _path, **LA.ROUTES, **SA.ROUTES}
-FAST = {"/api/trace/path"}
+          "/api/trace/path": _path, "/api/trace/edges": _edges, **LA.ROUTES, **SA.ROUTES}
+FAST = {"/api/trace/path", "/api/trace/edges"}
 CHANGES = {"/api/convert", "/api/edit", "/api/doctor/fix"} | LA.CHANGES | SA.CHANGES
 
 

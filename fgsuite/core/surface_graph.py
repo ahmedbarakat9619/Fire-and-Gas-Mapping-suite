@@ -951,7 +951,41 @@ class PlanarGraph:
             return None
         cands.sort(key=lambda c: (c[0], c[1]))
         _, d, kind, px, py = cands[0]
+        if kind == "end":                       # the graph joins ends closer than its snap distance: take the drawn end
+            d, px, py = min(((c[1], c[3], c[4]) for c in cands if c[2] == "end" and self._drawn_end(c[3], c[4])), default=(d, px, py))
+        elif kind == "int":
+            px, py = self._crossing(px, py)
         return {"kind": kind, "x": round(px, 5), "y": round(py, 5), "d": d}
+
+    def _drawn_end(self, x, y, tol=1e-6):
+        S = self.segs[self._seg_grid.query(x - tol, y - tol, x + tol, y + tol)]
+        return bool(len(S)) and bool(((np.abs(S[:, [0, 2]] - x) <= tol) & (np.abs(S[:, [1, 3]] - y) <= tol)).any())
+
+    def _crossing(self, x, y):
+        """The crossing of the drawn lines a node stands for (it lies up to the snap distance beside it)."""
+        r = self.snap * 1.5
+        S = self.segs[self._seg_grid.query(x - r, y - r, x + r, y + r)]
+        if not 1 < len(S) <= 400:
+            return x, y
+        D = S[:, 2:] - S[:, :2]
+        t = np.clip(((x - S[:, 0]) * D[:, 0] + (y - S[:, 1]) * D[:, 1]) / np.maximum((D ** 2).sum(1), 1e-30), 0, 1)
+        S = S[np.hypot(S[:, 0] + t * D[:, 0] - x, S[:, 1] + t * D[:, 1] - y) <= r][:40]
+        best = None
+        for i in range(len(S)):
+            a, b = S[i, :2], S[i, 2:]
+            for j in range(i):
+                c, e = S[j, :2], S[j, 2:]
+                u, v = b - a, e - c
+                den = u[0] * v[1] - u[1] * v[0]
+                if abs(den) < 1e-3 * math.hypot(*u) * math.hypot(*v):
+                    continue
+                s_, k = ((c[0] - a[0]) * v[1] - (c[1] - a[1]) * v[0]) / den, ((c[0] - a[0]) * u[1] - (c[1] - a[1]) * u[0]) / den
+                if -.05 <= s_ <= 1.05 and -.05 <= k <= 1.05:
+                    q = (float(a[0] + s_ * u[0]), float(a[1] + s_ * u[1]))
+                    d = math.hypot(q[0] - x, q[1] - y)
+                    if d <= r and (best is None or d < best[0]):
+                        best = (d, q)
+        return best[1] if best else (x, y)
 
     def nearest_node(self, x, y, r):
         if not len(self.nodes):

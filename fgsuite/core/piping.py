@@ -346,33 +346,6 @@ def attach_elevations(runs, elevations, max_dist: float = 2.0) -> dict:
 
 
 # ----------------------------------------------------------------------------- leak-source candidates
-def leak_candidates(runs, gaps, circles, max_dist: float = 0.6) -> list[dict]:
-    """Proposals only - the engineer confirms. Small circles near a run -> small-bore connection; open ends of runs
-    of 6" and larger that do not meet another run -> closure / blind flange candidates."""
-    out = []
-    for (x, y, r, lay) in circles:
-        if not (0.02 <= r <= 0.25) or not runs:
-            continue
-        d = min(dist_point_run(x, y, rr) for rr in runs)
-        if d <= max_dist:
-            out.append({"kind": "small_bore", "x": round(x, 3), "y": round(y, 3),
-                        "why": f"circle r={r:.2f} m on layer {lay}, {d:.2f} m from a pipe run"})
-    for r in runs:
-        if r.od < 0.16:
-            continue
-        for (x, y) in r.endpoints():
-            near = any(o is not r and dist_point_run(x, y, o) < max(o.od, r.od) for o in runs)
-            if not near:
-                out.append({"kind": "closure", "x": round(x, 3), "y": round(y, 3),
-                            "why": f"open end of a {r.nps} run (closure / blind / pig trap door?)"})
-    # de-duplicate within 0.3 m
-    uniq = []
-    for c in out:
-        if all(math.hypot(c["x"] - u["x"], c["y"] - u["y"]) > 0.3 for u in uniq):
-            uniq.append(c)
-    return uniq
-
-
 def recognise_project(project) -> Recognition:
     st = CadSettings.from_dict(project.cad)
     return recognise(read(st.source), st)

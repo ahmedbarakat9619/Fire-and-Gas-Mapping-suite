@@ -1,4 +1,7 @@
-"""Greedy detector layout optimisation (preliminary layout for hand-over to Detect3D).
+"""Detector layout optimisation (preliminary layout for hand-over to Detect3D).
+
+A greedy start is improved by ruin and recreate (large neighbourhood search): part of the layout is taken out and built again,
+what became superfluous is deleted, and the cheaper or better layout is kept.
 
 Greedy maximisation of the monotone submodular objective  sum_p min(count_p, k)
 (k = 1 for 1ooN, 2 for 2ooN) is guaranteed to reach >= (1 - 1/e) ~ 63 % of the optimum
@@ -10,6 +13,7 @@ optimiser can be used afterwards for refinement in the full 3D model.
 from __future__ import annotations
 
 import math
+from time import time as now
 from dataclasses import replace
 
 import numpy as np
@@ -128,82 +132,268 @@ def _outside_solids(project: Project, cands: list) -> list:
     return [c for c in cands if id(c) not in drop]
 
 
+MAX_PTS = 5000      # points the search works on; the result is always checked on the whole grid
+ROUNDS = {"fast": 0, "normal": 400, "best": 3000}
+ROUND_S = {"fast": 0.0, "normal": 2.5, "best": 14.0}   # and never longer than this per zone
+
+
+class _Search:
+    """Fewest detectors (by cost) for a target, or the most coverage for a number of them: greedy start, then ruin and
+    recreate (large neighbourhood search) with reverse deletion. Seeded: the same study gives the same layout."""
+
+    def __init__(self, masks, cost, base, k, target, budget, clash, low, low_c, leak, cost_cap=None):
+        self.M, self.Mf, self.cost, self.k, self.target = masks, masks.astype(np.float32), cost, k, target
+        self.base, self.budget, self.clash, self.low, self.low_c, self.leak = base, budget, clash, low, low_c, leak
+        self.n, self.taken0 = masks.shape[1] - len(leak), clash(None)
+        self.pt = np.ones(masks.shape[1], bool)
+        self.pt[self.n:] = False                          # leak sources: extra points at the end, not part of the percentage
+        self.leak_max = np.minimum(masks[:, self.n:].any(axis=0) + base[self.n:], 1) if len(leak) else np.zeros(0)
+        self.low_goal = target
+
+    def cov(self, cn):
+        return float((cn[:self.n] >= self.k).mean())
+
+    def miss(self, cn):
+        """What is still open besides the percentage: the floor layer of a cold spill, leak sources nobody sees."""
+        lay = bool(self.low.any()) and float((cn[self.low] >= self.k).mean()) < self.low_goal - 1e-9
+        return lay, bool((np.minimum(cn[self.n:], 1) < self.leak_max).any())
+
+    def full(self, cn):
+        lay, leak = self.miss(cn)
+        return self.cov(cn) >= self.target - 1e-9 and not lay and not leak
+
+    def counts(self, S):
+        return self.base + self.M[S].sum(axis=0, dtype=np.int16) if S else self.base.copy()
+
+    def value(self, S, cn=None):
+        """Higher is better: the target first, then cost, then coverage beyond it."""
+        cn = self.counts(S) if cn is None else cn
+        c, score = float(self.cost[S].sum()), self.cov(cn) + .02 * float(np.minimum(cn[:self.n], self.k).mean()) / self.k
+        return (1, -c, score) if self.full(cn) and self.target < 2 else (0, score, -c)
+
+    def grow(self, S, rng=None, cap=None, ban=None):
+        S, cn, used = list(S), self.counts(S), self.taken0.copy() if ban is None else self.taken0 | ban
+        for i in S:
+            used |= self.clash(i)
+        low = self.low.copy()
+        while len(S) < self.budget:
+            lay, leak = self.miss(cn)
+            if self.cov(cn) >= self.target - 1e-9 and not leak and not (lay and low.any()):
+                break
+            need = (cn < self.k) & self.pt
+            first = bool(low.any()) and lay and bool((self.low_c & ~used).any())
+            if first:
+                need &= low
+            gains = self.Mf @ need.astype(np.float32)
+            left = self.k * self.n * max(self.target - self.cov(cn), 0) + 1      # near the target a point is enough
+            gains = np.minimum(gains, left) / self.cost
+            if leak and not first:
+                gains = gains + (self.Mf[:, self.n:] @ (cn[self.n:] < 1).astype(np.float32)) * .1 * self.n
+            if rng is not None:
+                gains = gains * (1 + .25 * rng.random(len(gains)))
+            gains[used] = -1
+            if first:
+                gains[~self.low_c] = -1
+            b = int(np.argmax(gains))
+            if gains[b] <= 0:
+                if first:
+                    low[:] = False                        # nothing more to win on the floor
+                    self.low_goal = min(self.low_goal, float((cn[self.low] >= self.k).mean()))
+                    continue
+                break
+            used |= self.clash(b)
+            cn = cn + self.M[b]
+            S.append(b)
+            if cap is not None and self.cost[S].sum() > cap:
+                break
+        return S, cn
+
+    def prune(self, S, cn):
+        """Take out what the others make superfluous, the dearest and least useful first."""
+        if not self.full(cn):
+            return S, cn
+        for i in sorted(S, key=lambda q: (-self.cost[q], float((self.M[q] & (cn == self.k)).sum()))):
+            less = cn - self.M[i]
+            if self.full(less):
+                S, cn = [q for q in S if q != i], less
+        return S, cn
+
+    def swap(self, S, out):
+        """Take ``out`` away and put the one candidate back that does the most: exact for two against one."""
+        T = [q for q in S if q not in out]
+        cn, used = self.counts(T), self.taken0.copy()
+        for i in T:
+            used |= self.clash(i)
+        gain = self.Mf[:, :self.n] @ ((cn[:self.n] == self.k - 1).astype(np.float32))
+        gain[used] = -1
+        b = int(np.argmax(gain))
+        return (T + [b], cn + self.M[b]) if gain[b] > 0 else (T, cn)
+
+    def run(self, rounds, until, at, progress=None, starts=(), bans=()):
+        best, val = [], self.value([])
+        for S, ban in [(s, None) for s in starts] + [([], b) for b in (None, *bans)]:
+            S, cn = self.prune(*self.grow(S, ban=ban))
+            if self.value(S, cn) > val:
+                best, val = S, self.value(S, cn)
+        rng, idle = np.random.default_rng(7), 0
+        for r in range(rounds):
+            if len(best) < 2 or now() > until or idle > rounds // 3:
+                break
+            if r % 2 and val[0]:
+                i = best[int(rng.integers(len(best)))]
+                near = [best[j] for j in np.argsort(((at[best] - at[i]) ** 2).sum(1))[1:4]]
+                T, ct = self.swap(best, (i, near[int(rng.integers(len(near)))]))
+                v = self.value(T, ct)
+                idle += 1
+                if v > val:
+                    best, val, idle = T, v, 0
+                continue
+            q = int(rng.integers(1, max(min(len(best), 6), 2 + len(best) // 3) + 1))
+            if rng.random() < .6:                         # a neighbourhood; otherwise anywhere
+                c = at[best[int(rng.integers(len(best)))]]
+                out = set(np.argsort(((at[best] - c) ** 2).sum(1))[:q].tolist())
+            else:
+                out = set(rng.permutation(len(best))[:q].tolist())
+            keep = [b for i, b in enumerate(best) if i not in out]
+            T, ct = self.prune(*self.grow(keep, rng, float(self.cost[best].sum()) if val[0] else None))
+            v = self.value(T, ct)
+            idle += 1
+            if v > val:
+                if v[:2] != val[:2]:
+                    idle = 0
+                best, val = T, v
+            if progress:
+                progress(60 + int(35 * r / max(rounds, 1)))
+        return best
+
+
 def optimise(project: Project, zone: Zone, hazard: str, template: Detector, target: float,
              voting_k: int = 2, max_new: int = 20, spacing: float = 3.0, res: float | None = None,
-             progress=None, beams: bool | str = False) -> tuple[list, list]:
-    """Return (new_detectors, history[(n_added, coverage)]). ``beams``: open-path pairs next to the points (True) or "only"."""
+             progress=None, beams: bool | str = False, quality: str = "normal", leaks: bool = False, price: float | None = None,
+             exact: bool = False) -> tuple[list, list]:
+    """Return (new_detectors, history[(n_added, coverage)]); what stands in the project already stays and counts.
+
+    ``beams``: open-path pairs next to the points (True) or "only". ``price``: cost of a pair in point detectors.
+    ``leaks``: every confirmed leak source of the zone must be seen by one detector. ``exact``: use max_new detectors for the
+    most coverage, whatever the target. ``quality``: fast (greedy only) | normal | best."""
     grid = build_grid(project, zone, res)
-    g = grid.graded
-    pts = grid.pts[g]
+    pts = grid.pts[grid.graded]
     n = len(pts)
     if n == 0:
         return [], []
     solids = project_solids(project)
-    counts = np.zeros(n, np.int16)
-    for d in zone_detectors_for(project, zone, hazard):
-        counts += detector_mask(project, zone, d, hazard, pts, solids)
-    cands = _candidates(project, zone, hazard, template, spacing, beams)
-    cost = np.array([beam_cost(project, zone, c.z) if c.kind == "opgd" else 1.0 for c in cands])
-    masks = []
-    for i, c in enumerate(cands):
-        masks.append(detector_mask(project, zone, c, hazard, pts, solids))
-        if progress and i % 25 == 0:
-            progress(int(60 * i / max(len(cands), 1)))
-    masks = np.array(masks, bool) if masks else np.zeros((0, n), bool)
+    extra = np.array([(s.x, s.y, s.z + (.5 if hazard == "fire" else 0)) for s in project.zone_leak_sources(zone.id)], float).reshape(-1, 3) \
+        if leaks and hazard != "toxic" else np.zeros((0, 3))
+    pick = np.sort(np.random.default_rng(3).choice(n, MAX_PTS, replace=False)) if n > 1.5 * MAX_PTS else np.arange(n)
+    some = np.concatenate([pts[pick], extra])
+    have = zone_detectors_for(project, zone, hazard)
+
+    def see(d, p):
+        return detector_mask(project, zone, d, hazard, p, solids)
+
+    base_all = np.zeros(n, np.int16)
+    base = np.zeros(len(some), np.int16)
+    for d in have:
+        base_all += see(d, pts)
+        base += see(d, some)
 
     def cov(cn):
-        return float((cn >= voting_k).sum()) / n
+        return float((cn >= voting_k).mean())
 
-    chosen, history = [], [(0, cov(counts))]
-    used = np.zeros(len(cands), bool)
-    at = np.array([(c.x, c.y, c.z) for c in cands], float).reshape(-1, 3)
-    # two detectors on one spot are blinded by the same obstruction and are no independent vote
+    cands = _candidates(project, zone, hazard, template, spacing, beams)
+    if not cands or max_new < 1 or not exact and cov(base_all) >= target and not len(extra):
+        return [], [(0, cov(base_all))]
     pitch = float(project.d3d_settings.get("beam_pitch_m") or BEAM_PITCH)
+    # two detectors on one spot are blinded by the same obstruction and are no independent vote
     apart = min(3.0, max(zone.x1 - zone.x0, zone.y1 - zone.y0) / 6) if hazard == "fire" else 1.0
+    cold = hazard != "fire" and any(f.buoyancy == "cold" for f in F.zone_fluids(project, zone)) and zone.ceiling_z - zone.floor_z > LOW_LAYER + 1
+    pool: list = []        # [(candidate, mask on the sample)]; the keys keep a place from being tried twice
+    known: set = set()
 
-    def close(d):  # one flame detector above the other counts as one spot, gas detectors at two heights do not
-        near = pitch - .01 if d.kind == "opgd" else apart
-        q = np.array([c.kind == d.kind for c in cands]) & (np.hypot(at[:, 0] - d.x, at[:, 1] - d.y) < near)
-        if hazard != "fire":
-            q &= np.abs(at[:, 2] - d.z) < apart
-            if d.kind == "opgd":
-                q &= np.array([math.hypot(c.x2 - d.x2, c.y2 - d.y2) < near for c in cands])
-        return q
+    def add(new):
+        for i, c in enumerate(new):
+            key = (c.kind, round(c.x, 1), round(c.y, 1), round(c.z, 1), round(c.pan_deg), round(c.tilt_deg), round(c.x2, 1), round(c.y2, 1))
+            if key not in known:
+                known.add(key)
+                m = see(c, some)
+                if m.any():
+                    pool.append((c, m))
+            if progress and i % 25 == 0:
+                progress(int(60 * i / len(new)))
 
-    if len(cands):
-        for d in project.detectors:
-            used |= close(d)
-    # cold vapour (LNG, ammonia): the layer on the floor reaches the target first, with detectors that hang in it
-    low = np.zeros(n, bool)
-    if hazard != "fire" and any(f.buoyancy == "cold" for f in F.zone_fluids(project, zone)) and zone.ceiling_z - zone.floor_z > LOW_LAYER + 1:
-        low = pts[:, 2] <= zone.floor_z + LOW_LAYER
-    low_c = at[:, 2] <= zone.floor_z + LOW_LAYER if len(cands) else np.zeros(0, bool)
-    for step in range(max_new):
-        if cov(counts) >= target or len(cands) == 0:
+    def solve(goal, starts=(), share=.5):
+        """Search over the pool; ``starts``: layouts found so far."""
+        cs, masks = [c for c, _m in pool], np.array([m for _c, m in pool], bool)
+        at, far = np.array([(c.x, c.y, c.z) for c in cs], float), np.array([(c.x2, c.y2) for c in cs], float)
+        opgd = np.array([c.kind == "opgd" for c in cs])
+        cost = np.array([(price or beam_cost(project, zone, c.z)) if c.kind == "opgd" else 1.0 for c in cs])
+
+        def close(d):  # one flame detector above the other counts as one spot, gas detectors at two heights do not
+            beam = d.kind == "opgd"
+            near = pitch - .01 if beam else apart
+            q = (opgd == beam) & (np.hypot(at[:, 0] - d.x, at[:, 1] - d.y) < near - 1e-6)
+            if hazard != "fire":
+                q &= np.abs(at[:, 2] - d.z) < apart - 1e-6
+                if beam:
+                    q &= np.hypot(far[:, 0] - d.x2, far[:, 1] - d.y2) < near
+            return q
+        memo: dict = {}
+
+        def clash(i):
+            if i not in memo:
+                memo[i] = close(cs[i]) if i is not None else np.any([close(d) for d in project.detectors], axis=0) \
+                    if project.detectors else np.zeros(len(cs), bool)
+            return memo[i]
+        # cold vapour (LNG, ammonia): the layer on the floor reaches the target first, with detectors that hang in it
+        low = np.zeros(len(some), bool)
+        if cold:
+            low[:len(pick)] = some[:len(pick), 2] <= zone.floor_z + LOW_LAYER
+        s = _Search(masks, cost, base, voting_k, goal, max_new, clash, low, at[:, 2] <= zone.floor_z + LOW_LAYER, extra)
+        where = {id(c): i for i, c in enumerate(cs)}
+        S = s.run(ROUNDS.get(quality, 400), now() + max(until - now(), .3) * share, at, progress, [[where[id(c)] for c in t] for t in starts],
+                  (opgd, ~opgd) if opgd.any() and not opgd.all() else ())
+        return [cs[i] for i in S], s.value(S)
+
+    add(cands)
+    until = now() + ROUND_S.get(quality, 2.5)
+    if not pool:
+        return [], [(0, cov(base_all))]
+    goal = 2.0 if exact else target
+    chosen, val = solve(goal)
+    step = spacing
+    for _ in range({"fast": 0, "normal": 2, "best": 4}.get(quality, 2)):
+        if not chosen:
             break
-        need = counts < voting_k  # points that still gain from another detector
-        first = bool(low.any()) and float((counts[low] >= voting_k).mean()) < target and bool((low_c & ~used).any())
-        if first:
-            need = need & low
-        gains = (masks & need[None, :]).sum(axis=1).astype(float)
-        left = voting_k * n * max(target - cov(counts), 0) + 1  # gain that still counts: near the target a point is enough
-        gains = np.minimum(gains, left) / cost
-        gains[used] = -1
-        if first:
-            gains[~low_c] = -1
-        best = int(np.argmax(gains))
-        if first and gains[best] <= 0:
-            low[:] = False                         # nothing more to win on the floor
-            continue
-        if gains[best] <= 0:
+        step /= 2
+        if step < .4:
             break
-        used[best] = True
-        used |= close(cands[best])
-        counts = counts + masks[best]
-        chosen.append(cands[best])
-        history.append((len(chosen), cov(counts)))
-        if progress:
-            progress(60 + int(40 * (step + 1) / max_new))
+        # better places next to the ones that were chosen; a finer grid everywhere while the target is out of reach
+        near = [q for c in chosen for q in _around(c, step, hazard)]
+        if not val[0] and not exact and len(chosen) < max_new and len(pool) < 4000:
+            near += _candidates(project, zone, hazard, template, max(step, .8), beams)
+        add([q for q in _outside_solids(project, near) if zone.x0 <= q.x <= zone.x1 and zone.y0 <= q.y <= zone.y1
+             and (q.kind != "opgd" or zone.x0 <= q.x2 <= zone.x1 and zone.y0 <= q.y2 <= zone.y1)])
+        was = val
+        chosen, val = solve(goal, [chosen])
+        if val[0] and val[:2] == was[:2] and (quality != "best" or now() > until):
+            break
+    full, cn = [], base_all
+    for _ in range(4):
+        full = [see(c, pts) for c in chosen]
+        cn = base_all + np.sum(full, axis=0, dtype=np.int16) if full else base_all
+        if exact or cov(cn) >= target or cov(cn) < target - .05 or len(chosen) >= max_new:
+            break
+        goal = min(goal + max(target - cov(cn), 0) + .002, 1.0)     # the sample was kinder than the whole grid
+        chosen, val = solve(goal, [chosen])
+    # in the order of their gain: the engineer may stop earlier
+    order, cn, history, rest = [], base_all, [(0, cov(base_all))], list(range(len(chosen)))
+    while rest:
+        b = max(rest, key=lambda i: (float((np.minimum(cn + full[i], voting_k) - np.minimum(cn, voting_k)).sum()) / (2.5 if chosen[i].kind == "opgd" else 1)))
+        rest.remove(b)
+        cn = cn + full[b]
+        order.append(chosen[b])
+        history.append((len(order), cov(cn)))
+    chosen = order
     _alternate(chosen, [d for d in project.detectors if d.kind == "opgd"])
     prefix = {"fire": "FD", "gas": "GD", "toxic": "TD"}[hazard]
     existing = {d.tag for d in project.detectors}
@@ -215,7 +405,28 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         c.id = Detector().id
         c.zone_id = zone.id
         existing.add(c.tag)
+    if progress:
+        progress(100)
     return chosen, history
+
+
+def _around(c: Detector, step: float, hazard: str) -> list:
+    """The same detector a little to each side, and turned a little."""
+    r = lambda v: round(float(v), 1)  # noqa: E731
+    out = []
+    if c.kind == "opgd":
+        w = math.atan2(c.y2 - c.y, c.x2 - c.x)
+        for k in (-1, 1):
+            dx, dy = -math.sin(w) * k * step, math.cos(w) * k * step
+            out.append(replace(c, x=r(c.x + dx), y=r(c.y + dy), x2=r(c.x2 + dx), y2=r(c.y2 + dy)))
+        return out
+    for dx, dy in ((step, 0), (-step, 0), (0, step), (0, -step)):
+        out.append(replace(c, x=r(c.x + dx), y=r(c.y + dy)))
+    if c.kind == "flame":
+        out = [q for q in out if abs(q.x - c.x) > .01 or abs(q.y - c.y) > .01]
+        out += [replace(c, pan_deg=float((c.pan_deg + p) % 360), tilt_deg=float(min(max(c.tilt_deg + t, -75), -5)))
+                for p, t in ((-15, 0), (15, 0), (0, -8), (0, 8))]
+    return out
 
 
 def _alternate(new: list, have: list):

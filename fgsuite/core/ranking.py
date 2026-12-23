@@ -141,7 +141,9 @@ def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True, pro
                             pl + [["ignition", "L", ign_adj if ignition_for_gas else 0.0, ign_lbl]] + pc
                             + [["congestion", "C", cong_adj, cong_lbl]])
     # Toxic
-    if h2s_adj is None:
+    if project is not None and project.philosophy.toxic_gas is False:
+        out["toxic"] = RankResult("toxic", False, 0, 0, 0, "N/A", None, ["Toxic gas is not part of this study."])
+    elif h2s_adj is None:
         out["toxic"] = RankResult("toxic", False, 0, 0, 0, "N/A", None,
                                   [f"{tox} = {eq.h2s_ppm:g} ppm ({h2s_lbl}) -> toxic gas detection not required "
                                    "(EGPC Fig.2 / Annex C Step 6)."])
@@ -179,7 +181,7 @@ def rank_zone(project: Project, zone: Zone, ign_gas: bool | None = None) -> dict
     res = {}
     eqs = project.zone_equipment(zone.id)
     for hz in HAZARDS:
-        if not zone.covers(hz):  # zone typed for another hazard (Detect3D "Fire/Gas Mapping Only")
+        if not zone.covers(hz) or hz == "toxic" and not project.toxic_on():  # zone typed for another hazard (Detect3D "Fire/Gas Mapping Only")
             res[hz] = ZoneRank(zone.id, hz, "N/A", None, None, 0.0, "")
             continue
         best, tag = None, ""

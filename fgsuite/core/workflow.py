@@ -10,7 +10,8 @@ from . import placement as PL
 from . import refdata as R
 from .integrity import results_for
 from .model import Project
-from .ranking import HAZARDS, HAZARD_AR, HAZARD_EN, rank_zone
+from . import streams as ST
+from .ranking import HAZARDS, HAZARD_AR, HAZARD_EN, h2s_adjustment, h2s_equivalent, rank_zone
 
 STEPS = [  # id = workspace, title, sub-title, reference
     ("project", "Basis of the study", "أساس الدراسة", "Philosophy, voting, set points, input documents", "الفلسفة والتصويت ونقاط الضبط والمدخلات", "EGPC §7.1, §9.1 · ISA Fig 2-1"),
@@ -28,21 +29,32 @@ WEIGHT = {"plant": 2, "layout": 3, "d3d": 2}  # share of the work in the progres
 
 
 def _basis(p: Project, add):
-    i, ph = p.info, p.philosophy
+    i, ph, tox_on = p.info, p.philosophy, p.toxic_on()
     add("ok" if i.name and i.name != "New F&G Mapping Study" else "todo", "Study name", "اسم الدراسة", "name")
+    m = ST.main(p)
+    if m is None or not m.fluid:
+        add("todo", "The fluid of the study with its pressure and temperature", "المائع بتاع الدراسة وضغطه وحرارته", "stream")
+    else:
+        more = [s.fluid for s in p.streams[1:] if s.fluid]
+        add("ok", f"Main fluid: {m.fluid}, {m.pressure_psig / 14.5038:.3g} barg, {m.temp_c:g} °C" + (f" (and {', '.join(more)})" if more else ""),
+            f"المائع الأساسي: {m.fluid}، ‏{m.pressure_psig / 14.5038:.3g} barg، ‏{m.temp_c:g} °C" + (f" (وكمان {', '.join(more)})" if more else ""), "stream")
+    off = [e.tag for e in p.equipment if h2s_adjustment(h2s_equivalent(e.h2s_ppm, e.tox_gas or "H2S")[0])[0] is not None] if not tox_on else []
+    if off:
+        add("warn", f"Toxic gas is left out of the study, but these hold a toxic component: {_few(off)}",
+            f"الغاز السام مش داخل في الدراسة، لكن دي فيها مكون سام: {_few(off)}", "stream")
     have = [k for k, _, _ in R.REQUIRED_INPUTS if i.inputs_available.get(k)]
     n = len(R.REQUIRED_INPUTS)
     add("ok" if len(have) == n else "warn", f"Input documents: {len(have)} of {n} available (each missing one is an assumption)",
         f"المدخلات: {len(have)} من {n} متوفرة (كل ناقص يبقى افتراض)", "inputs", score=len(have) / n)
     if ph.point_alarm_pct > 25 or ph.point_action_pct > 60 or ph.opgd_alarm_lelm > 1.25 or ph.opgd_action_lelm > 3:
         add("warn", "A gas set point is above the EGPC limit (25 / 60 %LEL, 1.25 / 3 LEL.m)", "نقطة ضبط غاز أعلى من حد EGPC (25 / 60 %LEL و 1.25 / 3 LEL.m)", "setpoints")
-    if ph.point_alarm_pct >= ph.point_action_pct or ph.toxic_alarm_ppm >= ph.toxic_action_ppm:
+    if ph.point_alarm_pct >= ph.point_action_pct or tox_on and ph.toxic_alarm_ppm >= ph.toxic_action_ppm:
         add("todo", "The alarm set point must be below the action set point", "نقطة الإنذار لازم تكون أقل من نقطة الإجراء", "setpoints")
     low = {"Methane": 5, "Natural gas": 5, "Propane": 10, "LPG": 10, "Gasoline vapour": 20}
     bad = sorted({f for f in (e.fluid for e in p.equipment) if low.get(f, 0) > ph.point_alarm_pct})
     if bad:
         add("warn", f"The gas alarm is under the false-alarm limit for {', '.join(bad)}", f"إنذار الغاز أقل من حد الإنذارات الكاذبة لـ {', '.join(bad)}", "setpoints")
-    tox = {e.tox_gas for e in p.equipment if e.h2s_ppm > 0 and e.tox_gas in R.TOXIC_GASES}
+    tox = {e.tox_gas for e in p.equipment if tox_on and e.h2s_ppm > 0 and e.tox_gas in R.TOXIC_GASES}
     for g in sorted(tox):
         if ph.toxic_action_ppm > R.TOXIC_GASES[g][0]:
             add("warn", f"The toxic action set point is above the IDLH of {g} ({R.TOXIC_GASES[g][0]:g} ppm)", f"نقطة إجراء السام أعلى من IDLH لغاز {g} ({R.TOXIC_GASES[g][0]:g} ppm)", "setpoints")
@@ -60,22 +72,28 @@ def _model(p: Project, add):
     from . import zone_rules as ZR
     add("ok" if p.zones else "todo", f"Mapping zones: {len(p.zones)}", f"مناطق الـ Mapping: {len(p.zones)}", "zones")
     add("ok" if p.equipment else "todo", f"Equipment: {len(p.equipment)}", f"المعدات: {len(p.equipment)}", "equipment")
-    out = [e.tag for e in p.equipment if not p.zone(e.zone_id)]
+    out = [e for e in p.equipment if not p.zone(e.zone_id)]
     if out and p.zones:
-        add("todo", f"Not in any zone: {_few(out)}", f"مش مربوطة بمنطقة: {_few(out)}", "equipment")
+        t = _few([e.tag for e in out])
+        add("todo", f"Not in any zone: {t}", f"مش مربوطة بمنطقة: {t}", f"equipment:{out[0].id}")
+    void = [z for z in p.zones if not p.zone_equipment(z.id)] if p.equipment else []
+    if void:
+        t = _few([z.name for z in void])
+        add("warn", f"No equipment or pipe in: {t} (it gets no grade)", f"مفيش معدات ولا مواسير في: {t} (مش هتاخد درجة)", f"zones:{void[0].id}")
     for e in p.equipment:
         z = p.zone(e.zone_id)
         cx, cy = e.x + e.length / 2, e.y + e.width / 2
         if z and not (z.x0 <= cx <= z.x1 and z.y0 <= cy <= z.y1):
-            add("warn", f"{e.tag} is assigned to {z.name} but stands outside it", f"{e.tag} تابعة لـ {z.name} لكن مكانها بره المنطقة", "equipment")
-    liq = [e.tag for e in p.equipment if e.phase == "auto" and (e.nbp_c is None and e.flash_point_c is None)]
+            add("warn", f"{e.tag} is assigned to {z.name} but stands outside it", f"{e.tag} تابعة لـ {z.name} لكن مكانها بره المنطقة", f"equipment:{e.id}")
+    liq = [e for e in p.equipment if e.phase == "auto" and (e.nbp_c is None and e.flash_point_c is None)]
     if liq:
-        add("warn", f"No flash / boiling point, taken as gas: {_few(liq)} (MSDS, §9.1-7)", f"من غير نقطة وميض/غليان، فاتحسبت غاز: {_few(liq)} (MSDS)", "equipment")
+        t = _few([e.tag for e in liq])
+        add("warn", f"No flash / boiling point, taken as gas: {t} (MSDS, §9.1-7)", f"من غير نقطة وميض/غليان، فاتحسبت غاز: {t} (MSDS)", f"equipment:{liq[0].id}")
     for e in p.equipment:
         fp = F.get(p, e.fluid)
-        if fp and fp.toxic and e.h2s_ppm <= 0:
-            add("warn", f"{e.tag}: {fp.name} is toxic but its concentration is 0 ppm, so no toxic grade", f"{e.tag}: {fp.name} سام لكن تركيزه 0 ppm، فمفيش درجة سمية", "equipment")
-        if e.h2s_ppm >= 100 and p.zones and not any(z.covers("toxic") for z in p.zones):
+        if fp and fp.toxic and e.h2s_ppm <= 0 and p.philosophy.toxic_gas is not False:
+            add("warn", f"{e.tag}: {fp.name} is toxic but its concentration is 0 ppm, so no toxic grade", f"{e.tag}: {fp.name} سام لكن تركيزه 0 ppm، فمفيش درجة سمية", f"equipment:{e.id}")
+        if p.toxic_on() and e.h2s_ppm >= 100 and p.zones and not any(z.covers("toxic") for z in p.zones):
             add("todo", f"{e.tag} holds {e.tox_gas} but no zone maps the toxic hazard", f"{e.tag} فيها {e.tox_gas} ومفيش منطقة للغاز السام", "zones")
             break
     if any(e.notes == "typical item of the template: check" for e in p.equipment):
@@ -94,7 +112,7 @@ def _model(p: Project, add):
 
 def _risk(p: Project, add, ranks):
     if not p.zones or not p.equipment:
-        return add("todo", "Needs zones and equipment first", "محتاج مناطق ومعدات الأول", "")
+        return add("todo", "Needs zones and equipment first", "محتاج مناطق ومعدات الأول", "@plant:" + ("equipment" if p.zones else "zones"))
     seen = {}
     for z in p.zones:
         for h in HAZARDS:
@@ -102,20 +120,22 @@ def _risk(p: Project, add, ranks):
             if r.grade != "N/A":
                 seen[(z.name, h)] = r
             if r.overridden and not any(d.topic.startswith("Grade override") and h in d.topic and d.zone in (z.name, "") for d in p.decisions):
-                add("todo", f"{z.name} / {HAZARD_EN[h]}: grade set by hand without a written reason", f"{z.name} / {HAZARD_AR[h]}: الدرجة معدلة يدوي من غير سبب مكتوب", "override")
+                add("todo", f"{z.name} / {HAZARD_EN[h]}: grade set by hand without a written reason", f"{z.name} / {HAZARD_AR[h]}: الدرجة معدلة يدوي من غير سبب مكتوب", f"{z.id}|{h}")
             if r.grade == "A*":
-                add("info", f"{z.name} / {HAZARD_EN[h]}: A* - consider a QRA or prevention (Table 1, Annex C)", f"{z.name} / {HAZARD_AR[h]}: ‏A* — فكّر في QRA أو إجراء مانع", "")
+                add("info", f"{z.name} / {HAZARD_EN[h]}: A* - consider a QRA or prevention (Table 1, Annex C)", f"{z.name} / {HAZARD_AR[h]}: ‏A* — فكّر في QRA أو إجراء مانع", f"{z.id}|{h}")
     if seen:
         add("ok", f"{len(seen)} zone hazards graded", f"{len(seen)} خطر متصنف في المناطق", "")
     else:
         add("warn", "Every hazard is N/A: tolerable without an F&G system (EGPC Table 1) - set a grade by hand if the company asks for detection",
-            "كل المخاطر N/A: الخطر مقبول من غير نظام F&G (EGPC Table 1) — حدد درجة يدوي لو الشركة طالبة كشف", "override")
+            "كل المخاطر N/A: الخطر مقبول من غير نظام F&G (EGPC Table 1) — حدد درجة يدوي لو الشركة طالبة كشف", f"{p.zones[0].id}|fire")
 
 
 def _coverage(p: Project, add, ranks, cov):
     graded = [(z, h) for z in p.zones for h in HAZARDS if ranks[z.id][h].grade != "N/A"]
     if not graded:
-        return add("info", "No graded hazard, so no coverage target", "مفيش خطر متصنف، فمفيش هدف تغطية", "")
+        ready = p.zones and p.equipment
+        return add("info" if ready else "todo", "No graded hazard, so no coverage target" if ready else "Needs zones and equipment first",
+                   "مفيش خطر متصنف، فمفيش هدف تغطية" if ready else "محتاج مناطق ومعدات الأول", "@ranking" if ready else "@plant:" + ("equipment" if p.zones else "zones"))
     from .coverage import zone_detectors_for
     k2 = p.philosophy.two_oo_n()
     if p.philosophy.gas_method == "prescriptive":
@@ -156,7 +176,7 @@ def _coverage(p: Project, add, ranks, cov):
                     add("warn", f"{d.tag}: path {ln:.0f} m (allowed 0.5 - {mx:g} m)", f"{d.tag}: طول المسار {ln:.0f} م (المسموح 0.5–{mx:g} م)", ref)
     lost = [d.tag for d in p.detectors if not p.zone(d.zone_id) and not any(z.x0 <= d.x <= z.x1 and z.y0 <= d.y <= z.y1 for z in p.zones)]
     if lost:
-        add("warn", f"Outside every zone: {_few(lost)}", f"بره كل المناطق: {_few(lost)}", "")
+        add("warn", f"Outside every zone: {_few(lost)}", f"بره كل المناطق: {_few(lost)}", "lost")
 
 
 def _d3d(p: Project, add, ranks, stale, cov=None):
@@ -173,9 +193,9 @@ def _d3d(p: Project, add, ranks, stale, cov=None):
             f"{z.name} / {HAZARD_AR[h]}: نتيجة Detect3D قديمة (المنطقة أو الكواشف أو العوائق أو حجم الهدف اتغيروا بعدها)", "import")
     if (rot := float(p.d3d_settings.get("rot_deg") or 0)) and abs(rot / 90 - round(rot / 90)) > 1e-6:
         add("warn", f"A grid rotation of {rot:g} deg cannot be given to Detect3D boxes: the hand-over is written in the frame of the study",
-            f"دوران الشبكة {rot:g}° ماينفعش لصناديق Detect3D: ملف التسليم مكتوب بإحداثيات الدراسة", "")
+            f"دوران الشبكة {rot:g}° ماينفعش لصناديق Detect3D: ملف التسليم مكتوب بإحداثيات الدراسة", "handover")
     if stale:
-        add("todo", "The 3D model changed after the results were imported: run Detect3D again", "الموديل 3D اتغير بعد استيراد النتائج: شغّل Detect3D تاني", "")
+        add("todo", "The 3D model changed after the results were imported: run Detect3D again", "الموديل 3D اتغير بعد استيراد النتائج: شغّل Detect3D تاني", "handover")
     if not have and not old:
         lv = "info" if p.info.phase == "feed" else "warn"
         return add(lv, "No Detect3D results yet: the built-in engine is a preliminary check", "لسه مفيش نتائج Detect3D: المحرك الداخلي تحقق مبدئي", "import", score=0)
@@ -218,8 +238,9 @@ def _report(p: Project, add, cov=None):
     i = p.info
     for k, en, ar in (("prepared_by", "Prepared by", "اسم المُعد"), ("doc_no", "Document number", "رقم المستند"), ("checked_by", "Checked by", "اسم المراجع")):
         add("ok" if getattr(i, k) else "warn", en if getattr(i, k) else f"{en}: empty", ar if getattr(i, k) else f"{ar}: فاضي", k, score=1 if getattr(i, k) else 0)
-    done = sum(1 for d in deliverables(p, cov) if d["ok"])
-    add("ok" if done == len(R.DELIVERABLES) else "todo", f"Report parts ready: {done} of {len(R.DELIVERABLES)}", f"أجزاء التقرير الجاهزة: {done} من {len(R.DELIVERABLES)}", "", score=done / len(R.DELIVERABLES))
+    parts = deliverables(p, cov)
+    done, gap = sum(1 for d in parts if d["ok"]), next((d for d in parts if not d["ok"]), None)
+    add("ok" if done == len(R.DELIVERABLES) else "todo", f"Report parts ready: {done} of {len(R.DELIVERABLES)}", f"أجزاء التقرير الجاهزة: {done} من {len(R.DELIVERABLES)}", f"@{gap['ws']}" if gap else "write", score=done / len(R.DELIVERABLES))
 
 
 def _few(tags, n=4):

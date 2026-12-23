@@ -108,6 +108,7 @@ def _selftest_new_features(out_dir: str):
     from .core import cad_convert as KV
     from .web import server as _web  # noqa: F401 - make sure the web tool is inside the frozen EXE
     _selftest_app(out_dir)
+    _selftest_dialog(out_dir)
     sv = KV.open_drawing(dxf)
     KV.recognise(sv)
     assert KV.export_all(sv, os.path.join(out_dir, "converter"))["ok"]
@@ -148,6 +149,13 @@ def _selftest_new_features(out_dir: str):
     assert len(SGR.split_polygon(slab["pts"], (5, -1), (5, 7))) == 2
     r3 = KV.write_3d(st, os.path.join(out_dir, "trace_3d.dxf"))
     assert r3["ok"] and r3["faces"] == 6 + 6, r3
+
+
+def _selftest_dialog(out_dir):
+    """The Windows folder dialog up to the moment it would appear."""
+    from fgsuite.web import native
+    if native.IS_WIN:
+        assert native._folder_new("Folder", out_dir, show=False) == ""
 
 
 def _selftest_app(out_dir):

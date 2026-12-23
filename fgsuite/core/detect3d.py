@@ -221,7 +221,7 @@ def export_handover(project: Project, path: str) -> str:
         ws.append([z.name, z.description, X0, Y0, X1, Y1, Z0, Z1,
                    zr["fire"].grade, zr["fire"].target, zr["fire"].min_acceptable, b.fire_rho_kw,
                    zr["gas"].grade, zr["gas"].target, zr["gas"].min_acceptable, b.gas_cloud_m,
-                   zr["toxic"].grade, zr["toxic"].target, b.toxic_cloud_m, vot])
+                   zr["toxic"].grade, zr["toxic"].target, b.toxic_cloud_m if project.toxic_on() else None, vot])
     _style_header(ws, len(cols))
 
     ws = wb.create_sheet("Geometry")
@@ -302,7 +302,7 @@ def setup_checklist(project: Project) -> list[tuple]:
          "'Gas cloud dia. (m)' column; uniform-concentration spherical cloud.", "ISA Table 6; EGPC §8.2.2"),
         ("Set detector set points.",
          f"Point {ph.point_alarm_pct}/{ph.point_action_pct} %LEL; OPGD {ph.opgd_alarm_lelm}/{ph.opgd_action_lelm} LEL.m; "
-         f"toxic {ph.toxic_alarm_ppm}/{ph.toxic_action_ppm} ppm", "EGPC §8.3, Table A2"),
+         + (f"toxic {ph.toxic_alarm_ppm}/{ph.toxic_action_ppm} ppm" if project.toxic_on() else "toxic gas: not part of the study"), "EGPC §8.3, Table A2"),
         ("Import detector layout from Excel ('Detectors' sheet).",
          f"Angles: {'compass bearing CW from North' if t.angle == 'cw_north' else 'CCW from +X/East'}; "
          f"tilt {'positive = down' if t.tilt == 'pos_down' else 'negative = down'}"

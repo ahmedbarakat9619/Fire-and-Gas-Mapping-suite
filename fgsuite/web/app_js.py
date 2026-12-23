@@ -17,8 +17,11 @@ const uid=()=>Math.random().toString(16).slice(2,10);
 const GRADE_COL={'A*':'#9b1c1c','A':'#c2410c','B':'#a16207','C':'#237a35','N/A':'#868e96'};
 const VERD_COL={PASS:'#2b8a3e',MARGINAL:'#e67700',FAIL:'#d6336c'};
 const VERD_AR={PASS:'مقبول',MARGINAL:'حدّي',FAIL:'غير مقبول'};
-const HZ=['fire','gas','toxic'], HZ_L={fire:['Fire','حريق'],gas:['Flammable gas','غاز قابل للاشتعال'],toxic:['Toxic gas','غاز سام']};
+const HZ=['fire','gas'], HZ_L={fire:['Fire','حريق'],gas:['Flammable gas','غاز قابل للاشتعال'],toxic:['Toxic gas','غاز سام']};
 const hzL=h=>L(...HZ_L[h]);
+// toxic gas is part of the study when the engineer says so, or when nothing was said and the study holds something toxic
+function toxOn(){ const t=P&&P.philosophy.toxic_gas; return !P?false:t!=null?!!t:P.equipment.concat(P.streams||[]).some(e=>e.h2s_ppm>0)||P.zones.some(z=>z.hazards==='toxic')||P.detectors.some(d=>d.kind==='toxic')}
+function syncHz(){ const t=toxOn(); if(t!==HZ.includes('toxic')){ if(t) HZ.push('toxic'); else HZ.length=2} }
 let P=null, D={}, REF={}, PATH='', DIRTY=false, WS='home', UNDO=[], REDO=[], saveT=null, inflight=null;
 
 // ---------------------------------------------------------------- i18n / theme
@@ -34,7 +37,7 @@ async function api(path,body,quiet){ busy(true); try{ const r=await fetch(path,b
     const j=await r.json(); if(!r.ok||j.error){ if(!quiet) { if(j.trace) console.warn(j.trace); toast(LANG==='ar'&&j.error_ar||j.error||'Error','err')}; throw j} return j } finally{busy(false)} }
 function toast(t,kind){ const e=document.createElement('div'); e.className='toast '+(kind||''); e.textContent=t; const h=$('toasts'); while(h.querySelectorAll('.toast:not(.ask):not(.err):not(.busy)').length>1) h.querySelector('.toast:not(.ask):not(.err):not(.busy)').remove(); h.appendChild(e); if(kind!=='busy') setTimeout(()=>e.remove(),kind==='err'?9000:3200); return e}
 function setStudy(j){ if(j.project){P=j.project} if(j.derived) D=j.derived; if(j.refs) REF=j.refs; if('path' in j) PATH=j.path; if('dirty' in j) DIRTY=j.dirty; header()}
-function header(){ $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'; $('ppath').textContent=PATH||L('not saved yet','لم يُحفظ بعد');
+function header(){ syncHz(); $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'; $('ppath').textContent=PATH||L('not saved yet','لم يُحفظ بعد');
   const st=$('stale'); if(st) st.style.display=D&&D.drawing&&D.drawing.results_stale?'':'none';
   buildRail(); stepBar(); const s=$('saved'); s.className=DIRTY?'dirty':''; s.textContent=DIRTY?L('● Unsaved','● غير محفوظ'):L('✓ Saved','✓ محفوظ'); document.title=(DIRTY?'• ':'')+((P&&P.info.name)||'F&G Mapping Suite')}
 
@@ -42,7 +45,7 @@ function header(){ $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'
 const snap=()=>JSON.stringify(P);
 function mark(){ UNDO.push(snap()); if(UNDO.length>150) UNDO.shift(); REDO=[]}
 function commit(opts){ opts=opts||{}; DIRTY=true; header(); clearTimeout(saveT); saveT=setTimeout(push,opts.now?0:350); if(opts.render!==false) refresh()}
-async function push(){ clearTimeout(saveT); const body={project:P}; try{ const j=await api('/study/project',body,true); D=j.derived; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
+async function push(){ clearTimeout(saveT); const body={project:P}, sent=JSON.stringify(P); try{ const j=await api('/study/project',body,true); D=j.derived; if(j.patched&&JSON.stringify(P)===sent) P=j.project; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
 function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); P=JSON.parse(UNDO.pop()); commit({now:true}); render()}
 function redo(){ if(!REDO.length) return; UNDO.push(snap()); P=JSON.parse(REDO.pop()); commit({now:true}); render()}
 
@@ -67,6 +70,8 @@ async function quitApp(){ if(DIRTY){ const a=await ask(L('Save the study before 
   try{ await push()}catch(e){} try{ await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'; HB&&clearInterval(HB)}
 window.addEventListener('beforeunload',e=>{ if(DIRTY){e.preventDefault();e.returnValue=''} });
 async function pick(kind,title,filters,initial){ const j=await api('/study/pick',{kind,title,filters,initial}); if(!j.native){ return await ask(title+L(' (full path)',' (المسار كامل)'),L('OK','موافق'),L('Cancel','إلغاء'),initial||'')||''} return j.path||''}
+// where a file goes: the folder dialog, starting at the last one; null = cancelled. Without a dialog: the usual folder.
+async function askOut(title){ if(!REF.folder_dialog) return {}; const j=await api('/study/pick',{kind:'folder',title:title||L('Choose the folder for the file','اختار الفولدر اللي الملف هيتحفظ فيه')}); return !j.native?{}:j.path?{dir:j.path}:null}
 function fileLink(f){ return `<div class="row" style="margin:4px 0"><span class="ltr hint" style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(f)}</span><button class="btn sm" onclick="openFile('${encodeURIComponent(f)}')">${L('Open','فتح')}</button><a class="btn sm" href="/api/file?path=${encodeURIComponent(f)}" download>${L('Download','تنزيل')}</a></div>`}
 async function openFile(f){ const j=await api('/study/open_path',{path:decodeURIComponent(f)}); if(!j.opened) window.open('/api/file?path='+f,'_blank')}
 

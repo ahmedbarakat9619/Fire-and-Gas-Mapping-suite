@@ -28,6 +28,7 @@ from .app_page import APP_PAGE
 from . import geo_api as GA
 from . import smart_api as SA
 from ..core import smart as SM
+from ..core import walk as WK
 from .. import __version__
 from . import study as SY
 
@@ -95,7 +96,7 @@ class State:
         s = self.s
         if s is None:
             return {"open": False, "workdir": self.workdir, "roles_all": K.ROLES, "role_help": K.ROLE_HELP}
-        return {"open": True, "workdir": self.workdir, "out_dir": self.out_dir, "name": s.name, "source": s.source,
+        return {"open": True, "workdir": self.workdir, "out_dir": self.export_to(), "last_folder": self.study.out_folder, "name": s.name, "source": s.source,
                 "info": s.info, "settings": s.settings, "roles": s.roles, "defaults": s.defaults,
                 "roles_all": K.ROLES, "role_help": K.ROLE_HELP, "units_all": list(K.C.UNITS),
                 "items": [self.item_json(it) for it in s.items], "leaks": [self.leak_json(l) for l in s.leaks],
@@ -104,6 +105,15 @@ class State:
                 "export_stale": bool(self.last_export) and self.export_sig != K.signature(s),
                 "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR, "kinds": K.KINDS, "kind_help": K.KIND_HELP,
                 "zone_issues": K.zone_issues(s), "export": s.options(), "version": TOOL_VERSION}
+
+    def export_to(self):
+        """Folder of the export files: the one the user chose for this drawing. The session file that brings the work back
+        stays in the work folder, so choosing a folder never loses it."""
+        d = str((self.s.info if self.s else {}).get("export_dir") or "")
+        if d and os.path.isdir(d):
+            self.study.folders.add(d)
+            return d
+        return self.out_dir
 
     def default_out(self):
         return os.path.join(self.workdir, (self.s.name if self.s else "drawing") + "_Detect3D")
@@ -138,7 +148,7 @@ class State:
             try:
                 old = K.Session.load(sess)
                 if os.path.abspath(old.source) == self.s.source:
-                    keep = {k: old.info[k] for k in ("export_sig", "last_export") if k in old.info}
+                    keep = {k: old.info[k] for k in ("export_sig", "last_export", "export_dir") if k in old.info}
                     old.info = {**self.s.info, **keep}
                     self.s = old
                     self.recall_export()
@@ -232,7 +242,7 @@ def make_handler(st: State):
                     return self._json({"rows": rows + d3})
                 if u.path == "/api/file":
                     p = os.path.abspath(q.get("path", [""])[0])
-                    roots = [st.workdir, os.path.abspath(st.out_dir or st.workdir),
+                    roots = [st.workdir, os.path.abspath(st.out_dir or st.workdir), *st.study.folders,
                              os.path.dirname(os.path.abspath(st.study.out_path("x")))]
                     if not any(p.startswith(r + os.sep) or p == r for r in roots) or not os.path.isfile(p):
                         return self._json({"error": "file not available"}, 404)
@@ -321,7 +331,7 @@ def make_handler(st: State):
                         if "defaults" in d:
                             s.defaults.update({k: float(v) for k, v in d["defaults"].items()})
                         if d.get("out_dir"):
-                            st.out_dir = os.path.abspath(d["out_dir"])
+                            s.info["export_dir"] = st.study.set_out_folder(d["out_dir"])
                         if d.get("name"):
                             s.name = d["name"]
                     elif u.path == "/api/window":
@@ -345,14 +355,14 @@ def make_handler(st: State):
                                                              avoid=d.get("avoid"))})
                     elif u.path == "/api/trace/pipe_edges":
                         g = st.trace_graph(purpose="snap")
-                        r = K.SG.pipe_from_edges(g, d["p1"], d["p2"], float(d["r"]))
+                        r = WK.pipe_between(g, d["p1"], d["p2"], float(d["r"]))
                         if "od" in r and d.get("levels", True):
-                            p3 = LV.of_path(LV.of_session(s), [[r["x1"], r["y1"]], [r["x2"], r["y2"]]], r["od"], d["p1"], s.items)
+                            p3 = LV.of_path(LV.of_session(s), r["path"], r["od"], d["p1"], s.items)
                             if p3:
                                 r.update(path=p3, **LV.span(p3))
                         if "od" in r:
                             od, nps = K.P._match_od(r["od"])
-                            r["nps"] = nps or f"OD {r['od']:.3f} m"
+                            r["nps"] = nps or f"OD {r['od'] * 1000:.0f} mm"
                             r["od_nps"] = od or r["od"]
                         return self._json({"pipe": r})
                     elif u.path == "/api/trace/pipe":
@@ -408,7 +418,7 @@ def make_handler(st: State):
                         out["recognition"] = res
                         return self._json(out)
                     elif u.path == "/api/recognise":
-                        res = K.recognise(s)
+                        res = K.recognise(s, st.trace_graph(purpose="snap"))
                         st.autosave()
                         out = st.summary()
                         out["recognition"] = res
@@ -447,9 +457,9 @@ def make_handler(st: State):
                         st.autosave()
                         return self._json({**st.summary(), "repaired": [m for m in done if m]})
                     elif u.path == "/api/export":
-                        if d.get("out_dir"):
-                            st.out_dir = os.path.abspath(d["out_dir"])
-                        res = K.export_all(s, st.out_dir)
+                        if d.get("out_dir") and os.path.abspath(d["out_dir"]) != os.path.abspath(st.export_to()):
+                            s.info["export_dir"] = st.study.set_out_folder(d["out_dir"])
+                        res = K.export_all(s, st.export_to())
                         st.last_export = res
                         st.export_sig = s.info["export_sig"] = K.signature(s)
                         s.info["last_export"] = {k: res[k] for k in ("ok", "files", "checks")}

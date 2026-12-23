@@ -276,6 +276,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
 
     # ------------------------------------------------------------------ 3 philosophy
     H1("Fire and Gas Detection Philosophy (EGPC §7, Annex B)")
+    tox_on = project.toxic_on()
     phil_rows = [
         ("Fire detection", {"incipient": "Detect incipient fire (early detection)",
                             "developed": "Detect fully developed fire"}[ph.fire_philosophy], ph.fire_actions),
@@ -283,7 +284,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                            "release": "Detect credible releases near sources"}[ph.gas_philosophy], ph.gas_actions),
         ("Toxic gas", {"release": "Detect credible releases near sources",
                        "perimeter": "Perimeter / egress-route detection"}[ph.toxic_philosophy], ph.toxic_actions),
-    ]
+    ][:3 if tox_on else 2]
     _table(doc, ["Hazard", "Philosophy", "Successful FGS mitigation (actions)"], phil_rows, widths=[3, 6, 8])
     _table(doc, ["Parameter", "Value", "Reference"], [
         ("Alarm voting", ph.alarm_voting, "EGPC §8.3.1"),
@@ -291,12 +292,20 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         ("Coverage target evaluated on", f"{ph.target_voting()} coverage", "ISA B.2.1 / B.3.1"),
         ("Point gas set points", f"{ph.point_alarm_pct:g} % LEL / {ph.point_action_pct:g} % LEL", "EGPC Table A2"),
         ("Open path set points", f"{ph.opgd_alarm_lelm:g} / {ph.opgd_action_lelm:g} LEL.m", "EGPC Table A2"),
-        ("Toxic set points", f"{ph.toxic_alarm_ppm:g} / {ph.toxic_action_ppm:g} ppm", "EGPC §8.3.3"),
+        *([("Toxic set points", f"{ph.toxic_alarm_ppm:g} / {ph.toxic_action_ppm:g} ppm", "EGPC §8.3.3")] if tox_on else []),
         ("Graded volume", f"Equipment + {ph.graded_buffer_m:g} m", "EGPC §8.2.2.1"),
         ("A*/A acceptance", ">= 80 % (EGPC relaxation)" if ph.apply_egpc_relaxation else "Full target", "EGPC §8.5"),
     ], widths=[5, 6, 6])
+    if not tox_on:
+        doc.add_paragraph("Toxic gas detection is not part of this study: no toxic component was declared for the fluids of the site.")
     if ph.notes:
         doc.add_paragraph(ph.notes)
+    if any(s.fluid for s in project.streams):
+        H2("Fluids and process conditions")
+        _table(doc, ["Fluid", "Used for", "P (psig)", "P (barg)", "T (°C)", "Flash point (°C)", "Boiling point (°C)"] + (["Toxic component (ppm)"] if tox_on else []),
+               [(s.fluid, "Whole site, unless stated otherwise" if i == 0 else s.name, f"{s.pressure_psig:g}", f"{s.pressure_psig / 14.5038:.3g}", f"{s.temp_c:g}",
+                 "-" if s.flash_point_c is None else f"{s.flash_point_c:g}", "-" if s.nbp_c is None else f"{s.nbp_c:g}")
+                + ((f"{s.tox_gas} {s.h2s_ppm:g}" if s.h2s_ppm > 0 else "-",) if tox_on else ()) for i, s in enumerate(project.streams) if s.fluid], font=7)
 
     # ------------------------------------------------------------------ 4 detection areas
     H1("Detection Areas / Mapping Zones")
@@ -314,8 +323,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         z = project.zone(e.zone_id)
         rows.append((e.tag, z.name if z else "-", e.eq_type, e.fluid, f"{e.pressure_psig:g}", f"{e.temp_c:g}",
                      "-" if e.flash_point_c is None else f"{e.flash_point_c:g}",
-                     "-" if e.nbp_c is None else f"{e.nbp_c:g}", f"{e.tox_gas or 'H2S'} {e.h2s_ppm:g}" if e.h2s_ppm > 0 else "-"))
-    _table(doc, ["Tag", "Zone", "Type", "Fluid", "P (psig)", "T (°C)", "FP (°C)", "NBP (°C)", "Toxic component (ppm)"], rows,
+                     "-" if e.nbp_c is None else f"{e.nbp_c:g}", *([f"{e.tox_gas or 'H2S'} {e.h2s_ppm:g}" if e.h2s_ppm > 0 else "-"] if tox_on else [])))
+    _table(doc, ["Tag", "Zone", "Type", "Fluid", "P (psig)", "T (°C)", "FP (°C)", "NBP (°C)"] + (["Toxic component (ppm)"] if tox_on else []), rows,
            font=7)
     if project.leak_sources:
         H2("Leak sources")

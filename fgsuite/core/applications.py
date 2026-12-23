@@ -10,6 +10,7 @@ from __future__ import annotations
 from . import fluids as F
 from . import refdata as R
 from . import zone_rules as ZR
+from . import streams as ST
 from .model import Equipment, Project, Zone
 
 GROUPS = [("gas", "Gas transmission & processing", "نقل ومعالجة الغاز"), ("oil", "Oil & refining", "البترول والتكرير"),
@@ -195,6 +196,8 @@ def build(key: str, o: dict | None = None) -> Project:
     ph.fire_actions, ph.gas_actions = a["actions"].get("fire", ph.fire_actions), a["actions"].get("gas", ph.gas_actions)
     if ph.action_mode == "alarm_only" and "fire" not in a["actions"]:
         ph.fire_actions = ph.gas_actions = ph.toxic_actions = "Alarm; the operator confirms and isolates"
+    if o.get("toxic") is False:                                 # the engineer: no toxic gas in this study
+        ppm = 0.0
     lim = R.TOXIC_GASES.get(tox)
     if ppm > 0 and lim and tox != "H2S":                       # the same rule as the H2S defaults 10 / 50 ppm: TWA and half of the IDLH
         ph.toxic_alarm_ppm, ph.toxic_action_ppm = lim[2], round(lim[0] / 2, 2)
@@ -214,7 +217,11 @@ def build(key: str, o: dict | None = None) -> Project:
             x=round(x0 + min(max(fx * L - l / 2, 0), L - l), 2), y=round(y0 + min(max(fy * W - w / 2, 0), W - w), 2), length=round(l, 2),
             width=round(w, 2), height=round(h, 2), elevation=ez, solid=ov.get("solid", True), notes="typical item of the template: check"))
     notes: list = []
-    want = [h for h in ("fire", "gas", "toxic") if h in a["hazards"] or h == "toxic" and ppm > 0]
+    want = [h for h in ("fire", "gas", "toxic") if h in a["hazards"] and (h != "toxic" or o.get("toxic") is not False) or h == "toxic" and ppm > 0] or ["fire", "gas"]
+    ph.toxic_gas = "toxic" in want
+    s = ST.set_main(p, ST.of(fluid, p, pressure_psig=round(max(barg, 0) * 14.5038, 1), temp_c=temp, h2s_ppm=ppm, tox_gas=tox))
+    for e in p.equipment:
+        ST.follow(e, s)
     if o.get("split") or len(want) == 1:
         p.zones = [Zone(name={"fire": "Fire zone", "gas": "Gas zone", "toxic": "Toxic zone"}[h], hazards=h, **base) for h in want]
         for z in list(p.zones):

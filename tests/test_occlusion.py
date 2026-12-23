@@ -99,7 +99,7 @@ def test_drawing_to_study_link_and_zones(tmp_path):
     st.from_drawing(D.s, {})
     assert (st.p.zones[0].name, st.p.zones[0].ceiling_z, st.p.null_zones[0].parent_id) == ("Pump room", 5, st.p.zones[0].id)
     assert [o.blocks for o in st.p.obstacles] == [True, False]
-    assert st.drawing_link() == {"linked": True, "changed": False, "missing": "", "results_stale": False}
+    assert st.drawing_link() == {"linked": True, "changed": False, "fresh": False, "missing": "", "results_stale": False}
     st.p.zones[0].occupancy = "keep me"
     D.s.items[0].r = 1.5
     assert st.drawing_link()["changed"]

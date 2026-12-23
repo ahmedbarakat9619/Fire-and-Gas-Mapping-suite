@@ -60,7 +60,8 @@ class Philosophy:
     gas_actions: str = "Alarm, ESD/isolation, de-energise non-Ex equipment"
     toxic_actions: str = "Alarm, evacuation/shelter, ESD"
     notes: str = ""
-
+    # is toxic gas part of this study? None = not said: yes as soon as the study holds something toxic (Project.toxic_on)
+    toxic_gas: Optional[bool] = None
 
     def basis(self) -> str:
         """'alarm' or 'action': which voting the coverage targets are measured on."""
@@ -71,6 +72,20 @@ class Philosophy:
 
     def two_oo_n(self) -> bool:
         return self.target_voting().startswith("2")
+
+
+@dataclass
+class Stream:
+    """A fluid of the study with its process data (see ``streams``): the first one is the main fluid of the site."""
+    id: str = field(default_factory=_uid)
+    name: str = ""
+    fluid: str = ""  # "" = not chosen yet
+    pressure_psig: float = 0.0
+    temp_c: float = 30.0
+    flash_point_c: Optional[float] = None
+    nbp_c: Optional[float] = None
+    h2s_ppm: float = 0.0
+    tox_gas: str = "H2S"
 
 
 @dataclass
@@ -97,6 +112,9 @@ class Equipment:
     notes: str = ""
     # False = footprint only (e.g. a piping area used for hazard ranking): not a solid obstruction
     solid: bool = True
+    # process data come from this stream: "" = the main one, None = all values are its own; ``own`` = the ones typed here
+    stream: Optional[str] = None
+    own: list = field(default_factory=list)
 
 
 @dataclass
@@ -161,6 +179,7 @@ class LeakSource:
     confirmed: bool = True
     parent: str = ""      # name of the asset it belongs to
     cone: dict = field(default_factory=dict)  # Detect3D target cone {r1, r2, h} in metres; {} = the standard 1 ft2 pool fire
+    stream: str = ""      # another fluid of the study than the main one
 
 
 @dataclass
@@ -178,6 +197,7 @@ class PipeRun:
     nps: str = '12"'
     include: bool = True
     source: str = ""  # e.g. "detected", "user", elevation text used
+    stream: str = ""  # another fluid of the study than the main one
 
 
 @dataclass
@@ -198,6 +218,7 @@ class Fitting:
     rings: list = field(default_factory=list)
     blocks: bool = True
     asset: dict = field(default_factory=dict)
+    stream: str = ""
 
     def body(self) -> "Obstacle":
         """The same thing as an obstacle, for everything that works with real shapes."""
@@ -361,6 +382,7 @@ class Project:
     null_zones: list = field(default_factory=list)  # NullZone entries
     leak_sources: list = field(default_factory=list)  # LeakSource entries
     fluids: list = field(default_factory=list)  # Fluid entries (project-specific additions)
+    streams: list = field(default_factory=list)  # Stream entries: the main fluid of the study first
     cad: dict = field(default_factory=dict)  # CadSettings (source DXF, units, window, origin, rotation)
     pipe_runs: list = field(default_factory=list)  # PipeRun entries (3D model)
     fittings: list = field(default_factory=list)  # Fitting entries (3D model)
@@ -375,6 +397,16 @@ class Project:
     # ------------------------------------------------------------------ helpers
     def zone(self, zid: str) -> Optional[Zone]:
         return next((z for z in self.zones if z.id == zid), None)
+
+    def toxic_data(self) -> bool:
+        """The study holds toxic data: a toxic component, a toxic zone or a toxic gas detector."""
+        return any(e.h2s_ppm > 0 for e in self.equipment + self.streams) or any(z.hazards == "toxic" for z in self.zones) or \
+            any(d.kind == "toxic" for d in self.detectors)
+
+    def toxic_on(self) -> bool:
+        """Is toxic gas part of the study? The engineer's yes / no; when nothing was said, whether there is toxic data."""
+        t = self.philosophy.toxic_gas
+        return self.toxic_data() if t is None else bool(t)
 
     def zone_equipment(self, zid: str) -> list:
         """Equipment assigned to the zone; for a zone with none assigned (e.g. a separate gas zone over the
@@ -430,6 +462,11 @@ class Project:
         p.background = dict(d.get("background", {}))
         p.grid_res_m = float(d.get("grid_res_m", 1.0))
         p.d3d_settings = dict(d.get("d3d_settings", {}))
+        p.streams = [_from_dict(Stream, x) for x in d.get("streams", [])]
+        if "streams" not in d and p.equipment:   # an older study: nothing is added to it on its own
+            from .streams import infer
+            infer(p)
+            p.d3d_settings.setdefault("auto_piping", False)
         return p
 
     def save(self, path: str) -> None:

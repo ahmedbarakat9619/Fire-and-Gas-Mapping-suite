@@ -90,6 +90,40 @@ function gripReq(g,q,st,t){ g.req={id:g.it.id,...q}; st(t); previewOp({url:'/api
 async function gripSend(d){ const r=await runCmd('Resize','/api/asset/fit',d.grip.req); if(!r) draw(); return r}
 // the edge line of a selected pipe is a grip along its whole length: drag it outwards = larger diameter
 { const f=gripAt; gripAt=function(w){ const g=f(w); if(g) return g; const it=gripItem(); if(!it||it.lock||!(it.kind==='run'||it.kind==='pipe')||it.od<16*pxW()) return null; for(const l of legsOf(it)){ const k=Math.hypot(l.b[0]-l.a[0],l.b[1]-l.a[1]),t=[(l.b[0]-l.a[0])/k,(l.b[1]-l.a[1])/k],s=(w[0]-l.a[0])*t[0]+(w[1]-l.a[1])*t[1],v=-(w[0]-l.a[0])*t[1]+(w[1]-l.a[1])*t[0]; if(s<0||s>k||Math.abs(Math.abs(v)-it.od/2)>4.5*pxW()) continue; const sg=v<0?-1:1; return {t:'od',di:1,it,ax:[l.a[0],l.a[1],t[0],t[1]],p:[l.a[0]+t[0]*s-t[1]*sg*it.od/2,l.a[1]+t[1]*s+t[0]*sg*it.od/2],h0:it.od/2,tip:'pipe edge: drag to change the diameter · Alt = any size',cur:angCur(Math.atan2(t[1],t[0])*180/Math.PI+90)}} return null} }
+// ================================================================ ends of a pipe: one handle to lengthen and shorten, along the pipe
+// The end follows the raw cursor on the line of the pipe, so the many snap points of a drawing do not catch it; a drawn line
+// within a few pixels still does. Pulled back past a bend it eats the bend; far off the line (or with Alt) it turns the last leg.
+const realPipe=i=>i.kind==='run'||i.kind==='pipe';
+const pipeEnds=it=>{ const P=it.kind==='pipe'?[[it.x1,it.y1,it.z],[it.x2,it.y2,it.z]]:(it.path||[]), o=[]; if(it.lock||!legsOf(it).length) return o; for(const end of [0,1]){ let Q=P.map(q=>[q[0],q[1],q[2]]); if(!end) Q.reverse(); const e=Q[Q.length-1]; let k=Q.length-1; while(k>0&&Math.hypot(Q[k-1][0]-e[0],Q[k-1][1]-e[1])<1e-6) k--; if(!k) continue; const a=Q[k-1],l=Math.hypot(e[0]-a[0],e[1]-a[1]); o.push({end,Q,k,e,l,u:[(e[0]-a[0])/l,(e[1]-a[1])/l]})} return o};
+function endPath(E,w,free){ const {Q,k,e,u,l}=E, px=pxW(), a=Q[k-1], tail=Q.slice(k), put=(n,x,y)=>[...Q.slice(0,n).map(q=>q.slice()),...tail.map(q=>[r4(x),r4(y),q[2]])];
+  const s=(w[0]-a[0])*u[0]+(w[1]-a[1])*u[1], v=Math.abs(-(w[0]-a[0])*u[1]+(w[1]-a[1])*u[0]);
+  if(free) return {P:put(k,w[0],w[1]),free:1};
+  let best=null; for(let i=1;i<k;i++){ const [d,f]=segD(w[0],w[1],Q[i-1],Q[i]); if(!best||d<=best[0]) best=[d,f,i]}   // the legs before the last one
+  if(best&&best[0]<Math.max(40*px,(E.od||0)*.75)&&(s<0?true:best[0]<v-4*px)){ const [,f,i]=best, b=Q[i-1], L=Math.hypot(Q[i][0]-b[0],Q[i][1]-b[1])||1, t=Math.max(Math.hypot(f[0]-b[0],f[1]-b[1]),Math.min(L,2*px))/L, z=tail.length>1?tail[0][2]:b[2]+t*(Q[i][2]-b[2]); const R=[...Q.slice(0,i).map(q=>q.slice()),[r4(b[0]+t*(Q[i][0]-b[0])),r4(b[1]+t*(Q[i][1]-b[1])),r4(z)]]; if(tail.length>1) for(const q of tail.slice(1)) R.push([R[R.length-1][0],R[R.length-1][1],q[2]]); return {P:R}}
+  if(s>0&&v>Math.max(45*px,Math.tan(25*Math.PI/180)*s)) return {P:put(k,w[0],w[1]),free:1};
+  let t=s; const q=AIM&&AIM.snap; if(q){ const d=(q.x-a[0])*u[0]+(q.y-a[1])*u[1]; if(Math.abs(d-s)<7*px&&!(Math.abs(d-l)<4*px&&Math.abs(s-l)>2*px)) t=d}
+  t=Math.max(t,Math.min(l,2*px)); const R=put(k,a[0]+u[0]*t,a[1]+u[1]*t); if(Math.abs(tail[0][2]-a[2])>1e-6&&tail.length===1) R[k][2]=r4(a[2]+(tail[0][2]-a[2])*t/l); return {P:R}}
+const planLen=P=>{ let n=0; for(let i=1;i<P.length;i++) n+=Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1],(P[i][2]||0)-(P[i-1][2]||0)); return n};
+function endPut(it,E,R){ const P=E.end?R.P:R.P.slice().reverse(); if(it.kind==='pipe'){ const a=P[0],b=P[P.length-1]; it.x1=a[0];it.y1=a[1];it.x2=b[0];it.y2=b[1]} else it.path=P; it.fp=fpOf(it)}
+{ const og=gripsOf; gripsOf=function(it){ const g=og(it); if(it.kind!=='run'&&it.kind!=='pipe') return g; const H=pipeEnds(it); if(!H.length) return g;
+   const out=g.filter(q=>!(q.t==='e1'||q.t==='e2'||q.t==='pv'&&it.path&&H.some(E=>Math.hypot(it.path[q.i][0]-E.e[0],it.path[q.i][1]-E.e[1])<1e-6)));
+   for(const E of H){ E.od=it.od; out.push({t:'pend',E,end:E.end,z:E.e[2],i:E.end?(it.path||[0,0]).length-1:0,p:[E.e[0],E.e[1]],tip:'end of the pipe: drag to make it shorter or longer · Alt = any direction',cur:angCur(Math.atan2(E.u[1],E.u[0])*180/Math.PI)})} return out};
+  const oa=applyGrip; applyGrip=function(g,c,straight,alt){ const it=g.it, w=mouse||c;
+   if(g.t==='pext'&&!g.add){ const s=(w[0]-g.b0[0])*g.u[0]+(w[1]-g.b0[1])*g.u[1], v=Math.abs(-(w[0]-g.b0[0])*g.u[1]+(w[1]-g.b0[1])*g.u[0]); g.E=g.E||pipeEnds(it).find(E=>E.end===g.end); if(g.E&&!alt&&!(s>0&&v>Math.max(12*pxW(),Math.tan(12*Math.PI/180)*s))){ g.E.od=it.od; if(!g.wo) g.wo=[g.p[0]-g.b0[0],g.p[1]-g.b0[1]]; return endMove(g,it,[w[0]-g.wo[0],w[1]-g.wo[1]],false)} if(g.moved) endPut(it,g.E,{P:g.E.Q.map(q=>q.slice())})}
+   if(g.t==='pend') return endMove(g,it,alt?[c[0],c[1]]:w,alt); return oa(g,c,straight,alt)};
+  const endMove=(g,it,w,free)=>{ const R=endPath(g.E,w,free), n=planLen(R.P), d=n-planLen(g.E.Q); g.moved=1; endPut(it,g.E,R); g.lbl=`${n.toFixed(3)} m (${d<0?'−':'+'}${Math.abs(d).toFixed(3)})`; $('status').textContent=g.lbl} }
+// a pipe picked together with its valves and flanges still shows the grips of the pipe
+{ const f=gripItem; gripItem=function(){ if(sel.size<2||!S) return f(); const L=S.items.filter(i=>sel.has(i.id)), P=L.filter(realPipe); return P.length===1&&!P[0].candidate&&L.every(i=>i===P[0]||i.cls==='valve'||i.kind==='asset'&&FIT_CAT.includes((LT(i.asset)||{}).category))?P[0]:null} }
+{ const f=gripsOf; gripsOf=function(it){ const g=f(it); return sel.size>1&&sel.has(it.id)?g.filter(q=>q.t!=='cm'&&q.t!=='rot'):g} }
+// the whole cut edge at the end of a pipe is the handle, not only the square in its middle
+{ const f=gripAt; gripAt=function(w){ const it=gripItem(), g=f(w); if(!it||!realPipe(it)||it.lock||g&&g.t!=='od'&&g.t!=='pmid') return g; const h=it.od/2, px=pxW(); if(h<8*px) return g; for(const q of gripsOf(it)) if(q.t==='pend'){ const u=q.E.u,s=(w[0]-q.p[0])*u[0]+(w[1]-q.p[1])*u[1],v=Math.abs(-(w[0]-q.p[0])*u[1]+(w[1]-q.p[1])*u[0]); if(Math.abs(s)<7*px&&v<h+4*px){ q.it=it; q.off=1; return q} } return g} }
+// right after a pick the ends can be pulled without leaving the pick tool
+const QUICK=['pick','tpipe','pipe2e'], quickEnd=w=>{ if(!QUICK.includes(mode)||!S||!S.open||pipeP1) return null; const g=gripAt(w); return g&&(g.t==='pend'||g.t==='pext')?g:null};
+cv.addEventListener('pointerdown',e=>{ if(e.button!==0||drag||!QUICK.includes(mode)) return; const w=ptXY(e), g=quickEnd(w); if(g){ drag={x:e.clientX,y:e.clientY,w,shift:e.shiftKey,alt:e.altKey,button:0,grip:g,snap0:plain()}; ghostOff()} });
+cv.addEventListener('pointerup',()=>{ if(drag&&drag.grip&&drag.moved&&QUICK.includes(mode)) justDragged=true},true);
+cv.addEventListener('pointermove',e=>{ if(!drag&&QUICK.includes(mode)&&!e.buttons){ const g=quickEnd(ptXY(e)); if(g){ cv.style.cursor=g.cur||'move'; $('status').textContent=g.tip||''; ghostOff()} else if(cv.style.cursor!=='crosshair') cv.style.cursor='crosshair'} });
+{ const f=toolHover; toolHover=function(w,c){ f(w,c); if(mode==='pipe2e'&&!drag) pipe2eHover(w)} }
+{ const f=paintCad; paintCad=function(cur){ f(cur); paintP2e(cur)} }
 // the value next to the cursor while a grip is dragged
 { const f=paintCad; paintCad=function(cur){ f(cur); if(drag&&drag.grip&&drag.moved&&drag.grip.lbl&&mouse&&!(GMSG&&drag.grip.req)) tag(drag.grip.lbl,sx(mouse[0])+16*DPR(),sy(mouse[1])-16*DPR(),'#0284c7')} }
 
