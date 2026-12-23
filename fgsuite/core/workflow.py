@@ -212,8 +212,13 @@ def _d3d(p: Project, add, ranks, stale, cov=None):
         if c["verdict"] == "FAIL":
             add("todo", f"{z.name} / {HAZARD_EN[h]}: Detect3D gives {c['achieved']:.0%} of {c['target']:.0%} - improve the layout and run it again",
                 f"{z.name} / {HAZARD_AR[h]}: ‏Detect3D طلّع {c['achieved']:.0%} من {c['target']:.0%} — حسّن التوزيع وشغّله تاني", "import")
-            w, own = c.get("whole"), c.get("suite")
-            if w is not None and own is not None and own - w > .05 and abs(c["achieved"] - w) < abs(c["achieved"] - own):
+            w, own, his = c.get("whole"), c.get("suite"), c.get("hand")
+            if his is not None and own is not None and own - his > .05 and abs(c["achieved"] - his) < min(abs(c["achieved"] - own), abs(c["achieved"] - w) if w is not None else 9):
+                add("warn", f"{z.name} / {HAZARD_EN[h]}: crowded zone - the null-zones of the hand-over leave ground in that is not graded (the suite gives {his:.0%} for that "
+                    f"volume, {own:.0%} round the equipment). Map it as smaller zones before adding detectors",
+                    f"{z.name} / {HAZARD_AR[h]}: منطقة زحمة، والـ Null-zones بتاعة التسليم سايبة مساحة مش مطلوبة (البرنامج بيطلّع لنفس الحجم {his:.0%}، وحوالين المعدات {own:.0%}). "
+                    "قسّمها مناطق أصغر قبل ما تزوّد كواشف", "handover")
+            elif w is not None and own is not None and own - w > .05 and abs(c["achieved"] - w) < abs(c["achieved"] - own):
                 add("warn", f"{z.name} / {HAZARD_EN[h]}: Detect3D seems to have graded the whole zone box (the suite gives {w:.0%} for it, {own:.0%} round the equipment). "
                     "Add the null-zones 'outside' of the hand-over workbook and run it again",
                     f"{z.name} / {HAZARD_AR[h]}: شكل Detect3D حسب صندوق المنطقة كله (البرنامج بيطلّع له {w:.0%}، وحوالين المعدات {own:.0%}). "

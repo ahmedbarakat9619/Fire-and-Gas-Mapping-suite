@@ -545,7 +545,14 @@ def survey(s, items, runs, texts, g=None) -> list:
     pick = lambda v: [q for q, k in zip(v, m) if k]  # noqa: E731
     lines = idx.polylines(skip, st.window, st.transform())
     more = drawn_groups(lines, pick(idx.layers), pick(idx.blocks), pick(idx.handles), [q.box for q in shapes if (q.box[2] - q.box[0]) * (q.box[3] - q.box[1]) > .05], runs, texts)
+    tags = [(read_tag(t[0])[0], t[1], t[2]) for t in texts]
+    tags = [t for t in tags if t[0]]
+    own = lambda b: {t[0] for t in tags if box_dist(t[1], t[2], b) <= .3}  # noqa: E731
     for q in more:
+        # lines that join items with tags of their own (a pipe between two pumps) are no equipment round them
+        named = [own(o.box) for o in shapes if o.item is not None and o.item.include and _over(o.box, q.box) > .8]
+        if len(set().union(*named)) > 1 and sum(1 for n in named if n) > 1:
+            continue
         q.role, q.item = role(q.layer) if q.layer else "auto", None
         # outlines that are only details of it (the base plate of an arm, the motor of a pump)
         for o in shapes:
@@ -561,6 +568,9 @@ def survey(s, items, runs, texts, g=None) -> list:
         q.on_pipe = q.round and on_pipe(x, y, (q.box[2] - q.box[0]) / 2, runs)
         v = judge(q)
         it = q.item
+        if it is not None and it.note.startswith("check: several tags"):      # one package or an area: the engineer says which
+            v.conf = min(v.conf, SURE - .01)
+            v.why.append(it.note.split(" - ")[0][len("check: "):])
         if it is None:
             if v.conf < ASK:
                 continue

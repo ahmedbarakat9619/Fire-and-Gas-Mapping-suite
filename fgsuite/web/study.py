@@ -947,16 +947,20 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             st.autosave()
             return st.state(with_refs=True)
         if path == "/study/save":
-            fp = (d.get("path") or "").strip().strip('"') or st.path
+            fp, asked = (d.get("path") or "").strip().strip('"') or st.path, False
             if not fp or d.get("as"):
                 fp = native.save_file("Save study as", [("F&G study", "*.fgs")],
                                       st.path or os.path.join(st.workdir, _safe(p.info.name) + ".fgs"), "fgs")
                 if fp is None:
                     fp = os.path.join(st.workdir, _safe(p.info.name) + ".fgs")
+                else:
+                    asked = True                      # the dialog of the system asks before it replaces a file
                 if not fp:
                     return {"cancelled": True}
             if not fp.lower().endswith((".fgs", ".json")):
                 fp += ".fgs"
+            if os.path.exists(fp) and not asked and not d.get("overwrite") and (not st.path or os.path.abspath(fp) != os.path.abspath(st.path)):
+                return {"exists": fp}
             os.makedirs(os.path.dirname(os.path.abspath(fp)), exist_ok=True)
             plan = getattr(drawing_state, "s", None)
             if plan is not None and not p.d3d_settings.get("drawing") and not p.cad:      # a plan that was only drawn over
@@ -1026,6 +1030,16 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             if d.get("open"):
                 native.open_path(f)
             return {"file": f}
+        if path == "/study/d3d/volume":        # what Detect3D should give with the null-zones of the hand-over, for the crowded zones
+            from ..core.coverage import LEFT, handed_over, outside_boxes
+            cov, sig = st.coverage_all(), st._cov_sig()
+            for z in p.zones:
+                crowded = z.graded_mode != "zone" and outside_boxes(p, z)[1] > LEFT
+                own = {h: v for h, _o, v in handed_over(p, z, sig)} if crowded else {}
+                for h in ("fire", "gas", "toxic"):
+                    if f"{z.id}|{h}" in cov:
+                        cov[f"{z.id}|{h}"]["hand"] = _r(own[h]) if h in own else None
+            return {"derived": st.derived()}
         if path == "/study/d3d/headers":
             return {"det": D3.headers(p, D3.DET_FIELDS), "cov": D3.headers(p, D3.COV_FIELDS)}
         if path == "/study/d3d/scan":

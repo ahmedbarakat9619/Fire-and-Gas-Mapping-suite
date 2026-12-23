@@ -491,7 +491,7 @@ def _say(e: Exception) -> dict:
     if isinstance(e, FileNotFoundError) and e.filename:
         return {"error": f"The file was not found: {e.filename}", "error_ar": f"الملف مش موجود: {e.filename}"}
     if isinstance(e, (ValueError, RuntimeError)) and str(e):
-        return {"error": str(e)}
+        return {"error": str(e), **({"error_ar": e.ar} if hasattr(e, "ar") else {})}
     k = f"{type(e).__name__}: {e}"[:140]
     return {"error": f"This step could not be finished; nothing was changed. Save the study and send this line to support: {k}",
             "error_ar": f"الخطوة دي ما كملتش ومفيش حاجة اتغيرت. احفظ الدراسة وابعت السطر ده للدعم: {k}"}

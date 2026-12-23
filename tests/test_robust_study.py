@@ -30,6 +30,11 @@ def vessel(tag, zone_id, x, y=5.0, fluid="Natural gas", psig=900.0, **kw):
     return Equipment(tag=tag, zone_id=zone_id, x=x, y=y, fluid=fluid, pressure_psig=psig, **d)
 
 
+def inner(b, e=1e-4):
+    """A box as a null-zone; a grid point exactly on its edge still belongs to the equipment beside it."""
+    return {**{k: v + e for k, v in zip(("x0", "y0", "z0"), b[:3])}, **{k: v - e for k, v in zip(("x1", "y1", "z1"), b[3:])}}
+
+
 # ------------------------------------------------------------------ ranking
 def test_adding_equipment_never_lowers_a_grade():
     gas, fire = Zone(name="Gas", hazards="gas", x1=20, y1=20), Zone(name="Fire", hazards="fire", x1=40, y1=20)
@@ -45,7 +50,7 @@ def test_adding_equipment_never_lowers_a_grade():
 
 
 def test_items_of_a_zone_for_the_same_hazard_stay_there():
-    a, b = Zone(name="A", hazards="gas", x1=20, y1=20), Zone(name="B", hazards="gas", x1=40, y1=20)
+    a, b = Zone(name="A", hazards="gas", x1=20, y1=20), Zone(name="B", hazards="gas", x0=20, x1=40, y1=20)
     p = Project(zones=[a, b], equipment=[vessel("V-1", a.id, 5), vessel("V-2", b.id, 30)])
     assert [e.tag for e in p.zone_equipment(b.id)] == ["V-2"]
 
@@ -128,7 +133,7 @@ def test_the_null_zones_of_the_handover_give_the_volume_of_the_study(tmp_path, k
         g = build_grid(s.p, z)
         q = copy.deepcopy(s.p)
         q.zone(z.id).graded_mode = "zone"
-        q.null_zones += [NullZone(name="o", parent_id=z.id, x0=b[0], y0=b[1], z0=b[2], x1=b[3], y1=b[4], z1=b[5]) for b in boxes]
+        q.null_zones += [NullZone(name="o", parent_id=z.id, **inner(b)) for b in boxes]
         g2 = build_grid(q, q.zone(z.id))
         assert abs(int(g2.graded.sum()) - int(g.graded.sum())) < .12 * g.graded.sum()
         h = z.hazards
@@ -246,3 +251,102 @@ def test_the_toxic_zone_of_a_drawing_is_where_people_are(tmp_path):
     zones_round(p, ProcessData(fluid="Natural gas", h2s_ppm=20000))
     t = next(z for z in p.zones if z.hazards == "toxic")
     assert (t.floor_z, t.ceiling_z) == (0, 2.5)
+
+
+# ------------------------------------------------------------------ second round
+def test_zones_over_the_same_ground_share_the_equipment():
+    low, roof = Zone(name="low", hazards="gas", x1=20, y1=20, ceiling_z=4), Zone(name="roof", hazards="gas", x1=20, y1=20, floor_z=4, ceiling_z=8)
+    p = Project(zones=[low, roof], equipment=[vessel("K-1", low.id, 8)])
+    a = {z.name: rank_zone(p, z)["gas"].grade for z in p.zones}
+    assert a["low"] == a["roof"] != "N/A" and build_grid(p, roof).graded.any()
+    near = Zone(name="near", hazards="gas", x0=6, x1=14, y1=20)
+    p.zones[1:] = [near]
+    assert rank_zone(p, near)["gas"].governing_tag == "K-1"
+    # decks with equipment of their own stay apart
+    deck = Zone(name="deck", hazards="gas", x1=20, y1=20, floor_z=10, ceiling_z=14)
+    p.zones[1:] = [deck]
+    p.equipment.append(vessel("V-9", deck.id, 3, elevation=10))
+    assert [e.tag for e in p.zone_equipment(deck.id)] == ["V-9"] and [e.tag for e in p.zone_equipment(low.id)] == ["K-1"]
+
+
+def test_the_handover_of_a_crowded_zone_says_what_to_expect(tmp_path):
+    import time
+    r = np.random.default_rng(3)
+    z = Zone(name="Crowd", hazards="gas", x1=60, y1=40, ceiling_z=8)
+    p = Project(zones=[z], equipment=[vessel(f"V-{i}", z.id, float(r.uniform(1, 55)), float(r.uniform(1, 35))) for i in range(30)])
+    p.detectors = [Detector(tag=f"GD-{i}", kind="point_gas", zone_id=z.id, x=float(r.uniform(1, 59)), y=float(r.uniform(1, 39)), z=1.5) for i in range(40)]
+    t = time.time()
+    rows = items(p)
+    assert time.time() - t < 8
+    boxes, rest = outside_boxes(p, z)
+    note = next(q for q in rows if q[1] == "Check")
+    assert rest > .02 and "smaller zones" in note[-1]
+    g = build_grid(p, z)
+    cut = np.zeros(len(g.pts), bool)
+    for b in boxes:
+        cut |= ((g.pts >= b[:3]) & (g.pts <= b[3:])).all(axis=1)
+    assert not (cut & g.graded).any()                                         # nothing that is graded is cut away
+    q = copy.deepcopy(p)
+    q.zones[0].graded_mode = "zone"
+    q.null_zones += [NullZone(name="o", parent_id=z.id, **inner(b)) for b in boxes]
+    assert f"{compute(q, q.zones[0], 'gas').cov_2oon:.1%}" in note[-1]
+
+
+def test_a_save_that_fails_keeps_the_last_good_study(tmp_path):
+    f = tmp_path / "a.fgs"
+    p = Project(zones=[Zone(name="A")])
+    p.save(str(f))
+    good = f.read_bytes()
+    p.zones[0].name = "\ud800"
+    with pytest.raises(UnicodeError):
+        p.save(str(f))
+    assert f.read_bytes() == good and [q.name for q in tmp_path.iterdir()] == ["a.fgs"]
+    f.write_bytes(good[:len(good) // 2])
+    with pytest.raises(ValueError, match="damaged"):
+        Project.load(str(f))
+
+
+def test_save_does_not_replace_another_study_without_asking(tmp_path):
+    from fgsuite.web.study import handle
+    s = Study(str(tmp_path))
+    s.p.info.name = "One"
+    first = handle(s, None, "POST", "/study/save", {"path": str(tmp_path / "One.fgs")})
+    assert first["saved"] and handle(s, None, "POST", "/study/save", {}).get("saved")
+    t = Study(str(tmp_path))
+    assert "exists" in handle(t, None, "POST", "/study/save", {"path": first["saved"]})
+    assert handle(t, None, "POST", "/study/save", {"path": first["saved"], "overwrite": True})["saved"]
+
+
+def shapes_dxf(path, rects=(), circles=(), texts=(), lines=()):
+    doc = ezdxf.new("R2010")
+    doc.header["$INSUNITS"] = 6
+    m = doc.modelspace()
+    for x, y, w, h in rects:
+        m.add_lwpolyline([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], close=True, dxfattribs={"layer": "EQUIPMENT"})
+    for x, y, r in circles:
+        m.add_circle((x, y), r, dxfattribs={"layer": "EQUIPMENT"})
+    for t, x, y in texts:
+        m.add_text(t, height=.4, dxfattribs={"layer": "TEXT", "insert": (x, y)})
+    for a, b in lines:
+        m.add_line(a, b, dxfattribs={"layer": "PIPING"})
+    doc.saveas(path)
+    return str(path)
+
+
+def test_two_pumps_joined_by_a_pipe_stay_two_pumps(tmp_path):
+    f = shapes_dxf(tmp_path / "p.dxf", [(0, 0, 2.4, 1), (6, 0, 2.4, 1)], texts=[("P-101A", .3, .3), ("P-101B", 6.3, .3)],
+                   lines=[((2.4, .4), (6, .4)), ((2.4, .6), (6, .6))])
+    assert read(f)[1] == ["P-101A", "P-101B"]
+
+
+def test_a_bank_of_coolers_and_a_package_do_not_vanish(tmp_path):
+    f = shapes_dxf(tmp_path / "c.dxf", [(0, 0, 20, 8)], texts=[("E-401A", 2, 4), ("E-401B", 9, 4), ("E-401C", 16, 4)])
+    assert len(read(f)[1]) == 1
+    s, got = read(shapes_dxf(tmp_path / "k.dxf", [(0, 0, 14, 5)], texts=[("K-201", 2, 2), ("E-201", 11, 2)]))
+    assert not got and [i for i in s.items if not i.include and "check" in i.note]
+
+
+def test_the_tank_is_the_item_and_not_its_dike(tmp_path):
+    s, got = read(shapes_dxf(tmp_path / "t.dxf", [(0, 0, 30, 30)], [(15, 15, 8)], [("T-501", 14, 15)]))
+    t = next(i for i in s.items if i.name == "T-501")
+    assert got == ["T-501"] and t.kind == "vcyl"

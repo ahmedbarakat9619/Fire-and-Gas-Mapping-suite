@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 from typing import Optional
@@ -411,16 +412,19 @@ class Project:
         return self.toxic_data() if t is None else bool(t)
 
     def zone_equipment(self, zid: str, hazard: str = "") -> list:
-        """Equipment assigned to the zone, and the equipment that stands in its footprint and whose own zone does not map this
-        hazard (a separate gas zone over the same plot as the fire zone). Without ``hazard``: for any hazard of the zone."""
+        """Equipment assigned to the zone, and all other equipment in its footprint: zones over the same ground share it. Only
+        between decks it stays apart: where a zone has equipment at its own level, what stands wholly above or below it counts
+        only when no other zone maps it for this hazard. Without ``hazard``: for any hazard of the zone."""
         z = self.zone(zid)
         if not z:
             return [e for e in self.equipment if e.zone_id == zid]
         want = [hazard] if hazard else [h for h in ("fire", "gas", "toxic") if z.covers(h)]
-        left = {q.id for q in self.zones if any(not q.covers(h) for h in want)}      # zones that leave one of them to this zone
-        known = {q.id for q in self.zones}
-        return [e for e in self.equipment if e.zone_id == zid or (e.zone_id not in known or e.zone_id in left) and
+        mapped = {q.id for q in self.zones if all(q.covers(h) for h in want)}       # zones that map all of it themselves
+        here = [e for e in self.equipment if e.zone_id == zid or
                 z.x0 <= e.x + e.length / 2 <= z.x1 and z.y0 <= e.y + e.width / 2 <= z.y1]
+        deck = any(z.floor_z - .5 <= e.elevation < z.ceiling_z for e in here)
+        return [e for e in here if not deck or e.zone_id == zid or e.zone_id not in mapped or
+                e.elevation < z.ceiling_z and e.elevation + e.height > z.floor_z]
 
     def zone_leak_sources(self, zid: str) -> list:
         z = self.zone(zid)
@@ -476,11 +480,31 @@ class Project:
         return p
 
     def save(self, path: str) -> None:
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"format": "fgsuite-project", "version": 1, **self.to_dict()},
-                      fh, ensure_ascii=False, indent=2)
+        """Written beside the old file first: when something goes wrong half way, the study on disk is still the last good one."""
+        data = json.dumps({"format": "fgsuite-project", "version": 1, **self.to_dict()}, ensure_ascii=False, indent=2).encode("utf-8")
+        tmp = f"{path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
 
     @classmethod
     def load(cls, path: str) -> "Project":
-        with open(path, "r", encoding="utf-8") as fh:
-            return cls.from_dict(json.load(fh))
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        try:
+            d = json.loads(raw.decode("utf-8-sig"))
+            if not isinstance(d, dict):
+                raise ValueError("no study in it")
+            return cls.from_dict(d)
+        except (ValueError, TypeError, AttributeError, KeyError) as e:
+            n = os.path.basename(path)
+            err = ValueError(f"{n} is damaged or is not an F&G study, so it was not opened. The study that is open stays as it is; the last "
+                             "automatic copy is _autosave.fgs in the work folder.")
+            err.ar = f"{n} تالف أو مش ملف دراسة، فما اتفتحش. الدراسة المفتوحة زي ما هي، وآخر نسخة تلقائية اسمها _autosave.fgs في فولدر الشغل."
+            raise err from e

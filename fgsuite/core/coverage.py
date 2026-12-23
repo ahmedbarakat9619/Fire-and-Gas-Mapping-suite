@@ -64,6 +64,15 @@ class CoverageResult:
         m = self.grid.free
         return None if m is None or not m.any() else float((self.counts[m] >= k).mean())
 
+    def left_by(self, boxes: list, k: int) -> float | None:
+        """The same share when ``boxes`` are cut out of the zone box as null-zones."""
+        if self.grid.free is None:
+            return None
+        m, P = self.grid.free.copy(), self.grid.pts
+        for b in boxes:
+            m &= ~((P > np.array(b[:3]) + 1e-6) & (P < np.array(b[3:]) - 1e-6)).all(axis=1)      # a point on the edge belongs to the item
+        return float((self.counts[m] >= k).mean()) if m.any() else None
+
     def slice_counts(self, level: int) -> np.ndarray:
         nz, ny, nx = self.grid.shape
         c = self.counts.reshape(nz, ny, nx)[level].astype(float)
@@ -104,6 +113,8 @@ def build_grid(project: Project, zone: Zone, res: float | None = None, solids: S
                       (pts[:, 1] >= e.y - buf) & (pts[:, 1] <= e.y + e.width + buf) &
                       (pts[:, 2] >= e.elevation - buf) & (pts[:, 2] <= e.elevation + e.height + buf))
             graded |= inside
+        if not graded.any():                          # the equipment stands wholly above or below: the zone itself is the volume
+            graded[:] = True
     else:
         graded = np.ones(len(pts), bool)
     free = np.ones(len(pts), bool)
@@ -126,52 +137,92 @@ def equipment_boxes(project: Project, zone: Zone) -> list:
     return out
 
 
+BOXES: dict = {}
+LEFT = .02                                            # share of the zone box that may stay in without a word
+
+
 def outside_boxes(project: Project, zone: Zone, most: int = 20) -> tuple[list, float]:
-    """The part of the zone box that is not graded, as boxes (biggest first), and the share of the zone box that is left over
-    after ``most`` of them. Programs that grade the whole box of a zone need them as null-zones to grade the same volume."""
-    from .cad_study import _clusters
+    """The part of the zone box that is not graded, as boxes (biggest first), and the share of the zone box that is still in
+    after ``most`` of them although it is not graded. Programs that grade the whole box of a zone need them as null-zones to
+    grade the same volume. Nothing that is graded is ever cut away."""
     E = equipment_boxes(project, zone)
     if not E:
         return [], 0.0
-    if len(E) > 24:                                   # crowded: the hull of what touches
-        zs = (min(b[2] for b in E), max(b[5] for b in E))
-        E = [(q[0], q[1], zs[0], q[2], q[3], zs[1]) for q in _clusters([(b[0], b[1], b[3], b[4]) for b in E], 0.0)]
-    E, box = np.array(E), np.array([zone.x0, zone.y0, zone.floor_z, zone.x1, zone.y1, zone.ceiling_z], float)
-    C = [np.unique(np.round(np.concatenate([E[:, k], E[:, k + 3], box[[k, k + 3]]]), 3)) for k in range(3)]
-    mid = [(c[1:] + c[:-1]) / 2 for c in C]
-    M = np.ones([len(m) for m in mid], bool)
-    for b in E:
-        M[np.ix_(*[(m > b[k]) & (m < b[k + 3]) for k, m in enumerate(mid)])] = False
-    dx, dy, dz = (np.diff(c) for c in C)
-    vol = lambda m: float(np.einsum("ijk,i,j,k", m.astype(float), dx, dy, dz))  # noqa: E731
+    key = (tuple(sorted(E)), zone.x0, zone.y0, zone.floor_z, zone.x1, zone.y1, zone.ceiling_z, most)
+    if key not in BOXES:
+        while len(BOXES) > 200:
+            BOXES.pop(next(iter(BOXES)))
+        BOXES[key] = _outside(np.array(sorted(E)), np.array(key[1:7], float), most)
+    boxes, rest = BOXES[key]
+    return list(boxes), rest
+
+
+def handed_over(project: Project, zone: Zone, sig: str = "") -> list:
+    """[(hazard, coverage of the study, coverage of the volume that the null-zones of the hand-over leave)] of the hazards with
+    detectors: what another program gives that has the same detectors and these null-zones."""
+    from .ranking import rank_zone
+    boxes, _rest = outside_boxes(project, zone)
+    k, out = 2 if project.philosophy.two_oo_n() else 1, []
+    for h, r in rank_zone(project, zone).items():
+        if r.grade != "N/A" and zone_detectors_for(project, zone, h):
+            cr = result(project, zone, h, sig)
+            v = cr.left_by(boxes, k)
+            if cr.n_points and v is not None:
+                out.append((h, achieved(project, cr), v))
+    return out
+
+
+def _outside(E, box, most, cuts=26):
+    def empty(C):
+        """Cells of the raster C that no item reaches."""
+        M = np.ones([len(c) - 1 for c in C], bool)
+        for b in E:
+            M[np.ix_(*[(c[1:] > b[k] + 1e-3) & (c[:-1] < b[k + 3] - 1e-3) for k, c in enumerate(C)])] = False
+        return M
+    full = [np.unique(np.concatenate([E[:, k], E[:, k + 3], box[[k, k + 3]]])) for k in range(3)]
+    C = []
+    for k, c in enumerate(full):                      # crowded: only the cuts that matter most, the others are too close to each other
+        c, step = np.unique(np.round(c, 3)), 0.0
+        while len(c) > cuts:
+            step += .1
+            keep = [c[0]]
+            for v in c[1:-1]:
+                if v - keep[-1] >= step and c[-1] - v >= step:
+                    keep.append(v)
+            if len(keep) + 1 <= cuts:
+                c = np.array([*keep, c[-1]])
+        C.append(c)
+    M, (dx, dy, dz) = empty(C), (np.diff(c) for c in C)
     tot, out = float(np.prod(box[3:] - box[:3])), []
-    while len(out) < most and vol(M) > .005 * tot:
-        best = (0.0, None)
+    while len(out) < most:
+        best = (.0005 * tot, None)
         for k0 in range(len(dz)):
-            zm = np.ones(M.shape[:2], bool)
-            for k1 in range(k0, len(dz)):
-                zm = zm & M[:, :, k1]
-                h = C[2][k1 + 1] - C[2][k0]
-                if not zm.any() or h * float(np.einsum("ij,i,j", zm.astype(float), dx, dy)) <= best[0]:
+            Z = np.logical_and.accumulate(M[:, :, k0:], axis=2)
+            hz = C[2][k0 + 1:] - C[2][k0]
+            if (np.einsum("ijk,i,j->k", Z.astype(float), dx, dy) * hz).max() <= best[0]:
+                continue
+            for j0 in range(len(dy)):
+                Y = np.logical_and.accumulate(Z[:, j0:], axis=1)
+                if not Y[:, 0].any():
                     continue
-                for j0 in range(len(dy)):
-                    col = np.ones(len(dx), bool)
-                    for j1 in range(j0, len(dy)):
-                        col = col & zm[:, j1]
-                        if not col.any():
-                            break
-                        edge = np.flatnonzero(np.diff(np.concatenate([[False], col, [False]]).astype(int)))
-                        run = C[0][edge[1::2]] - C[0][edge[::2]]
-                        i = int(run.argmax())
-                        v = float(run[i]) * (C[1][j1 + 1] - C[1][j0]) * h
-                        if v > best[0]:
-                            best = (v, (edge[2 * i], edge[2 * i + 1], j0, j1 + 1, k0, k1 + 1))
+                w = np.where(Y, dx[:, None, None], 0.0).cumsum(axis=0)
+                run = w - np.maximum.accumulate(np.where(Y, 0.0, w), axis=0)
+                v = run * (C[1][j0 + 1:] - C[1][j0])[None, :, None] * hz[None, None, :]
+                q = int(v.argmax())
+                if v.flat[q] > best[0]:
+                    i, j, k = np.unravel_index(q, v.shape)
+                    i0 = int(np.flatnonzero(~Y[:i + 1, j, k])[-1]) + 1 if not Y[:i + 1, j, k].all() else 0
+                    best = (float(v.flat[q]), (i0, int(i) + 1, j0, j0 + int(j) + 1, k0, k0 + int(k) + 1))
         if best[1] is None:
             break
         i0, i1, j0, j1, k0, k1 = best[1]
         M[i0:i1, j0:j1, k0:k1] = False
-        out.append(tuple(round(float(v), 2) for v in (C[0][i0], C[1][j0], C[2][k0], C[0][i1], C[1][j1], C[2][k1])))
-    return out, vol(M) / max(tot, 1e-9)
+        out.append((*(float(np.ceil(v * 100 - 1e-6) / 100) for v in (C[0][i0], C[1][j0], C[2][k0])),      # to the cm, never into what is graded
+                    *(float(np.floor(v * 100 + 1e-6) / 100) for v in (C[0][i1], C[1][j1], C[2][k1]))))
+    F = empty(full)                                   # what stays in, measured on the true volume
+    for b in out:
+        F[np.ix_(*[((c[1:] + c[:-1]) / 2 > b[k]) & ((c[1:] + c[:-1]) / 2 < b[k + 3]) for k, c in enumerate(full)])] = False
+    return tuple(out), float(np.einsum("ijk,i,j,k", F.astype(float), *(np.diff(c) for c in full))) / max(tot, 1e-9)
 
 
 def flame_sees(det: Detector, pts: np.ndarray, range_factor: float, solids: Solids) -> np.ndarray:
@@ -357,7 +408,8 @@ def result(project: Project, zone: Zone, hazard: str, sig: str = "") -> Coverage
     key = (sig or signature(project), zone.id, hazard)
     r = KEPT.pop(key, None) or compute(project, zone, hazard)
     KEPT[key] = r                                     # the last one used stays longest
-    while len(KEPT) > 12:
+    size = lambda q: len(q.counts) * 30               # bytes of the points and the counts  # noqa: E731
+    while len(KEPT) > 12 and (len(KEPT) > 3 * len(project.zones) + 6 or sum(map(size, KEPT.values())) > 3e8):
         KEPT.pop(next(iter(KEPT)), None)
     return r
 

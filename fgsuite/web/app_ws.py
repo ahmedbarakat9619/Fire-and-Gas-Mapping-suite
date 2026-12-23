@@ -39,7 +39,7 @@ function refreshDerived(){ const x=WSX[WS]; if(x&&x.built){ x.derived?x.derived(
 function invalidate(){ for(const k in WSX) WSX[k].built=null}
 // coverage of every zone (tiles, checks): calculated in the background when the model has settled
 let COVT=null, COVING=false, COVMS=0;
-function needCov(){ clearTimeout(COVT); if(!P||D.coverage||!P.zones.length||WS==='draw'||COVMS>4000&&!['home','layout','report'].includes(WS)) return;
+function needCov(){ clearTimeout(COVT); if(!P||D.coverage||!P.zones.length||WS==='draw'||COVMS>4000&&!['home','layout','report','d3d'].includes(WS)) return;
   COVT=setTimeout(async()=>{ if(COVING) return needCov(); COVING=true; const t=Date.now(), was=snap(); try{ const j=await api('/study/overview',{},true); COVMS=Date.now()-t; if(snap()===was) D=j.derived; refreshDerived()}catch(e){} finally{COVING=false}},700)}
 
 // ---------------------------------------------------------------- fields: small widgets that write straight into an object

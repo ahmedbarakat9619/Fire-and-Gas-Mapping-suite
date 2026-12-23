@@ -570,6 +570,8 @@ def recognise(s: Session, graph=None) -> dict:
         ring(lay, pts, False, f"wall along the line on '{lay}'")
     borders = [(lay, pts, why) for lay, pts in rest if _cls_for(role_of(lay)) == "equipment"
                for why in [_border(pts, texts, [q for q in rest if q[1] is not pts], big, role_of)] if why]
+    asked = {id(pts): why[len(ASKED):] for lay, pts, why in borders if why.startswith(ASKED)}
+    borders = [q for q in borders if id(q[1]) not in asked]
     for lay, pts, why in borders:       # the edge of a plot, a slab or a skid: it hides nothing and is no equipment
         rest = [q for q in rest if q[1] is not pts]
         n["border"] = n.get("border", 0) + 1
@@ -587,6 +589,8 @@ def recognise(s: Session, graph=None) -> dict:
         h, why = _height_from_text(texts, pts, h, C.UNITS.get(st.units, 1.0))
         pre = {"equipment": "EQ", "building": "BLD", "structure": "ST"}[cls]
         inc, sus = True, ""
+        if id(pts) in asked:
+            sus = f"check: {asked[id(pts)]} - "
         bbx = _bbox(pts)
         if role_of(lay) == "auto" and len(pts) > 100:
             inc, sus = False, "suspect: revision cloud / curved symbol? (excluded) - "
@@ -644,6 +648,12 @@ def recognise(s: Session, graph=None) -> dict:
 
 
 BORDER = "border round several items"
+ASKED = "? "
+
+
+def _base(tag: str) -> str:
+    """P-101A and P-101B are one service: P-101."""
+    return re.sub(r"(?<=\d)[A-Z](/[A-Z])*$", "", tag.upper().strip())
 
 
 def _border(pts, texts, others, circles, role_of) -> str:
@@ -661,8 +671,13 @@ def _border(pts, texts, others, circles, role_of) -> str:
     held += [(c[0], (c[1] - c[3], c[2] - c[3], c[1] + c[3], c[2] + c[3])) for c in circles if 3.1416 * c[3] ** 2 < .5 * A and _pip(c[1], c[2], pts)]
     if len(tags) > 1:
         own = {min(((EQ.box_dist(x, y, b), i) for i, (_l, b) in enumerate(held)), default=(9, -1)) for x, y in tags.values()}
-        if big or len({i for d, i in own if d <= 1.5}) > 1:
+        if len({i for d, i in own if d <= 1.5}) > 1 or big and len(held) > 1 and len({_base(t) for t in tags}) > 1:
             return "the tags " + ", ".join(sorted(tags)[:4]) + (" ..." if len(tags) > 4 else "") + " stand in it"
+        if big and len({_base(t) for t in tags}) > 1:
+            return ASKED + "several tags stand in it (" + ", ".join(sorted(tags)[:4]) + ") and nothing is drawn inside: one package, or the edge of an area?"
+    rings = [c for c in circles if c[3] >= 2.5 and 3.1416 * c[3] ** 2 > .12 * A and _pip(c[1], c[2], pts)]
+    if big and rings and 3.1416 * max(c[3] for c in rings) ** 2 < .6 * A and all(math.dist(c[1:3], rings[0][1:3]) < .5 for c in rings):
+        return "the dike or slab round one tank"
     known = [b for lay, b in held if role_of(lay) == "equipment"]
     if big and role_of and len(known) > 1:
         return f"{len(known)} outlines of equipment stand in it"
