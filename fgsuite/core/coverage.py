@@ -152,9 +152,19 @@ def opgd_sees(det: Detector, pts: np.ndarray, cloud_d: float, setpoint_lelm: flo
     return chord * cloud_conc_lel >= setpoint_lelm
 
 
+END_M = 0.3  # m, what an end of a beam may stand in: its bracket, the wall behind it
+
+
 def beam_blocked(det: Detector, solids: Solids) -> bool:
-    """Something solid stands between the transmitter and the receiver of an open-path pair."""
-    return bool(solids.blocked(np.array([det.x, det.y, det.z], float), np.array([[det.x2, det.y2, det.z2]], float))[0])
+    """Something solid stands between the transmitter and the receiver of an open-path pair, or one of them is inside it. The
+    same answer whichever end is the transmitter; the wall, post or vessel an end is mounted on (END_M deep) does not count."""
+    a, b = np.array([det.x, det.y, det.z], float), np.array([det.x2, det.y2, det.z2], float)
+    ln = float(np.linalg.norm(b - a))
+    if ln <= 2.5 * END_M:
+        return False
+    u = (b - a) / ln * END_M
+    ends = np.array([a + u, b - u])
+    return bool(np.asarray(solids.inside(ends), bool).any() or solids.blocked(ends[0], ends[1:])[0])
 
 
 def detector_mask(project: Project, zone: Zone, det: Detector, hazard: str, pts: np.ndarray,

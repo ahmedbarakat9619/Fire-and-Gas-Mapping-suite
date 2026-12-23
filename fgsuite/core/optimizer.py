@@ -20,7 +20,7 @@ import numpy as np
 
 from . import fluids as F
 from . import refdata as R
-from .coverage import build_grid, detector_mask, zone_detectors_for
+from .coverage import beam_blocked, build_grid, detector_mask, zone_detectors_for
 from .occlusion import project_solids
 from .model import Detector, Project, Zone
 
@@ -57,12 +57,13 @@ def _beams(project: Project, zone: Zone, template: Detector, spacing: float, zs:
                     for i in range(parts):
                         p, q = a0 + i * ln, a0 + (i + 1) * ln
                         e = [(p, b, z), (q, b, z)] if along == "x" else [(b, p, z), (b, q, z)]
-                        if solids.blocked(np.array(e[0], float), np.array([e[1]], float))[0]:
+                        (x1, y1, _), (x2, y2, _) = e
+                        c = replace(template, kind="opgd", model=BEAM, x=round(float(x1), 2), y=round(float(y1), 2), z=z,
+                                    x2=round(float(x2), 2), y2=round(float(y2), 2), z2=z)
+                        if beam_blocked(c, solids):
                             continue
                         hit = True
-                        (x1, y1, _), (x2, y2, _) = e
-                        out.append(replace(template, kind="opgd", model=BEAM, x=round(float(x1), 2), y=round(float(y1), 2), z=z,
-                                           x2=round(float(x2), 2), y2=round(float(y2), 2), z2=z))
+                        out.append(c)
                     if hit:
                         break
     return out
