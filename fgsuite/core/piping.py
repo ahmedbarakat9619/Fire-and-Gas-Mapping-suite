@@ -15,6 +15,7 @@ import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
+from . import label as LB
 from . import numbers as N
 from .cad import ANNOTATION_TYPES, CadSettings, entity_in_window, flatten, read
 from .near import Near, of_points
@@ -123,7 +124,7 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
             t = v.dxftype()
             if t in ("TEXT", "MTEXT", "ATTRIB"):
                 try:
-                    txt = v.plain_text() if t == "MTEXT" else v.dxf.text
+                    txt = LB.of(v)
                     p = v.dxf.insert
                     texts.append((txt, *tf.to_local(p.x, p.y)))
                 except Exception:  # noqa: BLE001

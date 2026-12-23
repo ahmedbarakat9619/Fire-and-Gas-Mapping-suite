@@ -771,7 +771,15 @@ def class_of(s, pts, layer="", circle=None) -> dict:
         thin = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1]))) / 2 / half
         if thin <= .6 and half >= 5 * thin:
             L, W = half, thin
-    if L * W >= 60:
+    if L * W >= 60:                                  # a bullet or an air cooler can be as large as a slab: its text tells
+        from . import cad_convert as K
+        from . import equip as EQ
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        q = EQ.Shape((min(xs), min(ys), max(xs), max(ys)), layer=layer)
+        EQ.give_texts([q], [t for t in K.local_texts(s, 10 ** 9) if EQ.read_words(t[0]) or EQ.read_tag(t[0])[0]])
+        v = EQ.judge(q)
+        if v.key and any(x.startswith(("text", "tag")) for x in v.why) and max(L, W) <= v.kind.size[1] and len({EQ.read_tag(t)[0] for _d, t in q.texts} - {""}) < 2:
+            return {"cls": "equipment", "h": default_h(df, "equipment"), "type": "", "why": f"{v.kind.en}: {v.why[0]}"}
         return {"cls": "slab", "h": default_h(df, "slab"), "type": "", "why": f"large area {L:.0f} x {W:.0f} m"}
     if W <= .6 and L / max(W, 1e-6) >= 5:
         cls = "building" if L >= 3 and W >= .08 else "structure"

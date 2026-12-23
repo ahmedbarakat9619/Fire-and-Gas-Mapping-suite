@@ -49,6 +49,7 @@ class AutoResult:
     leaks: int = 0
     equipment: int = 0
     review: int = 0               # shapes the engineer has to decide on
+    left: list = field(default_factory=list)       # items left out because their text says that nothing dangerous is in them
     zones: list = field(default_factory=list)
     single_line: bool = False
     assumptions: int = 0
@@ -156,7 +157,7 @@ def main_network(runs: list) -> list:
 
 TYPE_ASK = ", type not known - check"
 EQ_TYPE = {"tank": "Atmospheric storage tank", "column": "Column/tower/contactor", "pump": "Centrifugal pump",
-           "pump_skid": "Centrifugal pump", "compressor": "Compressor/expander", "turbine": "Compressor/expander",
+           "pump_skid": "Centrifugal pump", "compressor": "Compressor/expander", "turbine": "Compressor/expander", "generator": "Compressor/expander",
            "hex_st": "Shell & tube heat exchanger", "finfan": "Air-cooled heat exchanger",
            "pig_launcher": "Pig launcher/receiver", "pig_receiver": "Pig launcher/receiver",
            "manifold": "Piping manifold", "metering": "Piping manifold", "loading_arm": "Piping manifold",
@@ -164,36 +165,9 @@ EQ_TYPE = {"tank": "Atmospheric storage tank", "column": "Column/tower/contactor
                                                      "reactor", "skid", "box", "poly_solid")}}
 
 
-# words of the drawing -> the fluid in the item; "" = nothing hazardous in it
-SERVICE = (("FIRE ?WATER|WATER|مياه|ماء", ""), ("NITROGEN|INST(RUMENT)? ?AIR|\\bAIR\\b|هواء", ""), ("CRUDE|خام", "Crude oil"),
-           ("CONDENSATE|متكثف", "Condensate"), ("DIESEL|GAS ?OIL|سولار|ديزل", "Diesel"), ("LNG|غاز مسال", "LNG"),
-           ("LPG|بوتاجاز", "LPG"), ("PROPANE|بروبان", "Propane"), ("BUTANE|بوتان", "Butane"), ("NAPHTHA|نافتا", "Naphtha"),
-           ("GASOLINE|بنزين", "Gasoline vapour"), ("KEROSENE|JET ?A|كيروسين", "Jet fuel / kerosene"), ("FUEL ?OIL|مازوت", "Fuel oil"),
-           ("LUBE|زيت", "Lube / thermal oil"), ("GLYCOL|\\bTEG\\b|جليكول", "Glycol (TEG)"), ("METHANOL|ميثانول", "Methanol"),
-           ("HYDROGEN|\\bH2\\b|هيدروجين", "Hydrogen"), ("AMMONIA|\\bNH3\\b|أمونيا|امونيا|نشادر", "NH3"), ("CHLORINE|\\bCL2\\b|كلور", "Cl2"),
-           ("NATURAL ?GAS|FUEL ?GAS|غاز طبيعي|غاز وقود", "Natural gas"))
-_TAG_RX = re.compile(r"\b[A-Z]{1,4}-? ?\d{1,5}(?:[A-Z](?:/[A-Z])*)?\b")
-
-
-def read_label(texts, box) -> tuple:
-    """(tag, fluid or None, "" = not hazardous, words) written in or next to (1.5 m) a drawn item. ``texts``: [(text, x, y, ...)]."""
-    x0, y0, x1, y1 = box
-    near = []
-    for t in texts:
-        d = math.hypot(max(x0 - t[1], t[1] - x1, 0), max(y0 - t[2], t[2] - y1, 0))
-        if d <= 1.5:
-            near.append((d, str(t[0])))
-    tag, fluid, said = "", None, ""
-    for _d, t in sorted(near):
-        m = _TAG_RX.search(t.upper())
-        if m and not tag and not re.match(r"(DN|EL|NPS|PN|H|R|Z|TOS|BOP|CL|REV)[- ]?\d", m.group(0)):
-            tag = m.group(0).replace(" ", "")
-        if fluid is None:
-            for rx, f in SERVICE:
-                if re.search(rx, t, re.I):
-                    fluid, said = f, t
-                    break
-    return tag, fluid, said
+def type_known(notes: str) -> str:
+    """The notes of an equipment item without the question about its type."""
+    return re.sub(re.escape(TYPE_ASK) + r"( \(may be: [^)]*\))?", "", notes or "")
 
 
 def _traced(items, roles, texts, runs) -> list:
@@ -226,39 +200,53 @@ def _traced(items, roles, texts, runs) -> list:
 
 
 def drawn_equipment(items, roles, texts, runs, proc: ProcessData) -> tuple:
-    """What the engineer drew as equipment, ready for the study: ([(Equipment, item, Verdict, words that say its fluid)], [items that
-    are something else]). The fluid is "" when the drawing says that nothing flammable or toxic is in it."""
-    out, _ask = _equipment_from(_traced(items, roles or {}, texts, runs), proc)
-    got = []
-    for e, it, v in out:
-        tag, fluid, words = read_label(texts, (e.x, e.y, e.x + e.length, e.y + e.width))
-        if tag and not any(q[0].tag == tag for q in got):
-            e.tag = tag
-        got.append((e, it, v, fluid, words))
-    return got
+    """What the engineer drew as equipment, ready for the study: ([(Equipment, item, Verdict)], [what its text calls water, air ...,
+    as shown to the engineer])."""
+    out, _ask, left = _equipment_from(_traced(items, roles or {}, texts, runs), proc)
+    return out, left
+
+
+def question(it) -> dict:
+    """The row of the review list for an outline the recognition was not sure of."""
+    z0, z1 = it.zrange()
+    P = it.footprint()
+    return {"key": it.rec_type, "eq_type": EQ_TYPE.get(it.rec_type, "Pressure vessel/reactor"), "tag": "" if it.name.startswith(it.id) else it.name, "conf": it.conf,
+            "why": it.reason, "fluid": "", "maybe": [], "words": "", "item": "", "from": it.id,
+            "box": [round(v, 2) for v in (min(q[0] for q in P), min(q[1] for q in P), max(q[0] for q in P), max(q[1] for q in P))], "z": [round(z0, 2), round(z1, 2)]}
+
+
+def not_there(rows: list, equipment) -> list:
+    """The questions that no equipment item of the study answers yet."""
+    def held(b, e):
+        w, h = min(b[2], e.x + e.length) - max(b[0], e.x), min(b[3], e.y + e.width) - max(b[1], e.y)
+        return w > 0 and h > 0 and w * h > .5 * max((b[2] - b[0]) * (b[3] - b[1]), e.length * e.width)
+    return [q for q in rows if not any(held(q["box"], e) for e in equipment)]
 
 
 def _equipment_from(found, proc: ProcessData) -> tuple:
-    """([(Equipment, item, Verdict)], what the engineer has to decide) of the shapes the engine judged. Buildings, structures
-    and shapes nothing speaks for are no hazard sources."""
+    """([(Equipment, item, Verdict)], what the engineer has to decide, what was left out because of its text) of the shapes the
+    engine judged. Buildings, structures and shapes nothing speaks for are no hazard sources."""
     from . import equip as EQ
-    out, ask = [], []
+    out, ask, left = [], [], []
     for v, (x0, y0, x1, y1), it in found:
         if v.conf < EQ.ASK:
             continue
         z0, z1 = it.zrange() if it is not None else (0.0, 1.0)
-        if v.conf < EQ.SURE or it is None:
-            ask.append({"key": v.key, "eq_type": v.eq_type, "tag": v.tag, "conf": v.conf, "why": "; ".join(v.why),
-                        "box": [round(q, 2) for q in (x0, y0, x1, y1)], "z": [round(z0, 2), round(z1, 2)]})
+        chosen = it is not None and (it.eq_type or it.stream)          # by the engineer, in the drawing
+        if v.conf < EQ.SURE or it is None or v.harmless and not chosen:
+            (left if v.harmless and not chosen else ask).append({
+                "key": v.key, "eq_type": v.eq_type, "tag": v.label, "conf": v.conf, "why": "; ".join(v.why), "fluid": v.fluid, "maybe": v.maybe,
+                "words": v.harmless, "item": it.id if it is not None else "",
+                "box": [round(q, 2) for q in (x0, y0, x1, y1)], "z": [round(z0, 2), round(z1, 2)]})
             continue
         eq = it.eq_type or (EQ_TYPE.get(it.asset, v.eq_type) if it.kind == "asset" else v.eq_type)
         flat = v.key in ("tank", "sump") if not it.eq_type else eq in ("Atmospheric storage tank", "Sump/sump pump")
         out.append((Equipment(
-            tag=v.tag or (it.id if it.name.startswith(it.id + " ") else it.name) or it.id, eq_type=eq, fluid=proc.fluid, pressure_psig=0.0 if flat else round(proc.psig, 1),
+            tag=v.label or (it.id if it.name.startswith(it.id + " ") else it.name) or it.id, eq_type=eq, fluid=proc.fluid, pressure_psig=0.0 if flat else round(proc.psig, 1),
             temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas, x=round(x0, 2), y=round(y0, 2),
             length=round(x1 - x0, 2), width=round(y1 - y0, 2), elevation=round(z0, 2),
             height=round(z1 - z0, 2), solid=False,
-            notes=f"auto from CAD: {v.conf:.0%} - {'; '.join(v.why)}" + (TYPE_ASK if not v.key and not it.eq_type else "")
+            notes=f"auto from CAD: {v.conf:.0%} - {'; '.join(v.why)}" + ((TYPE_ASK + (f" (may be: {' | '.join(v.maybe)})" if v.maybe else "")) if not v.key and not it.eq_type else "")
                   + (", atmospheric pressure assumed" if flat else "")), it, v))
     box = lambda e: (e.x, e.y, e.x + e.length, e.y + e.width)  # noqa: E731
     inside = lambda a, b: a[0] >= b[0] - .01 and a[1] >= b[1] - .01 and a[2] <= b[2] + .01 and a[3] <= b[3] + .01  # noqa: E731
@@ -267,7 +255,8 @@ def _equipment_from(found, proc: ProcessData) -> tuple:
                       for j, o in enumerate(out))]  # a detail inside an outline (motor on its skid) is part of it
     ask = [q for i, q in enumerate(ask) if not any(inside(q["box"], box(o[0])) or inside(box(o[0]), q["box"]) for o in out)
            and not any(j != i and inside(q["box"], o["box"]) and (j < i or not inside(o["box"], q["box"])) for j, o in enumerate(ask))]
-    return out, ask
+    left = [q for q in left if not any(inside(q["box"], box(o[0])) for o in out)]
+    return out, ask, left
 
 
 def _clusters(boxes: list, gap: float) -> list:
@@ -355,14 +344,19 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
     # equipment from the piping (needed for hazard ranking): manifold + large-bore items (traps)
     inc_runs = [r for r in project.pipe_runs if r.include]
     boxes = []
-    drawn, ask = _equipment_from(found, proc)
-    project.d3d_settings["eq_review"] = ask
+    drawn, ask, left = _equipment_from(found, proc)
+    if inc_runs or drawn:
+        project.equipment[:] = [e for e in project.equipment if not e.notes.startswith("auto from CAD")]
+    ask, left = not_there(ask, project.equipment), not_there(left, project.equipment)
+    project.d3d_settings["eq_review"], project.d3d_settings["eq_left"] = ask, left
     res.review = len(ask)
+    res.left = [q["tag"] or q["words"][:30] for q in left]
+    if left:
+        res.notes.append("Left out of the hazard ranking because their text says water, air, nitrogen or a building (they stay as obstructions): "
+                         + ", ".join(f"{q['tag']} '{q['words'][:40]}'".strip() for q in left) + ". Put them back in Areas and equipment when that is wrong.")
     if ask:
         res.notes.append(f"{len(ask)} drawn shape{'s' if len(ask) > 1 else ''} may be equipment, but the drawing does not say enough: decide in "
                          "Areas and equipment.")
-    if inc_runs or drawn:
-        project.equipment[:] = [e for e in project.equipment if not e.notes.startswith("auto from CAD")]
     if inc_runs:
         net0 = main_network(inc_runs)
         xs = [v for r in net0 for v in (r.x1, r.x2)]
@@ -380,19 +374,18 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
             e.id = "drw-" + it.id
             if any(q.id == e.id for q in project.equipment):
                 continue                    # typed by the engineer, linked to the drawing
-        tag, fluid, words = read_label(said, (e.x, e.y, e.x + e.length, e.y + e.width))
-        if fluid == "":
-            res.notes.append(f"{tag or e.tag}: '{words}' on the drawing - no flammable or toxic content, kept as an obstruction only.")
-            continue
-        if tag and not any(q.tag == tag for q in project.equipment):
-            e.tag = tag
+        if any(q.tag == e.tag for q in project.equipment):
+            guess.append(f"{e.tag}: this tag is written on more than one item of the drawing, check which one is right.")
+            e.tag = next(f"{e.tag} ({n})" for n in range(2, 999) if not any(q.tag == f"{e.tag} ({n})" for q in project.equipment))
+        fluid = v.fluid
         if fluid and fluid != proc.fluid and (fp := F.get(project, fluid)):
             e.fluid, (e.flash_point_c, e.nbp_c) = fluid, F.FP_NBP.get(fluid, (None, None))
             if not F.FP_NBP.get(proc.fluid) or not fp.toxic:
                 e.h2s_ppm = proc.h2s_ppm if proc.tox_gas == "H2S" else 0.0
-            guess.append(f"{e.tag}: service '{fluid}' read from the text '{words}'; its pressure and temperature are still the common values.")
+            guess.append(f"{e.tag}: service '{fluid}' read from the text '{v.said}'; its pressure and temperature are still the common values.")
         if "type not known" in e.notes:
-            guess.append(f"{e.tag}: nothing on the drawing tells its type, taken as '{e.eq_type}'.")
+            guess.append(f"{e.tag}: " + (f"the drawing does not say whether it is {' or '.join(v.maybe[:3]).lower()}" if v.maybe else "nothing on the drawing tells its type")
+                         + f", taken as '{e.eq_type}' at the pressure of the stream until you choose.")
         elif v.conf < .75:
             guess.append(f"{e.tag}: recognised as {v.kind.en.lower()} with {v.conf:.0%} confidence ({'; '.join(v.why)}).")
         if "atmospheric" in e.notes and v.key == "tank":
@@ -440,6 +433,8 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
             guess.append("No confirmed leak source: flanges, seals and small-bore connections have to be marked on the plan.")
         elif res.leaks and proc.confirm_leaks:
             guess.append(f"{res.leaks} leak sources found by the program were accepted together, not one by one.")
+    if left:
+        guess.append("Left out because of their text: " + ", ".join(f"{q['tag']} '{q['words'][:40]}'".strip() for q in left) + ".")
     pre = "From the drawing - "
     project.assumptions = [a for a in project.assumptions if not a.startswith(pre)] + [pre + g for g in guess]
     res.assumptions = len(guess)

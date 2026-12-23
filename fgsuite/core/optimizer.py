@@ -70,7 +70,17 @@ def _beams(project: Project, zone: Zone, template: Detector, spacing: float, zs:
     return out
 
 
-def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, spacing: float, beams: bool = False) -> list:
+GROUND_M = 4.0      # the part of a tall zone where people, pumps and flanges are
+LEVEL_M = 9.0       # flame detectors on tall columns and structures: one level about every this many metres
+
+
+def _support(project: Project, zone: Zone, z: float, reach: float = 4.0):
+    """f(x, y): does something tall enough to carry a detector at height z stand within reach?"""
+    tall = [e for e in project.zone_equipment(zone.id) if e.elevation + e.height >= z - 2]
+    return lambda x, y: any(math.hypot(max(e.x - x, x - e.x - e.length, 0), max(e.y - y, y - e.y - e.width, 0)) <= reach for e in tall)
+
+
+def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, spacing: float, beams: bool = False, levels: bool = True) -> list:
     cands = []
     cx, cy = (zone.x0 + zone.x1) / 2, (zone.y0 + zone.y1) / 2
     if hazard == "fire":
@@ -85,11 +95,27 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
         for j in range(1, ny - 1):
             y = zone.y0 + j * (zone.y1 - zone.y0) / (ny - 1)
             perim += [(zone.x0, y), (zone.x1, y)]
-        for (x, y) in perim:
+        def look(x, y, z, tilts):
             base = round(math.degrees(math.atan2(cy - y, cx - x)))
             for dp in (-30, 0, 30):
-                for tilt in (-15, -30, -45):
-                    cands.append(replace(template, x=round(x, 2), y=round(y, 2), z=z, pan_deg=float((base + dp) % 360), tilt_deg=tilt))
+                for tilt in tilts:
+                    cands.append(replace(template, x=round(x, 2), y=round(y, 2), z=round(z, 1), pan_deg=float((base + dp) % 360), tilt_deg=tilt))
+        for (x, y) in perim:
+            look(x, y, z, (-15, -30, -45))
+        # columns: a detector near the floor never sees their upper part, so levels go up as far as something tall stands
+        up = z + LEVEL_M
+        while levels and up < zone.ceiling_z - 2:
+            tall = [e for e in project.zone_equipment(zone.id) if e.elevation + e.height >= up - 2]
+            if not tall:
+                break
+            for (x, y) in perim:
+                look(x, y, up, (0, -20, -40))
+            for e in tall if len(tall) > 1 else ():       # on the platform of one column, looking at the others
+                w, d = e.length / 2 + .8, e.width / 2 + .8
+                for x, y in ((e.x - .8, e.y + d - .8), (e.x + 2 * w - .8, e.y + d - .8), (e.x + w - .8, e.y - .8), (e.x + w - .8, e.y + 2 * d - .8)):
+                    if zone.x0 <= x <= zone.x1 and zone.y0 <= y <= zone.y1:
+                        look(x, y, up, (0, -20, -40))
+            up += LEVEL_M
     else:
         from .placement import mount_height
         heavy = "heavier" in mount_height(project, zone, hazard)[1]
@@ -105,6 +131,10 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
                 if min(abs(v - q) for q in zs) > step / 3:
                     zs.append(round(v, 1))
                 v += step
+            # just over the equipment nothing is in the way of a beam or a point
+            top = max([t for e in project.zone_equipment(zone.id) if (t := e.elevation + e.height) <= zone.floor_z + 8] or [zone.floor_z]) + .3
+            if zone.floor_z + 1 < top < zone.ceiling_z and min(abs(top - q) for q in zs) > .2:
+                zs.append(round(top, 1))
         for zz in zs:
             for x in xs:
                 for y in ys:
@@ -271,12 +301,12 @@ class _Search:
 def optimise(project: Project, zone: Zone, hazard: str, template: Detector, target: float,
              voting_k: int = 2, max_new: int = 20, spacing: float = 3.0, res: float | None = None,
              progress=None, beams: bool | str = False, quality: str = "normal", leaks: bool = False, price: float | None = None,
-             exact: bool = False) -> tuple[list, list]:
+             exact: bool = False, levels: bool = True) -> tuple[list, list]:
     """Return (new_detectors, history[(n_added, coverage)]); what stands in the project already stays and counts.
 
     ``beams``: open-path pairs next to the points (True) or "only". ``price``: cost of a pair in point detectors.
     ``leaks``: every confirmed leak source of the zone must be seen by one detector. ``exact``: use max_new detectors for the
-    most coverage, whatever the target. ``quality``: fast (greedy only) | normal | best."""
+    most coverage, whatever the target. ``quality``: fast (greedy only) | normal | best. ``levels``: False = only the height of the template."""
     grid = build_grid(project, zone, res)
     pts = grid.pts[grid.graded]
     n = len(pts)
@@ -303,13 +333,14 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     def cov(cn):
         return float((cn >= voting_k).mean())
 
-    cands = _candidates(project, zone, hazard, template, spacing, beams)
+    cands = _candidates(project, zone, hazard, template, spacing, beams, levels)
     if not cands or max_new < 1 or not exact and cov(base_all) >= target and not len(extra):
         return [], [(0, cov(base_all))]
     pitch = float(project.d3d_settings.get("beam_pitch_m") or BEAM_PITCH)
     # two detectors on one spot are blinded by the same obstruction and are no independent vote
     apart = min(3.0, max(zone.x1 - zone.x0, zone.y1 - zone.y0) / 6) if hazard == "fire" else 1.0
     cold = hazard != "fire" and any(f.buoyancy == "cold" for f in F.zone_fluids(project, zone)) and zone.ceiling_z - zone.floor_z > LOW_LAYER + 1
+    tall = hazard == "fire" and zone.ceiling_z - zone.floor_z > 3 * GROUND_M
     pool: list = []        # [(candidate, mask on the sample)]; the keys keep a place from being tried twice
     known: set = set()
 
@@ -330,6 +361,11 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         at, far = np.array([(c.x, c.y, c.z) for c in cs], float), np.array([(c.x2, c.y2) for c in cs], float)
         opgd = np.array([c.kind == "opgd" for c in cs])
         cost = np.array([(price or beam_cost(project, zone, c.z)) if c.kind == "opgd" else 1.0 for c in cs])
+        for z in {c.z for c in cs if c.kind == "flame" and c.z > template.z + 3}:      # up there without a column beside it: a mast of its own
+            ok = _support(project, zone, z)
+            for i, c in enumerate(cs):
+                if c.kind == "flame" and c.z == z and not ok(c.x, c.y):
+                    cost[i] = 1.4
 
         def close(d):  # one flame detector above the other counts as one spot, gas detectors at two heights do not
             beam = d.kind == "opgd"
@@ -351,7 +387,11 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         low = np.zeros(len(some), bool)
         if cold:
             low[:len(pick)] = some[:len(pick), 2] <= zone.floor_z + LOW_LAYER
-        s = _Search(masks, cost, base, voting_k, goal, max_new, clash, low, at[:, 2] <= zone.floor_z + LOW_LAYER, extra)
+        low_c = at[:, 2] <= zone.floor_z + LOW_LAYER
+        if tall and goal <= 1:  # high up there is much volume and little that leaks: the first metres have to reach the target by themselves
+            low[:len(pick)] = some[:len(pick), 2] <= zone.floor_z + GROUND_M
+            low_c = np.ones(len(cs), bool)
+        s = _Search(masks, cost, base, voting_k, goal, max_new, clash, low, low_c, extra)
         where = {id(c): i for i, c in enumerate(cs)}
         S = s.run(ROUNDS.get(quality, 400), now() + max(until - now(), .3) * share, at, progress, [[where[id(c)] for c in t] for t in starts],
                   (opgd, ~opgd) if opgd.any() and not opgd.all() else ())
@@ -373,7 +413,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         # better places next to the ones that were chosen; a finer grid everywhere while the target is out of reach
         near = [q for c in chosen for q in _around(c, step, hazard)]
         if not val[0] and not exact and len(chosen) < max_new and len(pool) < 4000:
-            near += _candidates(project, zone, hazard, template, max(step, .8), beams)
+            near += _candidates(project, zone, hazard, template, max(step, .8), beams, levels)
         add([q for q in _outside_solids(project, near) if zone.x0 <= q.x <= zone.x1 and zone.y0 <= q.y <= zone.y1
              and (q.kind != "opgd" or zone.x0 <= q.x2 <= zone.x1 and zone.y0 <= q.y2 <= zone.y1)])
         was = val

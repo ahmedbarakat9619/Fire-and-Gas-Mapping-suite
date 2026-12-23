@@ -17,9 +17,11 @@ import re
 from dataclasses import dataclass, field
 
 from . import fittings as FT
+from . import label as LB
 from .near import Near, Runs, around
 
 SURE, ASK = 0.5, 0.25
+_LONG = {"compressor", "pump", "generator", "finfan", "turbine"}      # never drawn as a circle
 PV = "Pressure vessel/reactor"
 
 
@@ -44,49 +46,54 @@ KB = (
          size=(.8, 8), leaks=(("flange", "swivel joints and flanged connection of the loading arm", "mid"),)),
     Kind("pig_launcher", "Pig launcher/receiver", "Pig launcher / receiver", "قاذف / مستقبل Pig", r"PIG(GING)?[ -]?(LAUNCHER|RECEIVER|TRAP|SIGNAL ?BARREL)|\b(LAUNCHER|(?<!AIR )RECEIVER(?! ?(TANK|VESSEL|DRUM))|SCRAPER ?TRAP)\b|\bPIG\b|مصيدة|قاذف|كاشط",
          "PL|PR|LR|ST", "", "rect", (1.5, 20), (("closure", "quick-opening closure (door) of the pig trap", "end1"),)),
-    Kind("finfan", "Air-cooled heat exchanger", "Air cooler", "مبرد هوائي", r"FIN[ -]?FAN|AIR[ -]?(COOLED|COOLER)|AFTER ?COOLER|مبرد هواء|تبريد هوائي", "AC|EA|AE", "", "rect", (1.5, 30),
+    Kind("finfan", "Air-cooled heat exchanger", "Air cooler", "مبرد هوائي", r"FIN[ -]?FAN|AIR[ -]?(COOLED( ?HEAT)?( ?EXCHANGER)?|COOLER)|AFTER ?COOLER|مبرد هواء|تبريد هوائي", "AC|EA|AE", "", "rect", (1.5, 30),
          (("flange", "header box plugs and nozzles of the air cooler", "end"),)),
-    Kind("hex_st", "Shell & tube heat exchanger", "Heat exchanger", "مبادل حراري", r"EXCHANGER|ECHANGEUR|\bEXCH\b|REBOILER|CONDENSER|\bHEX\b|CHILLER|مبادل|مكثف", "E|HE|EX", "", "", (.8, 14),
+    Kind("hex_st", "Shell & tube heat exchanger", "Heat exchanger", "مبادل حراري", r"EXCHANGER|ECHANGEUR|\bEXCH\b|REBOILER|CONDENSER|\bHEX\b|CHILLER|COLD ?BOX|مبادل|مكثف", "E|HE|EX", "", "", (.8, 14),
          (("flange", "channel and shell flanges of the exchanger", "end"),)),
-    Kind("fired_heater", "Fired heater", "Fired heater", "فرن / سخان", r"FIRED ?HEATER|FURNACE|CHAUDIERE|\bBOILER\b|WATER ?BATH|LINE ?HEATER|INDIRECT ?HEATER|\bHEATER\b|سخان|فرن|غلاية", "H|FH|WBH|B", "", "", (.8, 30),
+    Kind("fired_heater", "Fired heater", "Fired heater", "فرن / سخان", r"FIRED ?HEATER|FURNACE|CHAUDIERE|\bBOILER\b|WATER ?BATH|LINE ?HEATER|INDIRECT ?HEATER|\bHEATER\b|INCINERATOR|OXIDI[SZ]ER|سخان|فرن|غلاية", "H|FH|WBH|B", "F", "", (.8, 30),
          (("flange", "burner fuel train of the heater", "end1"),)),
     Kind("compressor", "Compressor/expander", "Compressor", "ضاغط", r"COMPRESS(OR|EUR)|EXPANDER|BLOWER|TURBO|\bCOMP\b|ضاغط|كباس", "K|KT", "C", "", (.6, 30), _SEAL("compressor")),
     Kind("turbine", "Compressor/expander", "Turbine", "توربينة", r"TURBINE|توربين", "GT", "", "rect", (1, 30), (("seal", "fuel gas train of the turbine", "mid"),)),
+    Kind("generator", "Compressor/expander", "Engine / generator set", "مولد / محرك", r"\bGENERATOR(?! ?ROOM)|GEN-?SET|GAS ?ENGINE$|مولد", "GE|GEN", "G", "rect", (1, 20), (("seal", "fuel gas train of the engine", "mid"),)),
+    Kind("flare", "Fired heater", "Flare / vent stack", "شعلة", r"FLARE ?(STACK|TIP)|VENT ?STACK|COLD ?VENT|^[HL]P ?FLARE$|شعلة", "", "FL", "round", (.2, 6), ()),
     Kind("pump", "Centrifugal pump", "Pump", "مضخة / طلمبة", r"(?<!SUMP )PUMPS?\b|\bPOMPES?\b|مضخ|طلمب", "P|PA|PU", "G", "", (.3, 8), _SEAL("pump")),
-    Kind("sump", "Sump/sump pump", "Sump / drain pit", "Sump / حفرة تصريف", r"\bSUMP\b|DRAIN ?(PIT|TANK|DRUM)|SLOP|CATCH ?BASIN|بيارة", "", "", "", (.4, 12), (("vent", "vent of the sump", "mid"),)),
+    Kind("sump", "Sump/sump pump", "Sump / drain pit", "Sump / حفرة تصريف", r"\bSUMP\b|DRAIN ?(PIT|TANK|DRUM|VESSEL)|SUL(PH|F)UR ?PIT|DEGASSING ?PIT|SLOP|CATCH ?BASIN|بيارة", "", "", "", (.4, 12), (("vent", "vent of the sump", "mid"),)),
     Kind("wellhead", "Production wellheads", "Wellhead / Christmas tree", "رأس بئر", r"WELL ?HEAD|(CHRISTMAS|XMAS|X-MAS) ?TREE|\bWELL ?(NO|#|-)? ?\d+|رأس بئر|رؤوس آبار|بئر", "WH|XT", "W", "", (.4, 8),
          (("flange", "flanges and stuffing box of the wellhead", "mid"),), "vessel_v"),
     Kind("metering", "Piping manifold", "Metering skid / meter", "عداد / Metering", r"METER(ING)?( ?(SKID|RUN|STATION))?\b|ORIFICE|PROVER|عداد|قياس الغاز", "FE|FQ", "", "rect", (.3, 20),
          (("flange", "flanges of the meter run", "end"),)),
     Kind("manifold", "Piping manifold", "Manifold / header", "مانيفولد", r"MANIFOLD|مانيفولد|مجمع خطوط", "MF", "", "rect", (.6, 40), (("flange", "flanged valves of the manifold", "mid"),)),
-    Kind("filter", PV, "Filter / strainer", "فلتر", r"FILTER|FILTRE|STRAINER|COALESCER|DUST ?SCRUBBER|CYCLONE|فلتر|مرشح|مصفاة", "FL|FS|FIL|CF", "F", "", (.25, 8), (("closure", "closure of the filter", "end1"),), "vessel_v"),
+    Kind("filter", PV, "Filter / strainer", "فلتر", r"FILTER( ?SEPARATOR)?|FILTRE|STRAINER|COALESCER|DUST ?SCRUBBER|CYCLONE|فلتر|مرشح|مصفاة", "FL|FS|FIL|CF", "F", "", (.25, 8), (("closure", "closure of the filter", "end1"),), "vessel_v"),
     Kind("separator", PV, "Separator / scrubber", "فاصل", r"SEPARAT(OR|EUR)|SCRUBBER|(KNOCK ?-?OUT|K\.?O\.?|FLASH) ?(DRUM|POT|VESSEL)|SLUG ?CATCHER|DESALTER|TREATER|فاصل|سكرابر", "KO|SEP", "S", "", (.4, 60),
          (("flange", "manway, nozzles and level connections of the vessel", "end"),), "vessel_v"),
-    Kind("column", "Column/tower/contactor", "Column / contactor", "برج", r"COLUMN|\bTOWER\b|CONTACTOR|ABSORBER|STRIPPER|FRACTIONATOR|DE(METHAN|ETHAN|PROPAN|BUTAN)I[SZ]ER|DEHYDRATOR|برج (?!كهرباء)", "", "C|T", "round", (.4, 12),
+    Kind("column", "Column/tower/contactor", "Column / contactor", "برج", r"COLUMN|\bTOWER\b|CONTACTOR|ABSORBER|STRIPPER|FRACTIONATOR|DE[ -]?(METHAN|ETHAN|PROPAN|BUTAN|ISOBUTAN)I[SZ]ER|DEHYDRATOR|STABILI[SZ]ER|REGENERATOR|\bSTILL\b|SPLITTER|RECTIFIER|برج (?!كهرباء)", "", "C|T", "round", (.4, 12),
          (("flange", "manway and nozzles of the column", "mid"),), "column"),
     Kind("sphere_tank", "LP storage tank", "Sphere", "خزان كروي", r"\bSPHERE\b|SPHERICAL|كروي", "", "", "round", (4, 40), (("flange", "bottom nozzle and valves of the sphere", "mid"),), "sphere_tank"),
     Kind("bullet", PV, "Bullet / LPG tank", "خزان بوتاجاز", r"\bBULLET\b|LPG ?(TANK|VESSEL|STORAGE)|خزان بوتاجاز", "", "", "rect", (2, 80), (("flange", "bottom nozzle and valves of the bullet", "end1"),)),
-    Kind("tank", "Atmospheric storage tank", "Storage tank", "خزان", r"\bTANKS?\b|\bTK\b|\bBAC\b|\bRESERVOIR\b|خزان|تانك", "T|TK", "", "", (.8, 120), (("vent", "vent and gauge hatch of the tank", "mid"), ("flange", "shell nozzle and valve of the tank", "end1")), "tank"),
-    Kind("reactor", PV, "Reactor", "مفاعل", r"REACTOR|مفاعل", "R", "", "", (.4, 15), (("flange", "manway and nozzles of the reactor", "mid"),), "reactor"),
+    Kind("tank", "Atmospheric storage tank", "Storage tank", "خزان", r"\bTANKS?\b|\bTK\b(?![- ]?\d)|\bBAC\b|\bRESERVOIR\b|خزان|تانك", "T|TK", "", "", (.8, 120), (("vent", "vent and gauge hatch of the tank", "mid"), ("flange", "shell nozzle and valve of the tank", "end1")), "tank"),
+    Kind("reactor", PV, "Reactor", "مفاعل", r"REACTOR|CONVERTER|مفاعل", "R", "", "", (.4, 15), (("flange", "manway and nozzles of the reactor", "mid"),), "reactor"),
     Kind("regulator", "Piping manifold", "Pressure reduction / regulator", "محطة تخفيض", r"\bPRMS\b|\bPRS\b|REGULATOR|PRESSURE ?REDUC|REDUCING ?STATION|تخفيض", "PRS", "", "rect", (.4, 20), (("flange", "flanged regulators and relief valves", "mid"),)),
     Kind("dispenser", "Piping manifold", "Dispenser", "طلمبة تموين", r"DISPENSER|FUEL(L)?ING ?POINT|موزع", "DSP", "", "", (.3, 4), (("other", "hose and breakaway of the dispenser", "mid"),)),
     Kind("cylinders", PV, "Cylinder rack / cascade", "أسطوانات", r"CASCADE|CYLINDERS?\b|BOTTLE ?RACK|STORAGE ?BANK|اسطوانات|أسطوانات", "", "", "", (.4, 15), (("flange", "manifold valves of the cylinders", "mid"),)),
-    Kind("vessel_v", PV, "Vessel", "وعاء ضغط", r"VESSEL|\bDRUM\b|\bBALLON\b|ACCUMULATOR|SURGE|RECEIVER ?TANK|وعاء", "V|D|VS", "", "", (.25, 60), (("flange", "manway, nozzles and level connections of the vessel", "end"),), "vessel_v"),
-    Kind("skid", PV, "Package / skid", "وحدة مجمعة", r"\bSKID\b|PACKAGE|INJECTION ?UNIT|وحدة", "X|PK|PKG|SK|Z", "A", "rect", (.6, 40), (("flange", "flanged connections at the edge of the skid", "end"),)),
+    Kind("vessel_v", PV, "Vessel", "وعاء ضغط", r"VESSEL|\bDRUM\b|ADSORBER|MOL(E|ECULAR)?[ -]?SIEVE|GUARD ?BED|\bBALLON\b|ACCUMULATOR|SURGE|RECEIVER ?TANK|وعاء", "V|D|VS", "", "", (.25, 60), (("flange", "manway, nozzles and level connections of the vessel", "end"),), "vessel_v"),
+    Kind("skid", PV, "Package / skid", "وحدة مجمعة", r"\bSKID\b|PACKAGE|VAPOU?R ?RECOVERY|\bVRU\b|INJECTION ?UNIT|وحدة", "X|PK|PKG|SK|Z", "A", "rect", (.6, 40), (("flange", "flanged connections at the edge of the skid", "end"),)),
 )
 BY = {k.key: k for k in KB}
 # asset types of the library that are not kinds of their own
 SAME = {"pig_receiver": "pig_launcher", "drum_h": "vessel_v", "pump_skid": "pump"}
 LIB = {"fired_heater": "box", "sump": "box", "wellhead": "box", "filter": "drum_h", "regulator": "metering", "dispenser": "cabinet",
        "cylinders": "skid"}                               # drawn with this library type
+_LOOSE = {"skid", "manifold"}
+_FIRST = re.compile(r"[\u0600-\u06ff]|\b(BALLON|POMPE|BAC|ECHANGEUR|COMPRESSEUR|SEPARATEUR|FILTRE|RESERVOIR|CHAUDIERE)\b")
 _WORDS = [(k, re.compile(k.words, re.I)) for k in KB]
 # a word that is only part of a sentence, a place or a destination says nothing about the shape beside it
-_NOT = re.compile(r"\b(FROM|TO|SEE|REFER|FOR|DETAIL|SECTION|NOTE|LINE(?! ?HEATER)|SUCTION|DISCHARGE|ROOM|HOUSE|SHELTER|AREA|FARM|FOUND\w*|PLINTH|SUPPORT|PIT WALL|CABLE|EARTH\w*|FUTURE|TELECOM\w*|LIGHTING|MAST)\b|TOWER ?\d+ ?M\b|"
+_NOT = re.compile(r"\b(FROM|TO|SEE|REFER|FOR|DETAIL|SECTION|NOTE|LINE(?! ?HEATER)|(SUCTION|DISCHARGE)(?=\s*(LINE|HEADER|NOZZLE|FLANGE|PIPE|PIPING|HOSE|SIDE|$))|ROOM|HOUSE|SHELTER|AREA|FARM|FOUND\w*|PLINTH|SUPPORT|PIT WALL|CABLE|EARTH\w*|FUTURE|TELECOM\w*|LIGHTING|MAST)\b|TOWER ?\d+ ?M\b|"
                   r"^(من|الى|إلى)\b|غرفة|قاعدة", re.I)
-_HARMLESS = re.compile(r"FIRE ?WATER|\bWATER\b(?! ?BATH)|NITROGEN|INST(RUMENT)? ?AIR|FIRE ?PUMP|SEPTIC|JOCKEY|مياه|مطافي", re.I)
-_TAG = re.compile(r"(?<![A-Z0-9])([A-Z]{1,4})[- ]?(\d{1,5})([A-Z](?:/[A-Z])*)?(?![A-Z0-9\"])")
-_NO_TAG = {"DN", "EL", "NPS", "PN", "TOS", "TOP", "BOP", "REV", "NO", "N", "Q", "SCH", "CLASS", "API", "SHT", "DWG", "TOC", "CL"}
 _PART = re.compile(r"^(XV|HV|SV|SDV|ESDV|ESD|BDV|MOV|FCV|PCV|LCV|TCV|FV|LV|TV|PV|PSV|PRV|TSV|RV|GOV|BV|CV|NRV|PT|TT|LT|FT|PG|TG|LG|PI|TI|LI|FI|PIT|TIT|LIT|FIT|GD|FD|MCP|HS|IJ|RO|MS|PS|SP|TP)$")
+
+
+_BUILDING = re.compile(r"CONTROL ?ROOM|SUB-?STATION|TRANSFORMER|SWITCH ?(GEAR|ROOM|BOARD)|\bMCC\b|GUARD ?(HOUSE|ROOM)|GATE ?HOUSE|\bOFFICES?\b|WORK ?SHOP|WARE ?HOUSE|\bADMIN|"
+                       r"MOSQUE|PARKING|BATTERY ?ROOM|غرفة (ال)?(تحكم|كهرباء|حراسة|بطاريات)|محول|مكاتب|مسجد|ورشة", re.I)
 
 
 def kind_of(key: str) -> Kind | None:
@@ -98,14 +105,17 @@ def read_words(text: str) -> list:
     u = " ".join(re.sub(r"[_|]+", " ", str(text or "")).upper().split())
     if not u:
         return []
-    out = []
-    if len(u) <= 60 and not _NOT.search(u):
-        for k, rx in _WORDS:
-            m = rx.search(u)
-            if m:
-                out.append((k, .75, m.group(0).strip()))
-                break                                     # the table goes from the special to the general
-    return out
+    if len(u) > 60 or _NOT.search(u):
+        return []
+    got = [(m.end(), m.start(), i, k, m.group(0).strip()) for i, (k, rx) in enumerate(_WORDS) for m in rx.finditer(u)]
+    got = [q for q in got if q[3].key not in _LOOSE] or got    # a skid, a package: only when nothing else is said
+    if not got:
+        return []
+    if _FIRST.search(u):                                  # "BALLON DE GAZ", "طلمبة خزان": the item comes first
+        q = min(got, key=lambda q: (q[1], q[2]))
+    else:                                                 # "COMPRESSOR SUCTION SCRUBBER", "REGENERATOR REFLUX DRUM": it comes last
+        q = max(got, key=lambda q: (q[0], -q[2]))
+    return [(q[3], .75, q[4])]
 
 
 def read_tag(text: str) -> tuple:
@@ -113,13 +123,12 @@ def read_tag(text: str) -> tuple:
     u = " ".join(str(text or "").upper().split())
     if len(u) > 40 or re.search(r'"|\bEL\b|[=±]', u) or _NOT.search(u):
         return "", []
-    for m in _TAG.finditer(u):
-        p = m.group(1)
-        if p in _NO_TAG or _PART.match(p) or len(m.group(2)) < 2 and "-" not in m.group(0):
+    for p, tag in LB.tags(u):
+        if _PART.match(p):
             continue
         got = [(k, .5) for k in KB if p in k.tags.split("|")] + [(k, .25) for k in KB if p in k.weak.split("|")]
         if got:
-            return m.group(0).replace(" ", "-"), got
+            return tag, got
     return "", []
 
 
@@ -145,14 +154,20 @@ class Verdict:
     tag: str = ""
     why: list = field(default_factory=list)
     harmless: str = ""          # text that says that nothing flammable or toxic is in it
+    fluid: str = ""             # what its texts say is in it, "" = nothing said
+    said: str = ""              # the text that says so
+    label: str = ""             # tag written on it, also of letters the tables do not know
+    maybe: list = field(default_factory=list)     # types it can be when only the tag speaks and its letter has several meanings
+
+    round: bool = False
 
     @property
     def kind(self):
-        return kind_of(self.key)
+        return kind_of(self.key) or (BY["vessel_v"] if self.maybe else None)
 
     @property
     def lib(self):
-        return LIB.get(self.key, self.key or "box")
+        return LIB.get(self.key, self.key or ("vessel_v" if self.round and self.maybe else "box"))
 
     @property
     def eq_type(self):
@@ -161,7 +176,7 @@ class Verdict:
 
 def judge(s: Shape) -> Verdict:
     """Weigh what is known about a shape."""
-    v, score, why = Verdict(), {}, {}
+    v, score, why = Verdict(round=s.round), {}, {}
     W, H = s.box[2] - s.box[0], s.box[3] - s.box[1]
     big = max(W, H)
 
@@ -170,21 +185,29 @@ def judge(s: Shape) -> Verdict:
         why.setdefault(key, []).append(text)
     if s.key and kind_of(s.key):
         add(kind_of(s.key).key, 1.0, "type given in the drawing")
-    said = False
+    said, tagged = False, set()
     for _d, t in sorted(s.texts):
-        if _HARMLESS.search(str(t)) and not v.harmless:
-            v.harmless = str(t)
         for k, w, m in read_words(t):
             add(k.key, w, f"text '{str(t)[:40]}'")
             said = True
         tag, got = read_tag(t)
         if tag:
             v.tag = v.tag or tag
-            for k, w in got:
-                add(k.key, w, f"tag {tag}")
+            # one letter, several types: the shape leaves out what it cannot be
+            got = [q for q in got if not (len(got) > 1 and (q[0].key == "column" and not s.round and big > 1.5 * min(W, H) or q[0].key in _LONG and s.round))]
+            tagged = {k.key for k, _w in got}
+            for k, w in got:                              # words are plainer than the letter of a tag
+                add(k.key, w if not said or k.key in score else .3 * w, f"tag {tag}")
+        elif not v.label:
+            v.label = next((q for p, q in LB.tags(t) if not _PART.match(p)), "")
     for name, w, what in ((s.block, .7, "block"), (s.layer, .55, "layer")):
         for k, _w, m in read_words(name):
             add(k.key, w * (1 if not said or k.key in score else .4), f"{what} '{name[:40]}'")
+    house = next((str(t) for d, t in sorted(s.texts) if d <= 1 and _BUILDING.search(str(t))), "")
+    if house and not said and not s.key:
+        if not s.traced:
+            return Verdict(conf=0.0, why=[f"text '{house[:40]}': a building or an electrical item"])
+        v.harmless = house
     if not s.traced and s.on_pipe and not said:
         return Verdict(conf=0.0, why=["round body on a pipe: a valve or a fitting"])
     if s.round and not s.traced and any(re.fullmatch(r"[A-Z]{1,2}|\d{1,2}'?|[A-Z]-?\d", str(t).strip().upper()) and d <= 0 for d, t in s.texts) and not said and big < 2.5:
@@ -230,6 +253,30 @@ def judge(s: Shape) -> Verdict:
             v.why.append("nothing tells what it is")
     else:
         v.conf, v.why = (.15 if s.round else .1), ["a plain outline: no name, tag, block, layer or pipe says that it is equipment"]
+    v.label = v.tag or v.label
+    if v.tag and s.role == "equipment" and score.get(v.key, 0) >= .25:
+        v.conf = max(v.conf, SURE + .05)              # tagged and on the equipment layer: it is equipment, only its type may be open
+    plainly = any(x.startswith(("text", "block", "type")) for x in why.get(v.key, ()))
+    if not plainly and v.key in tagged and len({BY[k].eq for k in tagged}) > 1:
+        v.maybe = list(dict.fromkeys([BY[k].eq for k in sorted(tagged, key=lambda k: -score[k])] + [PV]))
+        why_ask = f"tag {v.tag}: its letter is used for more than one type"
+    elif not plainly and v.key == "tank" and not (v.tag.startswith("TK") or s.layer and any(k.key == "tank" for k, _w, _m in read_words(s.layer))):
+        v.maybe, why_ask = [BY[k].eq for k in ("tank", "sphere_tank", "column", "vessel_v")], "round, and nothing says whether it is a tank or a column"
+    if v.maybe:                                           # the worst of them until the engineer says which: a vessel at the pressure of the stream
+        v.key = ""
+        v.why = [x for x in v.why if not x.startswith("round: taken as")] + [why_ask]
+    if v.key == "flare" and not s.traced:
+        v.conf = min(v.conf, SURE - .01)
+        v.why.append("it burns or vents on purpose, so it is mostly left out of the mapping")
+    for _d, t in sorted(s.texts):
+        f = LB.service(t, v.key)
+        if f:
+            v.fluid, v.said = f, str(t)
+            break
+        if f == "" and not v.harmless:
+            v.harmless = str(t)
+    if v.fluid:
+        v.harmless = ""
     v.conf = round(min(v.conf, .98), 2)
     return v
 
@@ -289,7 +336,7 @@ def give_texts(shapes, texts, reach=1.5):
     near = Near([s.box for s in shapes])
     for t in texts:
         got = near.at(t[1], t[2], reach)
-        if not got or not (read_words(t[0]) or read_tag(t[0])[0] or _HARMLESS.search(str(t[0])) or len(str(t[0]).strip()) <= 3):
+        if not got or not (read_words(t[0]) or read_tag(t[0])[0] or LB.service(t[0]) is not None or next(LB.tags(t[0]), None) or len(str(t[0]).strip()) <= 3):
             continue
         best = None
         for s in (shapes[i] for i in got):
@@ -511,7 +558,7 @@ def leak_points(runs, circles, texts=(), g=None, found=()) -> list:
                 add("closure", *e, .7, f"text '{t[:30]}' at the end of the {p.nps} pipe")
     for v, box in found:
         if v.kind and v.conf >= SURE and not v.harmless:
-            out += of_equipment(v.key, box, v.tag, v.conf)
+            out += of_equipment(v.kind.key, box, v.tag, v.conf)
     out.sort(key=lambda c: -c["conf"])
     uniq = []
     for c in out:
@@ -533,7 +580,35 @@ def of_equipment(key, box, tag="", conf=.6) -> list:
 
 
 # ============================================================================ the whole drawing
-def survey(s, items, runs, texts, g=None) -> list:
+_SHEET = re.compile(r"\b(DWG|DRG|DRAWING|REV(ISION)?|SCALE|TITLE|SHEET|DATE|DRAWN|CHECKED|APPROVED|APP'?D|CHK'?D|CLIENT|PROJECT|CONTRACTOR|LEGEND|NOTES?|DESCRIPTION|ITEM|QTY|رقم اللوحة|مقياس)\b", re.I)
+
+
+def of_the_sheet(shapes, texts) -> dict:
+    """{index: why} of the outlines that belong to the paper: a title block, the rows of a list. ``texts`` must hold every text."""
+    at, out = Near([(t[1], t[2], t[1], t[2]) for t in texts]), {}
+    rows = {}
+    for i, q in enumerate(shapes):
+        b = q.box
+        held = [str(texts[k][0]) for k in at.box(b) if b[0] <= texts[k][1] <= b[2] and b[1] <= texts[k][2] <= b[3]]
+        said = {m.group(1).upper()[:3] for t in held for m in [_SHEET.search(t)] if m}
+        if not q.round and len(said) >= 2:
+            out[i] = "a title block or a list: it says " + ", ".join(t[:20] for t in held if _SHEET.search(t))[:60]
+        elif held and not q.round and b[2] - b[0] >= 6 * (b[3] - b[1]):
+            rows.setdefault((round(b[0], 1), round(b[2], 1)), []).append((b[1], b[3], i))
+    for l in rows.values():
+        l.sort()
+        run = [l[0]] if l else []
+        for r in l[1:] + [(math.inf, 0, -1)]:
+            if abs(r[0] - run[-1][1]) <= .05 * (run[-1][1] - run[-1][0]) + .01:
+                run.append(r)
+                continue
+            if len(run) >= 3:
+                out.update({i: "a row of a list: outlines of one width under each other, each with a text" for _a, _b, i in run})
+            run = [r]
+    return out
+
+
+def survey(s, items, runs, texts, g=None, all_runs=None) -> list:
     """Judge what was recognised in the drawing and find equipment that has no closed outline. ``s``: cad_convert.Session,
     ``items``: its recognised items (type, confidence, reason and "include" are written into them), ``texts``: [(text, x, y)]
     in local metres. Returns [(Verdict, box, item)]; new items are appended to ``items``."""
@@ -554,7 +629,7 @@ def survey(s, items, runs, texts, g=None) -> list:
     m = idx.mask(skip, st.window)
     pick = lambda v: [q for q, k in zip(v, m) if k]  # noqa: E731
     lines = idx.polylines(skip, st.window, st.transform())
-    more = drawn_groups(lines, pick(idx.layers), pick(idx.blocks), pick(idx.handles), [q.box for q in shapes if (q.box[2] - q.box[0]) * (q.box[3] - q.box[1]) > .05], runs, texts)
+    more = drawn_groups(lines, pick(idx.layers), pick(idx.blocks), pick(idx.handles), [q.box for q in shapes if (q.box[2] - q.box[0]) * (q.box[3] - q.box[1]) > .05], all_runs or runs, texts)
     tags = [(read_tag(t[0])[0], t[1], t[2]) for t in texts]
     tags = [t for t in tags if t[0]]
     at, near, runs = Near([(t[1], t[2], t[1], t[2]) for t in tags]), Near([q.box for q in shapes]), Runs(runs)
@@ -568,8 +643,11 @@ def survey(s, items, runs, texts, g=None) -> list:
         q.role, q.item = role(q.layer) if q.layer else "auto", None
         shapes.append(q)
     give_texts(shapes, texts)
-    judged = []
-    for q in shapes:
+    judged, sheet = [], of_the_sheet(shapes, texts)
+    for k, q in enumerate(shapes):
+        if k in sheet:
+            judged.append((q, Verdict(conf=0.0, why=[sheet[k]])))
+            continue
         q.pipes = pipes_at(q.box, runs)
         x, y = (q.box[0] + q.box[2]) / 2, (q.box[1] + q.box[3]) / 2
         q.on_pipe = q.round and on_pipe(x, y, (q.box[2] - q.box[0]) / 2, runs)
@@ -585,7 +663,7 @@ def survey(s, items, runs, texts, g=None) -> list:
             if v.conf < ASK or len({w.tag for _o, w in inside if w.tag and w.conf >= ASK} - {v.tag}) > (0 if v.tag else 1):
                 lost.add(id(q))
                 continue
-        elif v.conf < SURE or not v.tag or v.key in ("", "skid", "cylinders", "metering", "manifold"):
+        elif v.conf < SURE or not v.tag or v.key in ("", "skid", "cylinders", "metering", "manifold") and not v.maybe:
             continue
         else:
             inside = [(o, w) for o, w in inside if not w.tag]

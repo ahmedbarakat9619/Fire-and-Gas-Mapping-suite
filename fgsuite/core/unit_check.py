@@ -41,10 +41,9 @@ def evidence(idx, first: str, size: float, turned: float = 0.0) -> dict:
     d = _dimensions(idx.doc)
     if d:
         vote([d[0]], 5 if d[1] > 1 else 3, f"{d[1]} dimension(s) of the drawing say so")
-    p = _pipe_lines(idx, fits, turned)
+    p, t = _pipe_lines(idx, fits, turned), _tagged(idx, fits, turned)
     if p:
-        vote([p[0]], 3, f"the two lines of the pipes are a standard outside diameter apart ({p[1]:.0%} of {p[2]})")
-    t = _tagged(idx, fits, turned)
+        vote([p[0]], 3 if p[3] > 1 or t and p[0] in t[0] else 1, f"the two lines of the pipes are a standard outside diameter apart ({p[1]:.0%} of {p[2]})")
     if t:
         vote(t[0], 2, f"the size of {t[1]} items with a tag")
     if first in score:
@@ -108,7 +107,7 @@ def _dimensions(doc):
 
 
 def _pipe_lines(idx, units, turned=0.0):
-    """(unit, share, pairs): distances between parallel lines beside each other that are the outside diameter of a pipe."""
+    """(unit, share, pairs, how many pipe sizes: one alone may be chance): distances between parallel lines beside each other that are the outside diameter of a pipe."""
     from .piping import NPS_OD
     od = np.array(sorted(o for o in NPS_OD if .05 < o < 1.1))
     seg = []
@@ -146,11 +145,12 @@ def _pipe_lines(idx, units, turned=0.0):
     for u in units:
         w = d * UNITS[u]
         w = w[(w > .05) & (w < 1.1)]
-        near = np.abs(w[:, None] / od[None] - 1).min(axis=1) < .006 if len(w) else np.array([])
-        share[u] = (near.sum() / len(d), int(near.sum()))
+        off = np.abs(w[:, None] / od[None] - 1) if len(w) else np.ones((1, len(od)))
+        near = off.min(axis=1) < .006
+        share[u] = (near.sum() / len(d), int(near.sum()), len(set(off.argmin(axis=1)[near].tolist())))
     o = sorted(share, key=lambda u: -share[u][0])
     best, second = share[o[0]], share[o[1]] if len(o) > 1 else (0, 0)
-    return (o[0], best[0], len(d)) if best[1] >= 8 and best[0] > (.8 if o[0] == "cm" else .55) and best[0] > 2 * second[0] else None
+    return (o[0], best[0], len(d), best[2]) if best[1] >= 8 and best[0] > (.8 if o[0] == "cm" else .55) and best[0] > 2 * second[0] else None
 
 
 def tagged(idx, turned: float = 0.0) -> list:

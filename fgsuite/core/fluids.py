@@ -63,6 +63,12 @@ BUILTIN = {
     "Fuel oil": (250.0, 0.7, None, False, True, "High flash point"),
     "Lube / thermal oil": (350.0, 0.9, None, False, True, "High flash point; oil mist from a pressurised leak"),
     "Glycol (TEG)": (150.2, 0.9, None, False, True, "High flash point"),
+    "Glycol (MEG)": (62.07, 3.2, None, False, True, "High flash point"),
+    "Lean amine": (119.2, 1.4, None, False, True, "MDEA solution: the water in it makes it hard to light; the values are of pure MDEA"),
+    "Rich amine": (22.0, 4.5, None, False, True, "A leak gives off the gas dissolved in it, so it is taken as that gas: enter its H2S content"),
+    "Acid gas": (39.0, 4.0, 100.0, True, False, "H2S + CO2 from the regenerator, heavier than air. Its CO2 makes it harder to light than the values say: enter the H2S content"),
+    "NGL": (58.0, 1.6, None, False, True, "Ethane to pentane mixture, flashes when it leaks"),
+    "Molten sulphur": (256.5, 3.3, None, False, False, "H2S dissolved in it collects over the liquid: enter its content"),
     "Acetylene": (26.04, 2.5, None, False, False, "Not seen by most hydrocarbon IR heads: use catalytic detectors"),
 }
 
@@ -72,10 +78,15 @@ FP_NBP = {
     "Ethylene": (-136, -104), "Propane": (-104, -42), "Propylene": (-108, -48), "LPG": (-80, -30), "Butane": (-60, -1),
     "Condensate": (-40, 40), "Crude oil": (-20, 60), "Gasoline vapour": (-43, 40), "Naphtha": (-22, 40), "Benzene": (-11, 80),
     "Methanol": (11, 65), "Jet fuel / kerosene": (38, 150), "Diesel": (60, 180), "Fuel oil": (66, 200),
-    "Lube / thermal oil": (200, 350), "Glycol (TEG)": (166, 285), "Hydrogen": (-253, -253), "Acetylene": (-18, -84),
+    "Lube / thermal oil": (200, 350), "Glycol (TEG)": (166, 285), "Glycol (MEG)": (111, 197), "Lean amine": (127, 247), "Rich amine": (-188, -160), "Acid gas": (-82, -60),
+    "NGL": (-80, -30), "Molten sulphur": (168, 445), "Hydrogen": (-253, -253), "Acetylene": (-18, -84),
     "NH3": (None, -33), "H2S": (-82, -60), "Cl2": (None, -34), "SO2": (None, -10), "CO": (-191, -191), "HCl": (None, -85),
     "CO2": (None, -78),
 }
+
+
+# streams that carry H2S in a gas plant: its content has to be asked
+SOUR = ("Rich amine", "Acid gas", "Sour gas", "Molten sulphur", "H2S")
 
 
 def flammable(fp: "FluidProps | None") -> bool:
@@ -85,7 +96,7 @@ def flammable(fp: "FluidProps | None") -> bool:
 
 def hydrogen_like(fp: "FluidProps | None") -> bool:
     """Burns without the CO2 band that hydrocarbon IR flame heads look for."""
-    return bool(fp) and fp.name.lower() in ("hydrogen", "nh3", "h2s")
+    return bool(fp) and fp.name.lower() in ("hydrogen", "nh3", "h2s", "acid gas", "molten sulphur")
 
 
 COLD_DENSE = ("LNG", "Ammonia", "NH3")

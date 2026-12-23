@@ -31,6 +31,7 @@ import ezdxf
 from . import assets as AS
 from . import cad as C
 from . import geom_ops as GO
+from . import label as LB
 from . import near as NR
 from . import numbers as N
 from . import piping as P
@@ -500,7 +501,7 @@ def _recognise(s: Session, graph=None) -> dict:
             if v.dxftype() in ("TEXT", "MTEXT", "ATTRIB"):
                 try:
                     p_ = v.dxf.insert
-                    all_texts.append(((v.plain_text() if v.dxftype() == "MTEXT" else v.dxf.text),
+                    all_texts.append((LB.of(v),
                                       *tf0.to_local(p_.x, p_.y)))
                 except Exception:  # noqa: BLE001
                     pass
@@ -677,7 +678,7 @@ def _recognise(s: Session, graph=None) -> dict:
     live = [r for r, it in zip(rec.runs, [i for i in items if i.kind == "pipe"]) if it.include]
     if graph is None and live:
         graph = build_trace_graph(s, df.trace_snap, df.trace_gap, "snap")
-    found = EQ.survey(s, items, live, all_texts, graph)
+    found = EQ.survey(s, items, live, all_texts, graph, rec.runs)
     s.found = found
     for c in EQ.leak_points(live, rec.circles, all_texts, graph, [(v, b) for v, b, _i in found]):
         z, best = df.pipe_cl_z, None
@@ -779,6 +780,12 @@ def _network_filter(items, roles, el):
         good = any(roles.get(pipes[i].layer, "auto") == "piping" or "default" not in pipes[i].note for i in g)
         return L * (100 if good else 1)
     main = max(groups.values(), key=score)
+    # a second train or unit has a network of its own: as large, with the same pipe sizes, and pipes that branch off each other
+    size, ods = score(main), {round(pipes[i].od, 3) for i in main}
+    for g in list(groups.values()):
+        if g is not main and len(g) >= 4 and score(g) >= .4 * size and {round(pipes[i].od, 3) for i in g} <= ods \
+                and len({round(math.degrees(math.atan2(pipes[i].y2 - pipes[i].y1, pipes[i].x2 - pipes[i].x1)) % 180 / 5) % 36 for i in g}) > 1:
+            main = main + g
     for i, it in enumerate(pipes):
         if i not in main and roles.get(it.layer, "auto") == "auto" and it.include:
             it.include = False

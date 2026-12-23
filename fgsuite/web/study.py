@@ -281,7 +281,8 @@ class Study:
             alts = []
             for ty in tries:
                 got, hist = optimise(w, z, hz, tmpl, r["target"], need, int(d.get("n") or 60), pitch, beams={"point": False, "beam": "only", "both": True}[ty],
-                                     quality=quality, leaks=bool(d.get("leaks")), price=float(d["price"]) if d.get("price") else None, exact=bool(d.get("exact")))
+                                     quality=quality, leaks=bool(d.get("leaks")), price=float(d["price"]) if d.get("price") else None, exact=bool(d.get("exact")),
+                                     levels=not (d.get("height") and hz == "fire"))
                 nb = sum(x.kind == "opgd" for x in got)
                 from ..core.optimizer import beam_cost
                 pr = float(d["price"]) if d.get("price") else beam_cost(w, z, tmpl.z)
@@ -293,7 +294,15 @@ class Study:
             w.detectors += got
             new += got
             start = hist[0][1] if hist else None
-            rows.append({"zone": z.id, "hazard": hz, "added": len(got), "changed": len(ch), "before": _r(before if ch else start) if not fresh else r["achieved"], "start": _r(start),
+            cap, after = int(d.get("n") or 60), hist[-1][1] if hist else None
+            stop = "" if d.get("exact") or after is None or after >= r["target"] - 1e-6 else "cap" if len(got) >= cap else "none"
+            more = 0
+            if stop == "cap" and len(hist) > 3:           # at the rate of the last ones, at least so many more
+                k = max(len(hist) // 3, 1)
+                more = int((r["target"] - after) / max((hist[-1][1] - hist[-1 - k][1]) / (hist[-1][0] - hist[-1 - k][0] or 1), 1e-4)) + 1
+            rows.append({"stop": stop, "more": min(more, 999), "bands": self._open_bands(w, z, hz, need) if stop else [],
+                         "high": sum(x.z > tmpl.z + 3 for x in got) if hz == "fire" else 0,
+                         "zone": z.id, "hazard": hz, "added": len(got), "changed": len(ch), "before": _r(before if ch else start) if not fresh else r["achieved"], "start": _r(start),
                          "after": _r(hist[-1][1]) if hist else None, "target": r["target"], "min_acc": r["min_acc"],
                          "history": [[k, _r(c)] for k, c in hist], "ids": [x.id for x in got], "type": best["type"],
                          "alts": [{**{k: v for k, v in a.items() if k not in ("got", "hist")}, "new": [asdict(x) for x in a["got"]],
@@ -302,6 +311,31 @@ class Study:
         self.progress["auto_layout"] = 100
         idle = self._idle_existing(w) if any(x.existing for x in w.detectors) else []
         return {"idle": idle, "new": [asdict(x) for x in new], "changes": list(changes.values()), "rows": rows, "removed": gone}
+
+    def _open_bands(self, w, z, hz, k) -> list:
+        """[[from, to, share seen]] of the heights of a zone where less than half of the volume is seen, in metres."""
+        import numpy as np
+
+        from ..core.coverage import build_grid, detector_mask, zone_detectors_for
+        from ..core.occlusion import project_solids
+        g = build_grid(w, z, None)
+        pts, solids = g.pts[g.graded], project_solids(w)
+        if not len(pts):
+            return []
+        cn = np.zeros(len(pts), int)
+        for x in zone_detectors_for(w, z, hz):
+            cn += detector_mask(w, z, x, hz, pts, solids)
+        out, step = [], max(1.0, round((z.ceiling_z - z.floor_z) / 8, 1))
+        for i in range(8):
+            a, b = z.floor_z + i * step, z.floor_z + (i + 1) * step
+            q = (pts[:, 2] >= a) & (pts[:, 2] < b)
+            v = float((cn[q] >= k).mean()) if q.any() else 1.0
+            if v < .5:
+                if out and abs(out[-1][1] - a) < 1e-6:
+                    out[-1] = [out[-1][0], _r(min(b, z.ceiling_z), 1), _r(min(out[-1][2], v))]
+                else:
+                    out.append([_r(a, 1), _r(min(b, z.ceiling_z), 1), _r(v)])
+        return out
 
     def _idle_existing(self, w) -> list:
         """Tags of existing detectors that see (almost) nothing of any graded volume."""
@@ -508,7 +542,8 @@ class Study:
                 p.leak_sources.append(new)
                 n["leaks"] += 1
         n["zones"] = self._zones_from_drawing(sess, last.get("zone_vals", {}), now.setdefault("zone_vals", {}), auto)
-        n["equipment"], n["ask"] = self._equipment_from_drawing(sess, last, now, auto)
+        n["equipment"], n["ask"], n["left"] = self._equipment_from_drawing(sess, last, now, auto)
+        n["doubt"] = now.pop("doubt")
         eq0 = len(p.equipment)
         ST.update(p)
         n["piping"] = len(p.equipment) - eq0
@@ -543,13 +578,13 @@ class Study:
         except (OSError, ValueError, KeyError):
             texts = []
         s0, proc = ST.main(p), self._process()
-        n = ask = 0
-        for e, it, v, fluid, words in CS.drawn_equipment(items, sess.roles, texts, [r for r in p.pipe_runs if r.include], proc):
+        n, ask, fresh = 0, 0, []
+        drawn, left = CS.drawn_equipment(items, sess.roles, texts, [r for r in p.pipe_runs if r.include], proc)
+        for e, it, v in drawn:
+            fluid, words = v.fluid, v.said
             eid, box = "drw-" + it.id, (e.x, e.y, e.x + e.length, e.y + e.width)
             o = next((q for q in p.equipment if q.id == eid), None)
             was = was_all.get(it.id) if o is not None else None
-            if fluid == "" and not it.eq_type and not it.stream:
-                continue                                # water, air ...: an obstruction only
             if o is None and auto and it.id in was_all:
                 vals_all[it.id] = was_all[it.id]        # deleted in the study
                 continue
@@ -584,16 +619,27 @@ class Study:
                     if zero and "pressure_psig" not in o.own:
                         o.own.append("pressure_psig")
                 p.equipment.append(o)
+                fresh.append(o)
             else:
                 self._write(o, vals, was, () if auto else ("x", "y", "length", "width", "elevation", "height"))
                 if was is not None and was.get("eq_type") != vals["eq_type"] or it.eq_type:
-                    o.notes = o.notes.replace(CS.TYPE_ASK, "")
+                    o.notes = CS.type_known(o.notes)
             vals_all[it.id] = vals
             n += 1
             ask += CS.TYPE_ASK in o.notes
+        ST.split(p, fresh)
         ids = {"drw-" + k for k in vals_all}
-        p.equipment = [q for q in p.equipment if not q.id.startswith("drw-") or q.id in ids]
-        return n, ask
+        here = {i.id for i in items}                    # one that was put back by the engineer stays as long as it is drawn
+        p.equipment = [q for q in p.equipment if not q.id.startswith("drw-") or q.id in ids or q.id[4:] in here and q.id[4:] in {x["item"] for x in left}]
+        p.d3d_settings["eq_left"] = left = CS.not_there(left, p.equipment)
+        now["left"] = [q["item"] for q in left]
+        # what the recognition was not sure of asks in the study too, once
+        open_ = {q.get("from") for q in p.d3d_settings.get("eq_review") or []}
+        doubt = [i for i in sess.items if not i.include and i.note.startswith("check: is it equipment?")]
+        rows = CS.not_there([CS.question(i) for i in doubt if i.id in open_ or i.id not in last.get("asked", [])], p.equipment)
+        p.d3d_settings["eq_review"] = [q for q in p.d3d_settings.get("eq_review") or [] if not q.get("from")] + rows
+        now["asked"], now["doubt"] = [i.id for i in doubt], len(rows)
+        return n, ask, [q["tag"] or q["words"][:30] for q in left if not auto or q["item"] not in last.get("left", [])]
 
     def zones_round(self) -> int:
         """Zones round everything that stands in no zone."""
@@ -665,6 +711,10 @@ class Study:
                     ST.follow(e, q, k)
                 else:
                     ST.follow(e, s)
+        made = ST.split(p, [e for e in p.equipment if e.notes.startswith("auto from CAD")])
+        if made:
+            r.notes.append("Streams made from the texts of the drawing: " + ", ".join(q.name for q in made)
+                           + ". They still have the pressure, temperature and H2S of the main stream: set them once in the fluids of the study.")
         ST.update(p)
         self.dirty = True
         return asdict(r)

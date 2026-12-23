@@ -89,6 +89,14 @@ def _model(p: Project, add):
         cx, cy = e.x + e.length / 2, e.y + e.width / 2
         if z and not (z.x0 <= cx <= z.x1 and z.y0 <= cy <= z.y1):
             add("warn", f"{e.tag} is assigned to {z.name} but stands outside it", f"{e.tag} تابعة لـ {z.name} لكن مكانها بره المنطقة", f"equipment:{e.id}")
+    sour = [e for e in p.equipment if e.fluid in F.SOUR and e.h2s_ppm <= 0 and not getattr(F.get(p, e.fluid), "toxic", False)] if p.philosophy.toxic_gas is not False else []
+    if sour:
+        t = _few([f"{e.tag} ({e.fluid})" for e in sour])
+        add("warn", f"This fluid carries H2S, but its content is not given: {t}", f"المائع ده بيبقى فيه H2S ونسبته مش مكتوبة: {t}", f"equipment:{sour[0].id}")
+    twice = [e for e in p.equipment if e.tag.endswith(")") and e.tag[-4:-1].strip("( ").isdigit() and e.notes.startswith("auto from CAD") and any(q.tag == e.tag.rsplit(" (", 1)[0] for q in p.equipment)]
+    if twice:
+        t = _few([e.tag for e in twice])
+        add("warn", f"One tag stands on more than one item of the drawing: {t}. Give each its own", f"نفس التاج مكتوب على أكتر من معدة في الرسمة: {t}. اكتب لكل واحدة تاجها", f"equipment:{twice[0].id}")
     ask = [e for e in p.equipment if ", type not known - check" in e.notes]
     if ask:
         t = _few([e.tag for e in ask])

@@ -23,6 +23,8 @@ import ezdxf
 from ezdxf import bbox
 from ezdxf import path as dxfpath
 
+from . import label as LB
+
 UNITS = {  # label: metres per drawing unit
     "mm": 0.001, "cm": 0.01, "m": 1.0, "in": 0.0254, "ft": 0.3048, "dm": 0.1, "yd": 0.9144, "km": 1000.0,
 }
@@ -649,7 +651,7 @@ class DrawingIndex:
                     continue
                 if t in ("TEXT", "MTEXT", "ATTRIB"):
                     try:
-                        txt = v.plain_text() if t == "MTEXT" else v.dxf.text
+                        txt = LB.of(v)
                         if txt and str(txt).strip():
                             ins, rot = _text_place(v)
                             h = float(v.dxf.get("char_height" if t == "MTEXT" else "height", 0) or 0)

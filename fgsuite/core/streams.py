@@ -47,6 +47,26 @@ def follow(e: Equipment, s: Stream | None, key: str = ""):
              and not (f == "tox_gas" and not e.h2s_ppm)]
 
 
+def split(p: Project, items) -> list:
+    """Items whose own text names another fluid (lean amine, condensate ...) get a stream of that fluid, so that its pressure, temperature
+    and H2S are typed once. One made before is used again. Returns the new streams."""
+    s0, new = main(p), []
+    todo = [e for e in items if e.stream == "" and "fluid" in e.own]
+    for fluid in dict.fromkeys(e.fluid for e in todo):
+        mine = [e for e in todo if e.fluid == fluid]
+        s = next((q for q in p.streams[1:] if q.fluid == fluid), None)
+        if s is None:
+            if len(mine) < 2 and fluid not in F.SOUR:
+                continue
+            e = next((e for e in mine if "pressure_psig" not in e.own), mine[0])
+            s = of(fluid, p, **{f: getattr(e, f) for f in ("temp_c", "h2s_ppm", "tox_gas")}, pressure_psig=s0.pressure_psig if s0 is not None else 0.0)
+            p.streams.append(s)
+            new.append(s)
+        for e in mine:
+            follow(e, s, s.id)
+    return new
+
+
 def infer(p: Project):
     """A study from before the streams: the most common process data become the main stream."""
     if p.streams or not p.equipment:
