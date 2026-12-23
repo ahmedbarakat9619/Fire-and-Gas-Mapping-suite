@@ -42,6 +42,10 @@ def _basis(p: Project, add):
     if off:
         add("warn", f"Toxic gas is left out of the study, but these hold a toxic component: {_few(off)}",
             f"الغاز السام مش داخل في الدراسة، لكن دي فيها مكون سام: {_few(off)}", "stream")
+    own = sorted({x.fluid for x in p.equipment + p.streams if (F.get(p, x.fluid) or F.get(p, "Methane")).toxic}) if not tox_on and not off else []
+    if own:
+        add("warn", f"Toxic gas is left out of the study, but {_few(own)} is toxic itself: nothing would warn the people",
+            f"الغاز السام مش داخل في الدراسة، لكن {_few(own)} سام في حد ذاته: مفيش حاجة هتنبّه الناس", "stream")
     have = [k for k, _, _ in R.REQUIRED_INPUTS if i.inputs_available.get(k)]
     n = len(R.REQUIRED_INPUTS)
     add("ok" if len(have) == n else "warn", f"Input documents: {len(have)} of {n} available (each missing one is an assumption)",

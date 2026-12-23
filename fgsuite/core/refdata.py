@@ -224,6 +224,56 @@ GAS_DETECTOR_LIBRARY = {
     "NDIR CO2": {"kind": "toxic", "gas": "CO2"},
 }
 
+# ---------------------------------------------------------------------------
+# The engineer's own entries (Project.library), next to the built-in ones
+# ---------------------------------------------------------------------------
+EQUIPMENT_LIKE = {}  # own equipment type -> the built-in type whose likelihood factor it takes
+_OWN = []            # [(dict, key)] put in by use_own
+
+
+def use_own(lib: dict, keep: bool = False) -> None:
+    """Make the own equipment types, detector models and toxic gases of a study known everywhere. Built-in entries cannot
+    be replaced; the entries of the study before are taken out unless ``keep``."""
+    if not keep:
+        for d, k in _OWN:
+            d.pop(k, None)
+        _OWN.clear()
+
+    def put(d, k, v):
+        own = any(a is d and b == k for a, b in _OWN)
+        if own or k not in d:
+            if not own:
+                _OWN.append((d, k))
+            d[k] = v
+
+    def num(x, k, v):
+        try:
+            return float(x[k]) if x.get(k) not in (None, "") else v
+        except (TypeError, ValueError):
+            return v
+    for x in (lib or {}).get("equipment", []):
+        n, like = str(x.get("name") or "").strip(), x.get("like")
+        if n and (n not in EQUIPMENT_BASE_FREQUENCY or n in EQUIPMENT_LIKE):
+            like = like if like in EQUIPMENT_BASE_FREQUENCY and like not in EQUIPMENT_LIKE else "Pressure vessel/reactor"
+            put(EQUIPMENT_LIKE, n, like), put(EQUIPMENT_BASE_FREQUENCY, n, EQUIPMENT_BASE_FREQUENCY[like]), put(EQUIPMENT_AR, n, n)
+    for x in (lib or {}).get("detectors", []):
+        n, k = str(x.get("name") or "").strip(), x.get("kind")
+        if not n:
+            continue
+        if k == "flame":
+            put(FLAME_DETECTOR_LIBRARY, n, {"range_m": max(1.0, num(x, "range_m", 30.0)), "hfov": min(180.0, max(10.0, num(x, "hfov", 90.0))),
+                                            "vfov": min(180.0, max(10.0, num(x, "vfov", 90.0))), "edge_factor": min(1.0, max(.1, num(x, "edge_factor", .5))),
+                                            **({"h2": True} if x.get("h2") else {})})
+        elif k in ("point_gas", "toxic", "opgd"):
+            put(GAS_DETECTOR_LIBRARY, n, {"kind": k, **({"gas": x["gas"]} if x.get("gas") else {}),
+                                          **({"max_path_m": max(5.0, num(x, "max_path_m", 120.0))} if k == "opgd" else {})})
+    for x in (lib or {}).get("toxic", []):
+        n = str(x.get("name") or "").strip()
+        if n and num(x, "idlh", 0) > 0:
+            i = num(x, "idlh", 0)
+            put(TOXIC_GASES, n, (i, num(x, "stel", round(i * .1, 3)), num(x, "twa", round(i * .05, 3)), num(x, "rd", 1.0)))
+
+
 DETECTOR_KINDS = {
     "flame": "Flame detector",
     "point_gas": "Point flammable gas detector",

@@ -60,6 +60,7 @@ class Study:
 
     def set_project(self, p: Project, path: str = "", dirty=False):
         from ..core.streams import infer
+        R.use_own(p.library)
         infer(p)
         self.p, self.path, self.dirty = p, path, dirty
         self.cov_cache = {}
@@ -153,7 +154,7 @@ class Study:
                 "toxic_gases": R.TOXIC_GASES, "eq_freq": R.EQUIPMENT_BASE_FREQUENCY, "occ_adj": {k: v[0] for k, v in R.OCCUPANCY.items()},
                 "ign_adj": {k: v[0] for k, v in R.IGNITION.items()}, "cong_adj": {k: v[0] for k, v in R.CONGESTION.items()},
                 "phase_c": R.PHASE_CONSEQUENCE, "grades": {"fire": R.FIRE_GRADES, "gas": R.FLAM_GRADES, "toxic": R.TOXIC_GRADES},
-                "equipment_types": list(R.EQUIPMENT_AR.keys()), "equipment_ar": R.EQUIPMENT_AR,
+                "equipment_types": list(R.EQUIPMENT_AR.keys()), "equipment_ar": R.EQUIPMENT_AR, "eq_like": R.EQUIPMENT_LIKE,
                 "occupancy": list(R.OCCUPANCY_AR.keys()), "occupancy_ar": R.OCCUPANCY_AR,
                 "ignition": list(R.IGNITION_AR.keys()), "ignition_ar": R.IGNITION_AR,
                 "congestion": list(R.CONGESTION_AR.keys()), "congestion_ar": R.CONGESTION_AR,
@@ -178,7 +179,7 @@ class Study:
         import json
         d = self.p.to_dict()
         keep = {k: d[k] for k in ("zones", "equipment", "detectors", "obstacles", "null_zones", "pipe_runs", "fittings", "fluids", "philosophy",
-                                  "grid_res_m")}
+                                  "library", "grid_res_m")}
         keep["leaks"] = [[s.x, s.y, s.z, s.confirmed] for s in self.p.leak_sources]
         keep["d"] = {k: self.p.d3d_settings.get(k) for k in ("ignition_for_gas", "cloud_conc_lel")}
         return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()
@@ -810,6 +811,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             return st.progress
         if path == "/study/project":  # whole project from the page
             st.p = Project.from_dict(d["project"])
+            R.use_own(st.p.library)
             from ..core import streams as ST
             ch = ST.update(st.p)                   # what follows from the fluids and the pipes: the page takes it over
             st.dirty = True

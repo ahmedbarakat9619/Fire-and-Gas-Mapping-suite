@@ -383,6 +383,7 @@ class Project:
     null_zones: list = field(default_factory=list)  # NullZone entries
     leak_sources: list = field(default_factory=list)  # LeakSource entries
     fluids: list = field(default_factory=list)  # Fluid entries (project-specific additions)
+    library: dict = field(default_factory=dict)  # own equipment types, detector models, toxic gases (refdata.use_own)
     streams: list = field(default_factory=list)  # Stream entries: the main fluid of the study first
     cad: dict = field(default_factory=dict)  # CadSettings (source DXF, units, window, origin, rotation)
     pipe_runs: list = field(default_factory=list)  # PipeRun entries (3D model)
@@ -453,6 +454,10 @@ class Project:
         p.null_zones = [_from_dict(NullZone, x) for x in d.get("null_zones", [])]
         p.leak_sources = [_from_dict(LeakSource, x) for x in d.get("leak_sources", [])]
         p.fluids = [_from_dict(Fluid, x) for x in d.get("fluids", [])]
+        p.library = dict(d.get("library") or {})
+        if p.library:
+            from .refdata import use_own
+            use_own(p.library, keep=True)
         p.cad = dict(d.get("cad", {}))
         p.pipe_runs = [_from_dict(PipeRun, x) for x in d.get("pipe_runs", [])]
         p.fittings = [_from_dict(Fitting, x) for x in d.get("fittings", [])]

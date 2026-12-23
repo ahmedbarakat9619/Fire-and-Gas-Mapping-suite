@@ -99,7 +99,7 @@ def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True, pro
 
     out = {}
     common = [
-        f"Step 1 base frequency factor ({eq.eq_type}) = {base_f:+g}",
+        f"Step 1 base frequency factor ({eq.eq_type}{', own type, taken like ' + R.EQUIPMENT_LIKE[eq.eq_type] if eq.eq_type in R.EQUIPMENT_LIKE else ''}) = {base_f:+g}",
         f"Step 2 occupancy adjustment ({occ_lbl}) = {occ_adj:+g}",
     ]
     cons_common = [
