@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
 from . import numbers as N
@@ -21,6 +22,8 @@ NPS_OD = {0.0213: '1/2"', 0.0334: '1"', 0.0483: '1-1/2"', 0.0603: '2"', 0.0889: 
           0.2191: '8"', 0.2731: '10"', 0.3239: '12"', 0.3556: '14"', 0.4064: '16"', 0.4572: '18"', 0.508: '20"',
           0.6096: '24"', 0.762: '30"', 0.9144: '36"'}
 OD_TOL = 0.015  # m
+_ODS = list(NPS_OD)              # ascending
+_OD_MID = [(a + b) / 2 for a, b in zip(_ODS, _ODS[1:])]
 
 
 @dataclass
@@ -101,8 +104,14 @@ class Recognition:
 
 # ----------------------------------------------------------------------------- geometry extraction
 def extract(doc, settings: CadSettings, min_len: float = 0.05):
-    """Straight segments, circles and texts of the plot window, in local metres."""
+    """Straight segments, circles and texts of the plot window, in local metres. The last answer is kept with the drawing:
+    one study asks for it more than once."""
     tf = settings.transform()
+    key = (tf.origin_x, tf.origin_y, tf.scale, tf.rot_deg, tuple(settings.window or ()), tuple(settings.skip_layers), min_len)
+    kept = getattr(doc, "_fg_extract", None)
+    if kept is not None and kept[0] == key:
+        extract.wide = kept[2]
+        return tuple(list(q) for q in kept[1])
     skip = {s.lower() for s in settings.skip_layers}
     segs, circles, texts, wide = [], [], [], []
     for e in doc.modelspace():
@@ -130,7 +139,7 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
             elif t in ("LWPOLYLINE", "POLYLINE"):
                 closed = bool(getattr(v, "closed", False) or getattr(v, "is_closed", False))
                 try:
-                    pts = [tf.to_local(p[0], p[1]) for p in (v.get_points("xy") if t == "LWPOLYLINE"
+                    pts = [tf.to_local(p[0], p[1]) for p in (v.lwpoints if t == "LWPOLYLINE"
                                                               else [(q.dxf.location.x, q.dxf.location.y)
                                                                     for q in v.vertices])]
                 except Exception:  # noqa: BLE001
@@ -143,7 +152,7 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
                     try:
                         width = float(v.dxf.get("const_width", 0.0) or 0.0)
                         if not width:
-                            ws = [max(p[2], p[3]) for p in v.get_points("xyseb")]
+                            ws = [max(p[2], p[3]) for p in v.lwpoints]
                             width = max(ws) if ws and min(ws) == max(ws) else 0.0
                     except Exception:  # noqa: BLE001
                         width = 0.0
@@ -162,12 +171,13 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
                     c = v.ocs().to_wcs(c)
                 circles.append((*tf.to_local(c[0], c[1]), v.dxf.radius * tf.scale, lay))
     extract.wide = wide  # pipes drawn as wide polylines (segment, width in m)
-    return segs, circles, texts
+    doc._fg_extract = (key, (segs, circles, texts), wide)
+    return list(segs), list(circles), list(texts)
 
 
 # ----------------------------------------------------------------------------- runs
 def _match_od(sp: float):
-    best = min(NPS_OD, key=lambda od: abs(od - sp))
+    best = _ODS[bisect_left(_OD_MID, sp)]
     return (best, NPS_OD[best]) if abs(best - sp) < OD_TOL else (None, None)
 
 
@@ -203,18 +213,21 @@ def _project(segs, angle, join_tol: float = 0.02):
 def _drop_centrelines(lines):
     """Remove lines lying midway between two overlapping parallel lines (pipe centre lines). Lines are sorted by v;
     neighbours are found by bisection, so the cost is ~n log n instead of n^3 on large drawings."""
-    import bisect
     vs = [l[0] for l in lines]
     cl = set()
     for i, c in enumerate(lines):
-        lo = bisect.bisect_left(vs, c[0] - 0.5)
+        lo, c1, c2 = bisect_left(vs, c[0] - 0.5), c[1], c[2]
+        if c2 - c1 <= 0.2:
+            continue
         for j in range(lo, i):
             a = lines[j]
             if a[0] >= c[0]:
                 break
+            if min(a[2], c2) - max(a[1], c1) <= 0.2:
+                continue
             target = 2 * c[0] - a[0]
-            k0 = bisect.bisect_left(vs, target - 0.004)
-            k1 = bisect.bisect_right(vs, target + 0.004)
+            k0 = bisect_left(vs, target - 0.004)
+            k1 = bisect_right(vs, target + 0.004)
             for k in range(k0, k1):
                 bb = lines[k]
                 if bb[0] > c[0] and min(a[2], bb[2], c[2]) - max(a[1], bb[1], c[1]) > 0.2:
@@ -226,7 +239,6 @@ def _drop_centrelines(lines):
 
 
 def _runs_in_group(lines, angle, min_len=0.5):
-    import bisect
     out = []
     lines = _drop_centrelines([l for l in lines if not l[4]])  # closed polylines = buildings / supports / symbols
     vs = [l[0] for l in lines]
@@ -237,15 +249,15 @@ def _runs_in_group(lines, angle, min_len=0.5):
             sp = b[0] - a[0]
             if sp > max_sp:
                 break
-            od, nps = _match_od(sp)
-            if not od:
-                continue
             ov0, ov1 = max(a[1], b[1]), min(a[2], b[2])
             if ov1 - ov0 <= min_len:
                 continue
+            od, nps = _match_od(sp)
+            if not od:
+                continue
             # a real parallel line between the two edges means they are not one pipe (small marks are ignored)
             lim = max(0.5, 0.25 * (ov1 - ov0))
-            k0, k1 = bisect.bisect_right(vs, a[0]), bisect.bisect_left(vs, b[0])
+            k0, k1 = bisect_right(vs, a[0]), bisect_left(vs, b[0])
             between = any(min(lines[k][2], ov1) - max(lines[k][1], ov0) > lim for k in range(k0, k1))
             if not between:
                 out.append(Run(angle, round((a[0] + b[0]) / 2, 4), round(ov0, 4), round(ov1, 4), od, nps, a[3]))

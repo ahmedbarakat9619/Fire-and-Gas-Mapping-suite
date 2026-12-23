@@ -457,15 +457,16 @@ def leak_points(runs, circles, texts=(), g=None, found=()) -> list:
         grid.setdefault((math.floor(c[0]), math.floor(c[1])), []).append(i)
     near = lambda x, y: [C[i] for gx in (-1, 0, 1) for gy in (-1, 0, 1) for i in grid.get((math.floor(x) + gx, math.floor(y) + gy), ())]  # noqa: E731
     words = [(t[1], t[2], str(t[0]).strip()) for t in texts]
+    legs = [(p, a, b, L, .5 * p.od + .02) for p in runs if p.od > .08 for a, b in (_ends(p),) if (L := math.dist(a, b)) > .05]
     for x, y, r, lay in C:
         if r > .11:
             continue                                      # the ball of a valve, a branch pipe
         host = None
-        for p in runs:
-            a, b = _ends(p)
-            L = math.dist(a, b)
+        for p, a, b, L, reach in legs:
+            if r >= .3 * p.od or host is not None and p.od <= host[0].od:
+                continue
             k = _seg((x, y), a, b)
-            if L > .05 and k <= .5 * p.od + .02 and p.od > .08 and r < .3 * p.od and (host is None or p.od > host[0].od):
+            if k <= reach:
                 t = ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / L
                 if .0 < t < L:
                     host = (p, k)
@@ -492,9 +493,10 @@ def leak_points(runs, circles, texts=(), g=None, found=()) -> list:
         kind = "drain" if re.search(r"^D\b|DRAIN|تصريف", u) else "vent" if re.search(r"^V\b|VENT|تهوية", u) else "instrument" if say else "small_bore"
         add(kind, x, y, w, ", ".join(why))
     # blinds and closures that are written at the end of a pipe
-    for p in runs:
+    shut = [w for w in words if re.search(r"BLIND|CLOSURE|\bDOOR\b|\bBF\b|سدة", w[2].upper())]
+    for p in runs if shut else ():
         for e in _ends(p):
-            t = next((t for tx, ty, t in words if math.hypot(tx - e[0], ty - e[1]) < 1.2 + p.od and re.search(r"BLIND|CLOSURE|\bDOOR\b|\bBF\b|سدة", t.upper())), "")
+            t = next((t for tx, ty, t in shut if math.hypot(tx - e[0], ty - e[1]) < 1.2 + p.od), "")
             if t:
                 add("closure", *e, .7, f"text '{t[:30]}' at the end of the {p.nps} pipe")
     for v, box in found:

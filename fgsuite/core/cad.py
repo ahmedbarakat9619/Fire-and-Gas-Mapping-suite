@@ -48,6 +48,8 @@ class CadTransform:
 
     def to_local(self, x, y):
         dx, dy = (x - self.origin_x) * self.scale, (y - self.origin_y) * self.scale
+        if not self.rot_deg:
+            return dx, dy
         c, s = math.cos(math.radians(self.rot_deg)), math.sin(math.radians(self.rot_deg))
         return c * dx - s * dy, s * dx + c * dy
 
@@ -506,7 +508,7 @@ class SafeDxf:
                 self.msp.add_arc(P(c.x, c.y), e.dxf.radius * tf.scale, tf.angle_to_local(e.dxf.start_angle),
                                  tf.angle_to_local(e.dxf.end_angle), dxfattribs=a)
             elif t == "LWPOLYLINE":
-                pts = [(*P(p[0], p[1]), 0, 0, p[4]) for p in e.get_points("xyseb")]
+                pts = [(*P(p[0], p[1]), 0, 0, p[4]) for p in e.lwpoints]
                 if len(pts) > 1:
                     self.msp.add_lwpolyline(pts, format="xyseb", close=e.closed, dxfattribs=a)
             elif t in ("POLYLINE", "SPLINE", "ELLIPSE"):
@@ -558,9 +560,10 @@ def clean_to_local(doc, settings: CadSettings, out_path: str, overlays: dict | N
     tf = settings.transform()
     w = SafeDxf()
     kept = skipped = 0
+    drop = {s.lower() for s in settings.skip_layers} | DEFAULT_SKIP_LAYERS
     for e in doc.modelspace():
         lay = e.dxf.get("layer", "0")
-        if lay.lower() in {s.lower() for s in settings.skip_layers} | DEFAULT_SKIP_LAYERS:
+        if lay.lower() in drop:
             continue
         if e.dxftype() in ANNOTATION_TYPES or not entity_in_window(e, settings.window):
             continue
