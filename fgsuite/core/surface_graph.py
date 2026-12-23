@@ -455,8 +455,10 @@ def _cells_for_segments(S: np.ndarray, h: float, ox: float, oy: float, pad: floa
             keys.append(cx * 1_000_003 + cy)
     ids = np.concatenate(ids)
     keys = np.concatenate(keys)
-    u = np.unique(np.stack([ids, keys], 1), axis=0)
-    return u[:, 0], u[:, 1]
+    lo = int(keys.min())                      # one number per pair: sorting numbers is far quicker than sorting rows
+    m = int(keys.max()) - lo + 1
+    u = np.unique(ids * m + (keys - lo))
+    return u // m, u % m + lo
 
 
 class _Grid:
@@ -525,7 +527,7 @@ def _pairs(keys, ids, n, small=8):
     lo, hi = np.minimum(a, b), np.maximum(a, b)
     m = lo != hi
     pr = lo[m] * n + hi[m]
-    pr.sort(kind="stable")
+    pr.sort()
     if len(pr):
         pr = pr[np.concatenate([[True], pr[1:] != pr[:-1]])]
     return pr // n, pr % n

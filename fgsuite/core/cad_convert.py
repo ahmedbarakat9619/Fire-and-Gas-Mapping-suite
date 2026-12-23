@@ -768,7 +768,7 @@ def _door_gaps(loose, tol=0.01):
 def drawn_areas(s: Session) -> list:
     """Closed outlines on the zone / null-zone layers of the drawing: [{"kind", "name", "layer", "box"}] in local metres."""
     st, out = s.cad_settings(), []
-    tf, doc = st.transform(), C.read(s.source)
+    tf, doc = st.transform(), C.get_index(s.source).doc
     texts = [(t[0], t[1], t[2], t[5]) for t in local_texts(s, 10 ** 9)]
     for e in doc.modelspace():
         for v in C.flatten(e) if area_kind(e.dxf.get("layer", "0")) and s.roles.get(e.dxf.get("layer", "0")) != "hide" else ():
@@ -1710,23 +1710,32 @@ def _triangles(m: dict) -> dict:
     return {"tri": tri, "open": cut if m["open"] < len(m["faces"]) else len(tri)}
 
 
+_WROTE_2D: dict = {}
+
+
 def write_2d(s: Session, path: str) -> dict:
-    doc = C.read(s.source)
+    """The cleaned 2D plan. The same plan is not written twice: surfaces and pipes are not part of it, so after an edit of the
+    model the file of the last export is still right (as long as nobody touched it)."""
+    sig = json.dumps([os.path.abspath(s.source), os.path.getmtime(s.source), asdict(s.cad_settings()), s.options()["units"], s.zones,
+                      [(l.tag, l.x, l.y) for l in s.leaks if l.confirmed]], sort_keys=True, default=str)
+    at = lambda: (os.path.getmtime(path), os.path.getsize(path)) if os.path.exists(path) else None  # noqa: E731
+    was = _WROTE_2D.get(os.path.abspath(path))
+    if was and was[0] == sig and was[1] == at():
+        return dict(was[2])
+    out = _write_2d(s, path)
+    _WROTE_2D[os.path.abspath(path)] = sig, at(), dict(out)
+    return out
+
+
+def _write_2d(s: Session, path: str) -> dict:
+    doc = C.get_index(s.source).doc
     st = s.cad_settings()
     ov = {"zones": [z for z in s.zones if z.get("kind", "zone") == "zone"],
           "null_zones": [z for z in s.zones if z.get("kind") == "null"],
           "leaks": [{"tag": l.tag, "x": l.x, "y": l.y} for l in s.leaks if l.confirmed]}
-    stats = C.clean_to_local(doc, st, path, overlays=ov)
-    k, code = UNIT_OUT[s.options()["units"]]
-    if k != 1.0:                          # same units as the 3D model, so both land on each other in Detect3D
-        from ezdxf import transform
-        from ezdxf.math import Matrix44
-        d = ezdxf.readfile(path)
-        log = transform.inplace(d.modelspace(), Matrix44.scale(k, k, k))
-        stats["not_scaled"] = len(list(log.messages())) if hasattr(log, "messages") else 0
-        d.header["$INSUNITS"] = code
-        d.saveas(path)
-    return {**stats, **strict_check(path)}
+    # same units as the 3D model, so both land on each other in Detect3D; the file is read back once, for the audit and the check
+    with C.no_gc():
+        return C.clean_to_local(doc, st, path, overlays=ov, unit=UNIT_OUT[s.options()["units"]], check=strict_check)
 
 
 GEO_BOX, GEO_CYL, GEO_MESH, GEO_AABB = "Exact box", "Exact cylinder", "Mesh (3DFACE)", "AABB fallback"
@@ -2025,9 +2034,12 @@ def export_all(s: Session, out_dir: str) -> dict:
 
 
 # ============================================================================ strict DXF check
-def strict_check(path: str) -> dict:
-    """Everything AutoCAD trips on ("press ENTER" + empty drawing) - all counts must be 0."""
-    d = ezdxf.readfile(path)
+def strict_check(path) -> dict:
+    """Everything AutoCAD trips on ("press ENTER" + empty drawing) - all counts must be 0. A path, or the document read from it."""
+    if isinstance(path, (str, os.PathLike)):
+        with C.no_gc():
+            path = ezdxf.readfile(path)
+    d = path
     au = d.audit()
     apps = {a.dxf.name for a in d.appids}
     lts = {l.dxf.name.upper() for l in d.linetypes} | {"BYLAYER", "BYBLOCK"}

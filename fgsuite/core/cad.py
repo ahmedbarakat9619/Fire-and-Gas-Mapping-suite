@@ -13,6 +13,8 @@ Lessons built in (each one cost time on a real study):
 """
 from __future__ import annotations
 
+import contextlib
+import gc
 import math
 import os
 from dataclasses import asdict, dataclass, field
@@ -94,7 +96,24 @@ class CadSettings:
 
 
 # ----------------------------------------------------------------------------- reading & inspection
+@contextlib.contextmanager
+def no_gc():
+    """No garbage collection while hundreds of thousands of objects are made that all stay: it only walks over them."""
+    on = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if on:
+            gc.enable()
+
+
 def read(path: str):
+    with no_gc():
+        return _read(path)
+
+
+def _read(path: str):
     ext = os.path.splitext(path)[1].lower()
     if ext == ".dwg":
         raise ValueError("DWG files cannot be read directly. In AutoCAD use SAVEAS -> 'AutoCAD 2018 DXF' and load "
@@ -357,6 +376,13 @@ def segments(entities, transform: CadTransform | None = None, cap: float | None 
 def _flat(e, rel: float = 0.01, cap: float | None = None, z: bool = False) -> list:
     """WCS points of a curve entity (handles OCS / mirrored extrusion, bulges, splines, ellipses). The chord error
     is ``rel`` x the size of the entity, never more than ``cap`` (so big arcs stay round)."""
+    v = e.lwpoints.values if e.dxftype() == "LWPOLYLINE" else None         # rows of x, y, start width, end width, bulge
+    if v is not None and len(v) and not v[:, 4].any() and _standard_extrusion(e):      # straight sides: its own points
+        h, pts = float(e.dxf.get("elevation", 0) or 0), [tuple(q) for q in v[:, :2].tolist()]
+        if e.closed and len(pts) > 1:
+            pts.append(pts[0])
+        pts = [p for i, p in enumerate(pts) if not i or abs(p[0] - pts[i - 1][0]) + abs(p[1] - pts[i - 1][1]) > 1e-12]
+        return [(x, y, h) for x, y in pts] if z else pts
     tol = rel * _size(e)
     if cap:
         tol = min(tol, cap)
@@ -514,17 +540,19 @@ class SafeDxf:
         return True
 
     def save(self, path: str) -> tuple[int, int]:
-        """Save, re-read and audit. Raises if the file is not clean."""
-        self.doc.saveas(path)
-        chk = ezdxf.readfile(path)
+        """Save, re-read and audit. Raises if the file is not clean. ``checked`` keeps what was read back."""
+        with no_gc():
+            self.doc.saveas(path)
+            chk = self.checked = ezdxf.readfile(path)
         au = chk.audit()
         if au.errors or au.fixes:
             raise RuntimeError(f"DXF audit not clean: {len(au.errors)} errors, {len(au.fixes)} fixes")
         return len(au.errors), len(au.fixes)
 
 
-def clean_to_local(doc, settings: CadSettings, out_path: str, overlays: dict | None = None) -> dict:
-    """Write the plot window, transformed to local metres, as an AutoCAD-safe DXF. Returns statistics."""
+def clean_to_local(doc, settings: CadSettings, out_path: str, overlays: dict | None = None, unit=(1.0, 6), check=None) -> dict:
+    """Write the plot window, transformed to local metres, as an AutoCAD-safe DXF. Returns statistics.
+    ``unit``: (factor, $INSUNITS) of the file; ``check``: gets the document as it was read back, returns more statistics."""
     tf = settings.transform()
     w = SafeDxf()
     kept = skipped = 0
@@ -543,8 +571,15 @@ def clean_to_local(doc, settings: CadSettings, out_path: str, overlays: dict | N
                 skipped += 1
     if overlays:
         add_overlays(w, overlays)
+    more = {}
+    if unit[0] != 1.0:
+        from ezdxf import transform
+        from ezdxf.math import Matrix44
+        log = transform.inplace(w.msp, Matrix44.scale(unit[0], unit[0], unit[0]))
+        more["not_scaled"] = len(list(log.messages())) if hasattr(log, "messages") else 0
+        w.doc.header["$INSUNITS"] = unit[1]
     errs, fixes = w.save(out_path)
-    return {"kept": kept, "skipped": skipped, "audit_errors": errs, "audit_fixes": fixes}
+    return {"kept": kept, "skipped": skipped, "audit_errors": errs, "audit_fixes": fixes, **more, **(check(w.checked) if check else {})}
 
 
 def add_overlays(w: SafeDxf, ov: dict):
@@ -585,6 +620,11 @@ class DrawingIndex:
         from collections import Counter
         prog = progress or (lambda pct, msg="": None)
         self.path = path
+        with no_gc():
+            self._build(prog, np, Counter)
+
+    def _build(self, prog, np, Counter):
+        path = self.path
         prog(2, "reading the file")
         self.doc = read(path)
         self.frozen, self.off = layer_states(self.doc)
@@ -627,7 +667,7 @@ class DrawingIndex:
                     a, b = v.dxf.start, v.dxf.end
                     rough.append((min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)))
                 elif v.dxftype() == "LWPOLYLINE" and len(v):
-                    q = np.asarray(v.get_points("xy"), float)
+                    q = v.lwpoints.values[:, :2]
                     rough.append((*q.min(0), *q.max(0)))
                 elif v.dxftype() in ("CIRCLE", "ARC"):
                     c, r = v.dxf.center, v.dxf.radius
