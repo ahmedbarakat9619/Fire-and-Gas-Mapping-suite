@@ -182,6 +182,25 @@ def piping(p: Project) -> bool:
     return ch
 
 
+def home(p: Project) -> bool:
+    """Equipment without a zone belongs to the zone it stands in. True when something changed."""
+    ch, ids = False, {z.id for z in p.zones}
+    for e in p.equipment:
+        if e.zone_id not in ids:
+            x, y = e.x + e.length / 2, e.y + e.width / 2
+            z = next((z for z in p.zones if z.x0 <= x <= z.x1 and z.y0 <= y <= z.y1), None)
+            if z is not None:
+                e.zone_id, ch = z.id, True
+    return ch
+
+
+def loose(p: Project) -> tuple:
+    """(equipment, pipe legs) that no zone holds: the study does not see them."""
+    ids = {z.id for z in p.zones}
+    return [e for e in p.equipment if e.zone_id not in ids], [r for r in p.pipe_runs if r.include and not any(_clip(r, z) for z in p.zones)]
+
+
 def update(p: Project) -> bool:
     a = apply(p)
-    return piping(p) or a
+    b = home(p)
+    return piping(p) or a or b

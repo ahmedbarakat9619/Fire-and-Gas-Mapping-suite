@@ -196,7 +196,7 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
  <button id="t_cmd" onclick="palette()" title="All commands (Ctrl+K)"><svg class="i" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4"/></svg><span class="lb2">Search commands</span><kbd>Ctrl K</kbd></button>
  <select id="t_lay" title="Layout of the panels"></select>
  <button class="ib" id="t_theme" onclick="themeMenu(this)" title="Theme: Dark CAD, Light Paper, Blueprint"><svg class="i" viewBox="0 0 24 24"><path d="M21 12.800A9 9 0 1 1 11.200 3a7 7 0 0 0 9.800 9.800z"/></svg></button><button class="ib" onclick="shortcutsHelp()" title="Keyboard shortcuts and aliases (?)"><b>?</b></button>
- <button id="tostudy" style="display:none" onclick="toStudy()" title="Copy pipes, valves, surfaces and confirmed leaks into the study (Plant)">&#8680;<span class="lb">Send to study</span></button>
+ <button id="tostudy" style="display:none" onclick="toStudy()" title="Copy equipment, pipes, valves, solids, zones and leak sources into the study (Plant)">&#8680;<span class="lb">Send to study</span></button>
  <button class="p" id="t_exp" onclick="expMenu(this)" title="Detect3D package: DXF 2D + 3D, Excel, CSV, picture"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 20h16"/></svg>Export <i class="xd" id="t_xd" title=""></i></button>
  <button class="x ib" onclick="closeTool()" title="Save the session and stop the local tool"><svg class="i" viewBox="0 0 24 24"><path d="M12 2v10M18.400 6.600a9 9 0 1 1-12.800 0"/></svg></button>
  <span style="display:none"><input type="checkbox" id="showtx" checked><input type="checkbox" id="showex" checked><button id="tg_tx"></button><button id="tg_ex"></button><button id="tg_tb"></button></span>

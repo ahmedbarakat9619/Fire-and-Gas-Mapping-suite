@@ -404,7 +404,8 @@ class Study:
     # ------------------------------------------------------------------ drawing -> study
     def from_drawing(self, sess, opts: dict) -> dict:
         """Copy the traced 3D model into the study: pipe runs (one per straight leg), valves (fittings), surfaces /
-        vessels / spheres (obstacles, bounding boxes), confirmed leak sources. Items that came from the drawing
+        vessels / spheres (obstacles, bounding boxes), the equipment among them (with its type, tag and fluid, ready for
+        the ranking), leak sources (the suggested ones wait for a yes in the study too). Items that came from the drawing
         before are replaced (source = 'drawing') but keep their id and what the engineer set in the study.
         opts["auto"]: only what changed in the drawing since the last copy is written, and what the engineer
         deleted in the study stays deleted."""
@@ -481,7 +482,7 @@ class Study:
                 n["obstacles"] += len(new)
         if opts.get("leaks", True):
             for lk in sess.leaks:
-                if not lk.confirmed:
+                if K.leak_state(lk) == "rejected":
                     continue
                 zid = ""
                 for z in p.zones:
@@ -497,7 +498,7 @@ class Study:
                 if was is not None:
                     new = was
                 vals = {"kind": kind, "description": "[drawing] " + (lk.note or ""), "x": lk.x, "y": lk.y, "z": lk.z,
-                        "zone_id": zid, "parent": by[lk.parent].name if lk.parent in by else "", "cone": dict(lk.cone)}
+                        "zone_id": zid, "parent": by[lk.parent].name if lk.parent in by else "", "cone": dict(lk.cone), "confirmed": lk.confirmed}
                 if lk.fluid:
                     vals["fluid"] = lk.fluid
                 self._write(new, vals, last.get("leak_vals", {}).get(lk.tag) if was is not None else None,
@@ -506,12 +507,101 @@ class Study:
                 p.leak_sources.append(new)
                 n["leaks"] += 1
         n["zones"] = self._zones_from_drawing(sess, last.get("zone_vals", {}), now.setdefault("zone_vals", {}), auto)
+        n["equipment"], n["ask"] = self._equipment_from_drawing(sess, last, now, auto)
         eq0 = len(p.equipment)
         ST.update(p)
-        n["equipment"] = len(p.equipment) - eq0
+        n["piping"] = len(p.equipment) - eq0
+        n["loose"] = [len(q) for q in ST.loose(p)]
         if sess.settings:
             p.cad = {**dict(sess.settings), "linked": True}
-        p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess), "last": now}
+        p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess), "wait": _waiting(sess), "last": now}
+        self.dirty = True
+        return n
+
+    def _process(self):
+        """The process data of the main fluid of the study, for what comes from the drawing."""
+        from ..core import cad_study as CS
+        from ..core import streams as ST
+        s = ST.main(self.p)
+        if s is None or not s.fluid:
+            return CS.ProcessData(fluid="", pressure=0.0)
+        return CS.ProcessData(fluid=s.fluid, pressure=s.pressure_psig, pressure_unit="psig", temp_c=s.temp_c, h2s_ppm=s.h2s_ppm, tox_gas=s.tox_gas)
+
+    def _equipment_from_drawing(self, sess, last, now, auto) -> tuple:
+        """Every vessel, tank, pump ... of the drawing is an equipment item of the study (id "drw-" + its id there): created once,
+        then only what changes in the drawing is written. Returns (how many, how many of them have no known type)."""
+        from ..core import cad_convert as K
+        from ..core import cad_study as CS
+        from ..core import fluids as F
+        from ..core import streams as ST
+        p, was_all = self.p, last.get("eq_vals", {})
+        vals_all = now.setdefault("eq_vals", {})
+        items = [i for i in sess.items if i.include and not i.candidate and i.kind not in K.REF_KINDS]
+        try:
+            texts = K.local_texts(sess, 10 ** 9)
+        except (OSError, ValueError, KeyError):
+            texts = []
+        s0, proc = ST.main(p), self._process()
+        n = ask = 0
+        for e, it, v, fluid, words in CS.drawn_equipment(items, sess.roles, texts, [r for r in p.pipe_runs if r.include], proc):
+            eid, box = "drw-" + it.id, (e.x, e.y, e.x + e.length, e.y + e.width)
+            o = next((q for q in p.equipment if q.id == eid), None)
+            was = was_all.get(it.id) if o is not None else None
+            if fluid == "" and not it.eq_type and not it.stream:
+                continue                                # water, air ...: an obstruction only
+            if o is None and auto and it.id in was_all:
+                vals_all[it.id] = was_all[it.id]        # deleted in the study
+                continue
+            vals = {k: getattr(e, k) for k in ("tag", "eq_type", "x", "y", "length", "width", "elevation", "height")}
+            other = ""
+            if it.stream and any(q.id == it.stream for q in p.streams[1:]):
+                other = it.stream
+            vals["stream"] = other
+            if o is None:                               # the engineer already typed it by hand: the same item from now on
+                o = next((q for q in p.equipment if not q.id.startswith("drw-") and q.notes != ST.PIPING and "piping footprint" not in q.notes
+                          and _overlap(box, (q.x, q.y, q.x + q.length, q.y + q.width)) > .5), None)
+                if o is not None:
+                    o.id, was = eid, vals
+            if o is None:
+                o = e
+                o.id = eid
+                if any(q.tag == o.tag for q in p.equipment):
+                    vals["tag"] = o.tag = f"{o.tag}-{it.id}"
+                src = ST.get(p, other)
+                if not other and fluid and s0 is not None and s0.fluid and fluid != s0.fluid and F.get(p, fluid):
+                    o.fluid, (o.flash_point_c, o.nbp_c) = fluid, F.FP_NBP.get(fluid, (None, None))
+                    o.notes += f"; service '{fluid}' read from the text '{words}'"
+                    ST.follow(o, s0)
+                else:
+                    zero = o.pressure_psig == 0 and "atmospheric" in o.notes
+                    if src is not None:
+                        for f in ST.FIELDS:
+                            setattr(o, f, getattr(src, f))
+                    if zero:
+                        o.pressure_psig = 0.0
+                    ST.follow(o, src, other)
+                    if zero and "pressure_psig" not in o.own:
+                        o.own.append("pressure_psig")
+                p.equipment.append(o)
+            else:
+                self._write(o, vals, was, () if auto else ("x", "y", "length", "width", "elevation", "height"))
+                if was is not None and was.get("eq_type") != vals["eq_type"] or it.eq_type:
+                    o.notes = o.notes.replace(CS.TYPE_ASK, "")
+            vals_all[it.id] = vals
+            n += 1
+            ask += CS.TYPE_ASK in o.notes
+        ids = {"drw-" + k for k in vals_all}
+        p.equipment = [q for q in p.equipment if not q.id.startswith("drw-") or q.id in ids]
+        return n, ask
+
+    def zones_round(self) -> int:
+        """Zones round everything that stands in no zone."""
+        from ..core import cad_study as CS
+        from ..core import streams as ST
+        n = len(CS.zones_round(self.p, self._process()))
+        if not n:
+            raise ValueError("Everything is in a zone already.")
+        ST.update(self.p)
         self.dirty = True
         return n
 
@@ -567,7 +657,13 @@ class Study:
         ST.set_main(p, s)
         for e in p.equipment:
             if e.notes.startswith("auto from CAD") and e.stream is None:
-                ST.follow(e, s)
+                k = (((p.d3d_settings.get("drawing") or {}).get("last") or {}).get("eq_vals", {}).get(e.id[4:]) or {}).get("stream", "")
+                if k and (q := next((q for q in p.streams[1:] if q.id == k), None)) is not None:
+                    for f in ST.FIELDS:
+                        setattr(e, f, getattr(q, f))
+                    ST.follow(e, q, k)
+                else:
+                    ST.follow(e, s)
         ST.update(p)
         self.dirty = True
         return asdict(r)
@@ -581,7 +677,7 @@ class Study:
         same = bool(ln and s is not None and _same_file(s.source, ln.get("source")))
         sig = K.signature(s) if same else ln.get("sig")
         drawn = not ln and s is not None and (bool(getattr(s, "zones", None)) or any(i.include and not i.candidate and i.kind not in K.REF_KINDS for i in getattr(s, "items", ())))
-        return {"linked": same, "changed": same and sig != ln.get("sig"), "fresh": drawn,
+        return {"linked": same, "changed": same and (sig != ln.get("sig") or _waiting(s) != ln.get("wait", _waiting(s))), "fresh": drawn,
                 "missing": self.missing_drawing(),
                 "results_stale": bool(self.p.d3d_results and res and ln and res != sig)}
 
@@ -701,6 +797,20 @@ class Study:
         base = self.now or (os.path.dirname(self.path) if self.path else os.path.join(self.workdir, "outputs"))
         os.makedirs(base, exist_ok=True)
         return os.path.join(base, name)
+
+
+def _overlap(a, b) -> float:
+    """Shared part of two plan boxes, 0 .. 1 of both together."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    return w * h / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w * h)
+
+
+def _waiting(sess) -> list:
+    """The suggested leak sources of the drawing: not part of its signature, but the study shows them."""
+    from ..core import cad_convert as K
+    return [[k.tag, round(k.x, 3), round(k.y, 3)] for k in sess.leaks if K.leak_state(k) == "pending"]
 
 
 def _fitting_kind(key: str) -> str:
@@ -1009,6 +1119,10 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             n = st.from_drawing(sess, d)
             st.autosave()
             return {"synced": n, **st.state()}
+        if path == "/study/zones_round":
+            n = st.zones_round()
+            st.autosave()
+            return {"made": n, **st.state()}
         if path == "/study/drawing_link":
             return st.drawing_link()
         if path == "/study/auto_cad":

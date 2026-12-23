@@ -71,7 +71,7 @@ async function openStudy(){ if(DIRTY&&!await sure(L('Discard the unsaved changes
   $('fileup').click()}
 $('fileup').addEventListener('change',async e=>{ const f=e.target.files[0]; if(!f) return; const txt=await f.text(); e.target.value='';
   try{ const pj=JSON.parse(txt); await otherStudy('/study/upload',{project:pj}); toast(L('Opened ','تم فتح ')+f.name,'ok')}catch(err){toast(L('Not a study file','الملف ليس ملف دراسة'),'err')}});
-async function saveStudy(as){ await push(); const j=await api('/study/save',{as:!!as}); if(j.cancelled) return; setStudy(j); toast(L('Saved: ','تم الحفظ: ')+j.saved,'ok')}
+async function saveStudy(as){ if(WS==='draw') await syncDrawing(true); await push(); const j=await api('/study/save',{as:!!as}); if(j.cancelled) return; setStudy(j); toast(L('Saved: ','تم الحفظ: ')+j.saved,'ok')}
 async function quitApp(){ if(DIRTY){ const a=await ask(L('Save the study before closing?','حفظ الدراسة قبل الإغلاق؟'),L('Save','حفظ'),L('Close without saving','إغلاق بدون حفظ')); if(a===null) return; if(a) await saveStudy()}
   try{ await push()}catch(e){} try{ await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'; HB&&clearInterval(HB)}
 window.addEventListener('beforeunload',e=>{ if(DIRTY){e.preventDefault();e.returnValue=''} });

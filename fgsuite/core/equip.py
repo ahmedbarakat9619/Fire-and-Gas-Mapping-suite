@@ -186,7 +186,7 @@ def judge(s: Shape) -> Verdict:
             add(k.key, w * (1 if not said or k.key in score else .4), f"{what} '{name[:40]}'")
     if not s.traced and s.on_pipe and not said:
         return Verdict(conf=0.0, why=["round body on a pipe: a valve or a fitting"])
-    if s.round and any(re.fullmatch(r"[A-Z]{1,2}|\d{1,2}'?|[A-Z]-?\d", str(t).strip().upper()) and d <= 0 for d, t in s.texts) and not said and big < 2.5:
+    if s.round and not s.traced and any(re.fullmatch(r"[A-Z]{1,2}|\d{1,2}'?|[A-Z]-?\d", str(t).strip().upper()) and d <= 0 for d, t in s.texts) and not said and big < 2.5:
         return Verdict(conf=0.0, why=["circle with a letter or number in it: a grid or note bubble"])
     if s.role == "structure" and not s.traced and not score:
         return Verdict(conf=0.0, why=[f"outline on the structure layer '{s.layer}'"])

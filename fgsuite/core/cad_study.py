@@ -154,6 +154,7 @@ def main_network(runs: list) -> list:
     return max(groups.values(), key=lambda g: sum(math.hypot(r.x2 - r.x1, r.y2 - r.y1) for r in g))
 
 
+TYPE_ASK = ", type not known - check"
 EQ_TYPE = {"tank": "Atmospheric storage tank", "column": "Column/tower/contactor", "pump": "Centrifugal pump",
            "pump_skid": "Centrifugal pump", "compressor": "Compressor/expander", "turbine": "Compressor/expander",
            "hex_st": "Shell & tube heat exchanger", "finfan": "Air-cooled heat exchanger",
@@ -201,10 +202,12 @@ def _traced(items, roles, texts, runs) -> list:
     out = []
     for it in items:
         role, key = roles.get(it.layer, "auto"), it.asset if it.kind == "asset" else ""
-        if it.kind in ("pipe", "run", "valve") or not it.include:
+        if it.kind in ("pipe", "run", "valve") or not it.include or it.eq_type == "none":
             continue
-        if it.kind != "asset":
-            if not (it.cls in ("vessel", "equipment") and (role == "equipment" or it.cls == "vessel" or not it.layer)):
+        if it.eq_type:                      # the engineer chose the type in the drawing
+            key = key if key in EQ_TYPE else ""
+        elif it.kind != "asset":
+            if not (it.cls == "vessel" or it.cls == "equipment" and role in ("equipment", "auto")):
                 continue
             key = it.rec_type if EQ.kind_of(it.rec_type) else "sphere_tank" if it.kind == "sphere" else ""
         elif key not in EQ_TYPE:
@@ -212,13 +215,26 @@ def _traced(items, roles, texts, runs) -> list:
         P = it.footprint()
         q = EQ.Shape((min(p[0] for p in P), min(p[1] for p in P), max(p[0] for p in P), max(p[1] for p in P)), it.kind in ("vcyl", "sphere"),
                      it.layer, "", role, True, key)
-        q.item, q.fixed = it, EQ_TYPE.get(key) if it.kind == "asset" else None
+        q.item = it
         out.append(q)
     EQ.give_texts(out, texts)
     got = []
     for q in out:
         q.pipes = EQ.pipes_at(q.box, runs)
         got.append((EQ.judge(q), q.box, q.item))
+    return got
+
+
+def drawn_equipment(items, roles, texts, runs, proc: ProcessData) -> tuple:
+    """What the engineer drew as equipment, ready for the study: ([(Equipment, item, Verdict, words that say its fluid)], [items that
+    are something else]). The fluid is "" when the drawing says that nothing flammable or toxic is in it."""
+    out, _ask = _equipment_from(_traced(items, roles or {}, texts, runs), proc)
+    got = []
+    for e, it, v in out:
+        tag, fluid, words = read_label(texts, (e.x, e.y, e.x + e.length, e.y + e.width))
+        if tag and not any(q[0].tag == tag for q in got):
+            e.tag = tag
+        got.append((e, it, v, fluid, words))
     return got
 
 
@@ -235,14 +251,14 @@ def _equipment_from(found, proc: ProcessData) -> tuple:
             ask.append({"key": v.key, "eq_type": v.eq_type, "tag": v.tag, "conf": v.conf, "why": "; ".join(v.why),
                         "box": [round(q, 2) for q in (x0, y0, x1, y1)], "z": [round(z0, 2), round(z1, 2)]})
             continue
-        eq = EQ_TYPE.get(it.asset, v.eq_type) if it.kind == "asset" else v.eq_type
-        flat = v.key in ("tank", "sump")
+        eq = it.eq_type or (EQ_TYPE.get(it.asset, v.eq_type) if it.kind == "asset" else v.eq_type)
+        flat = v.key in ("tank", "sump") if not it.eq_type else eq in ("Atmospheric storage tank", "Sump/sump pump")
         out.append((Equipment(
-            tag=v.tag or it.name or it.id, eq_type=eq, fluid=proc.fluid, pressure_psig=0.0 if flat else round(proc.psig, 1),
+            tag=v.tag or (it.id if it.name.startswith(it.id + " ") else it.name) or it.id, eq_type=eq, fluid=proc.fluid, pressure_psig=0.0 if flat else round(proc.psig, 1),
             temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas, x=round(x0, 2), y=round(y0, 2),
             length=round(x1 - x0, 2), width=round(y1 - y0, 2), elevation=round(z0, 2),
             height=round(z1 - z0, 2), solid=False,
-            notes=f"auto from CAD: {v.conf:.0%} - {'; '.join(v.why)}" + (", type not known - check" if not v.key else "")
+            notes=f"auto from CAD: {v.conf:.0%} - {'; '.join(v.why)}" + (TYPE_ASK if not v.key and not it.eq_type else "")
                   + (", atmospheric pressure assumed" if flat else "")), it, v))
     box = lambda e: (e.x, e.y, e.x + e.length, e.y + e.width)  # noqa: E731
     inside = lambda a, b: a[0] >= b[0] - .01 and a[1] >= b[1] - .01 and a[2] <= b[2] + .01 and a[3] <= b[3] + .01  # noqa: E731
@@ -318,7 +334,8 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
     res.fittings = len(project.fittings)
     # leak-source proposals, only from included runs
     inc = (rec.runs if keep_pipes else [r for r, pr in zip(rec.runs, detected) if pr.include]) if rec else []
-    if found is None:
+    traced = found is None
+    if traced:
         found = _traced(items, roles or {}, said, inc or [r for r in project.pipe_runs if r.include])
     if leaks is not None:
         cands = [{"kind": k.kind, "x": k.x, "y": k.y, "z": k.z, "why": k.note} for k in leaks]
@@ -359,6 +376,10 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
             notes="auto from CAD: piping footprint (for hazard ranking; the pipes themselves are the obstructions)"))
     guess: list = []
     for e, it, v in drawn:
+        if traced:
+            e.id = "drw-" + it.id
+            if any(q.id == e.id for q in project.equipment):
+                continue                    # typed by the engineer, linked to the drawing
         tag, fluid, words = read_label(said, (e.x, e.y, e.x + e.length, e.y + e.width))
         if fluid == "":
             res.notes.append(f"{tag or e.tag}: '{words}' on the drawing - no flammable or toxic content, kept as an obstruction only.")
@@ -423,6 +444,22 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
     project.assumptions = [a for a in project.assumptions if not a.startswith(pre)] + [pre + g for g in guess]
     res.assumptions = len(guess)
     return res
+
+
+def zones_round(project, proc: ProcessData) -> list:
+    """Zones (one per hazard) round the equipment and pipes that no zone holds yet: one set per group that stands together."""
+    from .streams import loose
+    eq, runs = loose(project)
+    boxes = [(e.x, e.y, e.x + e.length, e.y + e.width) for e in eq]
+    boxes += [(min(r.x1, r.x2) - r.od / 2, min(r.y1, r.y2) - r.od / 2, max(r.x1, r.x2) + r.od / 2, max(r.y1, r.y2) + r.od / 2) for r in runs]
+    fp, buf, res, n = F.get(project, proc.fluid), project.philosophy.graded_buffer_m, AutoResult(), len(project.zones)
+    toxic = bool(fp and fp.toxic or proc.h2s_ppm >= 100) and project.philosophy.toxic_gas is not False
+    k0 = len({(z.x0, z.y0, z.x1, z.y1) for z in project.zones})
+    for k, (x0, y0, x1, y1) in enumerate(_clusters(boxes, 10.0), k0 + 1):
+        full = sum((b[2] - b[0] + 2 * buf) * (b[3] - b[1] + 2 * buf) for b in boxes if x0 <= b[0] and b[2] <= x1 and y0 <= b[1] and b[3] <= y1)
+        mode = "zone" if full >= 0.5 * (x1 - x0 + 2 * buf) * (y1 - y0 + 2 * buf) else "equipment"
+        _zones_around(project, proc, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), None, f" {k}" if k > 1 else "", toxic, res, mode)
+    return project.zones[n:]
 
 
 def _zones_around(project, proc, box, win, suffix, toxic, res, mode):

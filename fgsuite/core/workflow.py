@@ -89,6 +89,10 @@ def _model(p: Project, add):
         cx, cy = e.x + e.length / 2, e.y + e.width / 2
         if z and not (z.x0 <= cx <= z.x1 and z.y0 <= cy <= z.y1):
             add("warn", f"{e.tag} is assigned to {z.name} but stands outside it", f"{e.tag} تابعة لـ {z.name} لكن مكانها بره المنطقة", f"equipment:{e.id}")
+    ask = [e for e in p.equipment if ", type not known - check" in e.notes]
+    if ask:
+        t = _few([e.tag for e in ask])
+        add("warn", f"The drawing does not tell the type of: {t}", f"الرسمة مش قايلة نوع: {t}", f"equipment:{ask[0].id}")
     liq = [e for e in p.equipment if e.phase == "auto" and (e.nbp_c is None and e.flash_point_c is None)]
     if liq:
         t = _few([e.tag for e in liq])

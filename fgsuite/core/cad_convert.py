@@ -193,7 +193,8 @@ class Item:
     conf: float = 0.0        # candidates: confidence 0..1 and why it was proposed as this type
     reason: str = ""
     rec_type: str = ""       # candidates: the library type the reason speaks about
-    stream: str = ""         # fluid of the study inside a pipe / valve, "" = the main one
+    stream: str = ""         # fluid of the study inside a pipe / valve / equipment, "" = the main one
+    eq_type: str = ""        # equipment type of the study chosen in the drawing, "" = recognised, "none" = no hazard source
 
     @classmethod
     def from_dict(cls, d):
@@ -1531,7 +1532,7 @@ def all_issues(s: Session) -> dict:
     return {it.id: q for it in s.items if not it.candidate and it.include for q in [item_issues(it)] if q}
 
 
-_NEW_FIELDS = ("params", "rot", "flip", "occ", "policy", "stream")   # only counted when used: files of older versions keep their stamp
+_NEW_FIELDS = ("params", "rot", "flip", "occ", "policy", "stream", "eq_type")   # only counted when used: files of older versions keep their stamp
 
 
 def signature(s: Session) -> str:

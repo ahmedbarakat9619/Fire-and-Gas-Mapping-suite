@@ -46,6 +46,14 @@ const SF=['fluid','pressure_psig','temp_c','flash_point_c','nbp_c','h2s_ppm','to
 const mainS=()=>(P.streams||[])[0]||null, streamGet=k=>(P.streams||[]).find(s=>k&&s.id===k)||mainS();
 const sName=s=>s&&s.fluid?(s.name&&s.name!==s.fluid?s.name+' · ':'')+s.fluid+' · '+pGet(s)+' '+PU:L('not chosen','مش متحدد');
 function studyStreams(){ return (P&&P.streams||[]).filter(s=>s.fluid).map((s,i)=>[i?s.id:'',sName(s)])}   // asked by the drawing tool
+// the drawing tool asks what the study has of an item, and the study shows an item in the drawing
+function studyOf(id){ if(!P) return null; const e=P.equipment.find(e=>e.id==='drw-'+id), it=!e&&drwItem(id), r=it?P.pipe_runs.filter(r=>r.source==='drawing'&&r.name.replace(/-\d+$/,'')===it.name):[], z=e&&P.zones.find(z=>z.id===e.zone_id);
+  return {types:(REF.equipment_types||[]).map(t=>[t,eqL(t)]), has:e?{tag:e.tag,type:eqL(e.eq_type),zone:z?z.name:P.zones.length?L('not in a zone','مش في منطقة'):''}:r.length?{tag:it.name,type:L(`${r.length} pipe legs`,`${r.length} وصلة مواسير`)}:null}}
+function drwWin(){ const f=$('drawframe'); return f&&f.contentWindow}
+function drwItem(id){ try{ return drwWin().itemOf(id)}catch(e){ return null}}
+function openOf(id){ const e=P.equipment.find(e=>e.id==='drw-'+id), it=!e&&drwItem(id), r=it&&P.pipe_runs.find(r=>r.source==='drawing'&&r.name.replace(/-\d+$/,'')===it.name), o=e||r; if(!o) return; go('plant'); const W=WSX.plant; W.setTool('sel'); W.pick(e?'equipment':'pipe_runs',o.id)}
+const drwRef=(k,o)=>k==='equipment'&&o.id.startsWith('drw-')?{id:o.id.slice(4)}:k==='pipe_runs'&&o.source==='drawing'?{name:o.name.replace(/-\d+$/,'')}:k==='fittings'&&o.name.startsWith('[drw] ')?{name:o.name.slice(6).replace(/ \([^()]*\).*$/,'')}:k==='obstacles'&&o.name.startsWith('[drw] ')?{name:o.name.slice(6).replace(/ \([^()]*\).*$/,'')}:k==='leak_sources'&&(o.description||'').startsWith('[drawing]')?{leak:o.tag}:null;
+async function showInDrawing(q){ go('draw'); for(let i=0;i<80;i++){ try{ const w=drwWin(), r=w&&w.showItem?w.showItem(q):null; if(r!==null){ if(!r) toast(L('It is not in the drawing any more.','مبقاش موجود في الرسمة.'),'err'); return}}catch(e){} await new Promise(r=>setTimeout(r,100))} toast(L('Open the drawing first.','افتح الرسمة الأول.'),'err')}
 function streamApply(){ for(const e of P.equipment){ if(e.stream==null) continue; const s=streamGet(e.stream); if(!s||!s.fluid) continue; for(const f of SF) if(!(e.own||[]).includes(f)) e[f]=s[f]} }
 // fluid of a new object of the study
 const fromMain=()=>{ const s=mainS(); return s&&s.fluid?{stream:'',own:[],...Object.fromEntries(SF.map(f=>[f,s[f]]))}:{}};
