@@ -205,12 +205,13 @@ def export_handover(project: Project, path: str) -> str:
         ws.append([r[k] for k in keys])
     _style_header(ws, len(keys))
 
+    from .d3d_setup import graded_text
     t = Transform.for_handover(project.d3d_settings)
     ws = wb.create_sheet("Zones")
     cols = ["Zone", "Description", "X0", "Y0", "X1", "Y1", "Floor Z", "Ceiling Z",
             "Fire grade", "Fire target", "Fire min. acceptable", "Design fire RHO (kW)",
             "Gas grade", "Gas target", "Gas min. acceptable", "Gas cloud dia. (m)",
-            "Toxic grade", "Toxic target", "Toxic cloud dia. (m)", "Coverage voting basis"]
+            "Toxic grade", "Toxic target", "Toxic cloud dia. (m)", "Coverage voting basis", "Graded volume"]
     ws.append(cols)
     ph = project.philosophy
     vot = ph.target_voting()
@@ -221,7 +222,7 @@ def export_handover(project: Project, path: str) -> str:
         ws.append([z.name, z.description, X0, Y0, X1, Y1, Z0, Z1,
                    zr["fire"].grade, zr["fire"].target, zr["fire"].min_acceptable, b.fire_rho_kw,
                    zr["gas"].grade, zr["gas"].target, zr["gas"].min_acceptable, b.gas_cloud_m,
-                   zr["toxic"].grade, zr["toxic"].target, b.toxic_cloud_m if project.toxic_on() else None, vot])
+                   zr["toxic"].grade, zr["toxic"].target, b.toxic_cloud_m if project.toxic_on() else None, vot, graded_text(project, z)])
     _style_header(ws, len(cols))
 
     ws = wb.create_sheet("Geometry")
@@ -285,7 +286,8 @@ def setup_checklist(project: Project) -> list[tuple]:
     t = Transform.for_handover(project.d3d_settings)
     ver = version_of(project.d3d_settings)
     vot = ph.target_voting()
-    zones = "; ".join(z.name for z in project.zones) or "-"
+    from .d3d_setup import graded_text
+    zones = "; ".join(f"{z.name}: {graded_text(project, z)}" for z in project.zones) or "-"
     return [
         ("Import / build the 3D geometry (CAD .nwd/.rvm/.dwg or Detect3D geometry tool from plot plan).",
          "Use the 'Geometry' sheet boxes if no 3D model exists (FEED).", "EGPC §9.1 item 11; ISA §5.1"),
@@ -295,7 +297,7 @@ def setup_checklist(project: Project) -> list[tuple]:
             "aligned with the axes, so build the model in the frame of the study (use the 3D DXF of the drawing step as it is)"
             if t.study_frame else ""), "-"),
         ("Create mapping zones / graded volumes.",
-         f"{zones} (see 'Zones' sheet). Graded volume = equipment + {ph.graded_buffer_m} m.", "EGPC §8.2.2.1, §8.5 step 4"),
+         f"{zones} (see the sheets 'Zones' and 'Detect3D items').", "EGPC §8.2.2.1, §8.5 step 4"),
         ("Flame mapping: set design-basis fire size per zone.",
          "'Design fire RHO (kW)' column; vendor cone of vision from project data sheets.", "ISA Table 5; EGPC §8.1"),
         ("Gas mapping (volumetric): set target cloud diameter per zone.",

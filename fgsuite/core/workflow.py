@@ -147,8 +147,21 @@ def _coverage(p: Project, add, ranks, cov):
         ready = p.zones and p.equipment
         return add("info" if ready else "todo", "No graded hazard, so no coverage target" if ready else "Needs zones and equipment first",
                    "مفيش خطر متصنف، فمفيش هدف تغطية" if ready else "محتاج مناطق ومعدات الأول", "@ranking" if ready else "@plant:" + ("equipment" if p.zones else "zones"))
+    from . import zone_rules as ZR
     from .coverage import zone_detectors_for
+    from .occlusion import project_solids
     k2 = p.philosophy.two_oo_n()
+    for z in p.zones:                                      # one height for every hazard: the gas is graded where it never goes
+        hz = [h for q, h in graded if q is z]
+        if z.hazards == "all" and len(hz) > 1 and any(v.z1 - v.z0 < .75 * (z.ceiling_z - z.floor_z) for h in hz if h != "fire" for v in [ZR.gas_vertical(p, z, hazard=h)]):
+            add("warn", f"{z.name} maps every hazard in one height, so gas is graded where it does not go: make one zone per hazard",
+                f"{z.name} بتحسب كل الأخطار في ارتفاع واحد، فالغاز بيتحسب في أماكن مش بيوصلها: اعمل منطقة لكل خطر", f"split:{z.id}")
+    solids = project_solids(p)
+    for d in p.detectors:
+        inside = [n for n in (solids.buried(q) for q in [(d.x, d.y, d.z)] + ([(d.x2, d.y2, d.z2)] if d.kind == "opgd" else [])) if n]
+        if inside:
+            ref = next((f"{z.id}|{h}" for z, h in graded if z.id == d.zone_id and d.kind in {"fire": ("flame",), "gas": ("point_gas", "opgd"), "toxic": ("toxic",)}[h]), "")
+            add("todo", f"{d.tag} stands inside {inside[0]} and detects nothing: move it out", f"{d.tag} جوه {inside[0]} ومش بيكشف حاجة: حرّكه بره", ref)
     if p.philosophy.gas_method == "prescriptive":
         add("info", "Gas detectors are placed by rule (EGPC §8.2.1): the coverage figure is for information", "كواشف الغاز بتتوزع بقاعدة (EGPC §8.2.1): نسبة التغطية للعلم", "")
     for z, h in graded:
@@ -199,6 +212,12 @@ def _d3d(p: Project, add, ranks, stale, cov=None):
         if c["verdict"] == "FAIL":
             add("todo", f"{z.name} / {HAZARD_EN[h]}: Detect3D gives {c['achieved']:.0%} of {c['target']:.0%} - improve the layout and run it again",
                 f"{z.name} / {HAZARD_AR[h]}: ‏Detect3D طلّع {c['achieved']:.0%} من {c['target']:.0%} — حسّن التوزيع وشغّله تاني", "import")
+            w, own = c.get("whole"), c.get("suite")
+            if w is not None and own is not None and own - w > .05 and abs(c["achieved"] - w) < abs(c["achieved"] - own):
+                add("warn", f"{z.name} / {HAZARD_EN[h]}: Detect3D seems to have graded the whole zone box (the suite gives {w:.0%} for it, {own:.0%} round the equipment). "
+                    "Add the null-zones 'outside' of the hand-over workbook and run it again",
+                    f"{z.name} / {HAZARD_AR[h]}: شكل Detect3D حسب صندوق المنطقة كله (البرنامج بيطلّع له {w:.0%}، وحوالين المعدات {own:.0%}). "
+                    "ضيف الـ Null-zones اللي اسمها outside من ملف التسليم وشغّله تاني", "handover")
     for z, h in old:
         add("todo", f"{z.name} / {HAZARD_EN[h]}: the Detect3D result is out of date (zone, detectors, solids or target size changed since)",
             f"{z.name} / {HAZARD_AR[h]}: نتيجة Detect3D قديمة (المنطقة أو الكواشف أو العوائق أو حجم الهدف اتغيروا بعدها)", "import")
@@ -288,7 +307,7 @@ def governing(p: Project, cov: dict | None) -> dict:
                 continue
             _src, one, two, _c0 = _result_for(p, z, h)
             v = two if k2 else one
-            out[f"{z.id}|{h}"] = {**out.get(f"{z.id}|{h}", {}), "achieved": v, "target": r.target, "verdict": verdict(v, r.target, r.min_acceptable), "source": "Detect3D"}
+            out[f"{z.id}|{h}"] = {**out.get(f"{z.id}|{h}", {}), "suite": out.get(f"{z.id}|{h}", {}).get("achieved"), "achieved": v, "target": r.target, "verdict": verdict(v, r.target, r.min_acceptable), "source": "Detect3D"}
     return out
 
 

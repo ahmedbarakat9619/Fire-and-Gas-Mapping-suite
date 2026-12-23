@@ -87,16 +87,23 @@ class Study:
                 vert[z.id] = {"z0": vr.z0, "z1": vr.z1, "basis": vr.basis, "why_en": vr.why_en, "why_ar": vr.why_ar}
             except Exception:  # noqa: BLE001
                 pass
-        eq = {}
+        eq, shared = {}, {}
+
+        def rank_row(e, z):
+            return {hz: {"applicable": r.applicable, "L": _r(r.likelihood, 2), "C": _r(r.consequence, 2), "rank": _r(r.rank, 2), "grade": r.grade,
+                         "trace": list(r.trace), "parts": r.parts} for hz, r in rank_equipment(e, z, ign, p).items()}
+        for z in p.zones:                      # equipment of another zone that this one ranks too, with the factors of this zone
+            for e in p.zone_equipment(z.id):
+                if e.zone_id != z.id:
+                    shared.setdefault(e.id, {})[z.id] = rank_row(e, z)
         for e in p.equipment:
             z = p.zone(e.zone_id)
             ph, why = determine_phase(e)
             row = {"phase": ph, "phase_why": why}
             if z:
-                rr = rank_equipment(e, z, ign, p)
-                row["rank"] = {hz: {"applicable": r.applicable, "L": _r(r.likelihood, 2), "C": _r(r.consequence, 2),
-                                    "rank": _r(r.rank, 2), "grade": r.grade, "trace": list(r.trace), "parts": r.parts}
-                               for hz, r in rr.items()}
+                row["rank"] = rank_row(e, z)
+            if e.id in shared:
+                row["by"] = shared[e.id]
             eq[e.id] = row
         try:
             dec = [asdict(d) for d in all_decisions(p)]
@@ -174,15 +181,8 @@ class Study:
 
     # ------------------------------------------------------------------ coverage of every zone (dashboard, checks)
     def _cov_sig(self) -> str:
-        """Everything the built-in coverage depends on; names, notes and results do not count."""
-        import hashlib
-        import json
-        d = self.p.to_dict()
-        keep = {k: d[k] for k in ("zones", "equipment", "detectors", "obstacles", "null_zones", "pipe_runs", "fittings", "fluids", "philosophy",
-                                  "library", "grid_res_m")}
-        keep["leaks"] = [[s.x, s.y, s.z, s.confirmed] for s in self.p.leak_sources]
-        keep["d"] = {k: self.p.d3d_settings.get(k) for k in ("ignition_for_gas", "cloud_conc_lel")}
-        return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()
+        from ..core.coverage import signature
+        return signature(self.p)
 
     def known_coverage(self) -> dict | None:
         """Coverage of all graded zone hazards when it was calculated for exactly this model."""
@@ -191,7 +191,7 @@ class Study:
 
     def coverage_all(self) -> dict:
         from ..core import placement as PL
-        from ..core.coverage import achieved, beam_blocked, compute, zone_detectors_for
+        from ..core.coverage import achieved, beam_blocked, result, zone_detectors_for
         from ..core.occlusion import project_solids
         from ..core.ranking import rank_zone
         from ..core.report import verdict
@@ -208,12 +208,12 @@ class Study:
                 row = {"zone": z.id, "hazard": hz, "grade": r.grade, "target": r.target, "min_acc": r.min_acceptable, "n": n,
                        "achieved": None, "cov1": None, "cov2": None, "verdict": "-", "gap": None}
                 if n:
-                    cr = compute(p, z, hz)
+                    cr = result(p, z, hz, sig)
                     row["blocked"] = [q.tag for q in zone_detectors_for(p, z, hz) if q.kind == "opgd" and beam_blocked(q, solids)]
                     if cr.n_points:
                         v = achieved(p, cr)
                         row.update(achieved=_r(v), cov1=_r(cr.cov_1oon), cov2=_r(cr.cov_2oon), verdict=verdict(v, r.target, r.min_acceptable),
-                                   gap=PL.gap(cr, need))
+                                   gap=PL.gap(cr, need), whole=_r(cr.whole_box(need)) if z.graded_mode != "zone" and p.zone_equipment(z.id) else None)
                 out[f"{z.id}|{hz}"] = row
         self.cov_cache["all"] = (sig, out)
         return out

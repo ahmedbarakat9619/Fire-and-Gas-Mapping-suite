@@ -70,6 +70,9 @@ class _Plan:
             doc.layers.add(n, color=c, lineweight=WEIGHT.get(n, 18))
         doc.layers.get("FG_FLAME_RANGE").off()
         doc.layers.get("FG_VIEWPORT").dxf.plot = 0
+        if "VIEWPORTS" not in doc.layers:                  # the paper viewport of every sheet is on it
+            doc.layers.add("VIEWPORTS", color=8)
+        doc.layers.get("VIEWPORTS").dxf.plot = 0
         self.m = doc.modelspace()
         self.n = {"flame": 0, "opgd": 0, "point_gas": 0, "toxic": 0}
         pts = [self.P(x, y) for z in project.zones for x, y in ((z.x0, z.y0), (z.x1, z.y0), (z.x1, z.y1), (z.x0, z.y1))]

@@ -484,8 +484,9 @@ def _zones_around(project, proc, box, win, suffix, toxic, res, mode):
     gz.floor_z, gz.ceiling_z = vg.z0, max(vg.z1, vg.z0 + 0.5)
     if toxic:
         tz = zone("Toxic Zone", "toxic")
-        tz.floor_z, tz.ceiling_z = gz.floor_z, gz.ceiling_z
         project.zones.append(tz)
-    for why in (vf.why_en, vg.why_en):
+        vt = ZR.gas_vertical(project, tz)              # people, not the cloud
+        tz.floor_z, tz.ceiling_z = vt.z0, vt.z1
+    for why in (vf.why_en, vg.why_en) + ((vt.why_en,) if toxic else ()):
         if why not in res.notes:
             res.notes.append(why)

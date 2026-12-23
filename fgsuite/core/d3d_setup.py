@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 
+from .coverage import equipment_boxes, outside_boxes
 from .design_basis import zone_basis
 from .detect3d import Transform, num3
 from .model import Project
@@ -16,6 +17,13 @@ CONE_H = 1.0
 
 COLUMNS = ["#", "Add Item", "Name", "Type / Parent zone", "Risk Grade", "Point 1 (X, Y, Z)", "Point 2 (X, Y, Z)",
            "Azimuth (deg)", "Declination (deg)", "Low / High Alarm", "Radius 1 / Radius 2 (m)", "Notes"]
+
+
+def graded_text(project: Project, z) -> str:
+    """What the suite graded in this zone, for the sheets that go to Detect3D."""
+    if z.graded_mode == "zone" or not equipment_boxes(project, z):
+        return "Whole zone box"
+    return f"Equipment + {project.philosophy.graded_buffer_m:g} m; the null-zones 'outside' of the zone cut away the rest"
 
 
 def items(project: Project) -> list[list]:
@@ -75,13 +83,21 @@ def items(project: Project) -> list[list]:
             typ = "Fire and Gas Mapping"
             gr = " / ".join(dict.fromkeys(gname(z, h) for h in ("fire", "gas", "toxic") if gname(z, h) != "N/A")) or "-"
         rows.append(["Zone", z.name, typ, gr, *_box(z.x0, z.y0, z.floor_z, z.x1, z.y1, z.ceiling_z),
-                     "", "", "", "", z.description])
+                     "", "", "", "", "; ".join(t for t in (z.description, "Graded volume: " + graded_text(project, z)) if t)])
     for n in project.null_zones:
         parent = project.zone(n.parent_id)
         rows.append(["Null-Zone", n.name, f"Zone = {parent.name if parent else '?'}", "",
                      *_box(n.x0, n.y0, n.z0, n.x1, n.y1, n.z1), "", "", "", "",
                      f"{n.reason}. Select the parent zone when adding - Edit Item cannot change it "
                      "(to fix: delete and recreate)."])
+    # Detect3D grades the whole box of a zone; the study grades the equipment and the buffer round it
+    for z in project.zones:
+        boxes, rest = outside_boxes(project, z)
+        for i, b in enumerate(boxes, 1):
+            rows.append(["Null-Zone", f"{z.name} - outside {i}", f"Zone = {z.name}", "", *_box(*b), "", "", "", "",
+                         f"Not part of the graded volume (equipment + {ph.graded_buffer_m:g} m). Needed for the same coverage figure as in the study: "
+                         "without it Detect3D grades the whole box of the zone." + (f" The {len(boxes)} boxes leave {rest:.0%} of the zone box out of account."
+                                                                                   if rest > .02 and i == len(boxes) else "")])
     # Detectors
     for d in project.detectors:
         if d.kind == "flame":

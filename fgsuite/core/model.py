@@ -410,17 +410,17 @@ class Project:
         t = self.philosophy.toxic_gas
         return self.toxic_data() if t is None else bool(t)
 
-    def zone_equipment(self, zid: str) -> list:
-        """Equipment assigned to the zone; for a zone with none assigned (e.g. a separate gas zone over the
-        same plot as the fire zone), the equipment whose plan centre lies inside the zone footprint."""
-        own = [e for e in self.equipment if e.zone_id == zid]
-        if own:
-            return own
+    def zone_equipment(self, zid: str, hazard: str = "") -> list:
+        """Equipment assigned to the zone, and the equipment that stands in its footprint and whose own zone does not map this
+        hazard (a separate gas zone over the same plot as the fire zone). Without ``hazard``: for any hazard of the zone."""
         z = self.zone(zid)
         if not z:
-            return []
-        return [e for e in self.equipment
-                if z.x0 <= e.x + e.length / 2 <= z.x1 and z.y0 <= e.y + e.width / 2 <= z.y1]
+            return [e for e in self.equipment if e.zone_id == zid]
+        want = [hazard] if hazard else [h for h in ("fire", "gas", "toxic") if z.covers(h)]
+        left = {q.id for q in self.zones if any(not q.covers(h) for h in want)}      # zones that leave one of them to this zone
+        known = {q.id for q in self.zones}
+        return [e for e in self.equipment if e.zone_id == zid or (e.zone_id not in known or e.zone_id in left) and
+                z.x0 <= e.x + e.length / 2 <= z.x1 and z.y0 <= e.y + e.width / 2 <= z.y1]
 
     def zone_leak_sources(self, zid: str) -> list:
         z = self.zone(zid)

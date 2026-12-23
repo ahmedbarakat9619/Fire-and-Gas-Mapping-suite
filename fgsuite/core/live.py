@@ -11,6 +11,7 @@ from dataclasses import asdict, replace
 import numpy as np
 
 from .coverage import build_grid, detector_mask, zone_detectors_for
+from .design_basis import zone_basis
 from .model import Detector, NullZone, Project
 from .occlusion import project_solids
 
@@ -32,7 +33,7 @@ class Live:
                      e.temp_c, e.phase, e.nbp_c, e.flash_point_c] for e in p.equipment],
                 [asdict(o) for o in p.obstacles], [asdict(o) for o in p.pipe_runs], [asdict(o) for o in p.fittings], [asdict(o) for o in p.fluids],
                 asdict(p.philosophy), p.grid_res_m, p.d3d_settings.get("cloud_conc_lel"), p.d3d_settings.get("ignition_for_gas"),
-                [z.grade_override for z in p.zones if z.id == zid], hz]
+                [z.grade_override for z in p.zones if z.id == zid], [[z.id, z.hazards] for z in p.zones], hz]
         return hashlib.sha1(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()
 
     def run(self, p: Project, zid: str, hz: str, dets: list | None = None, nulls: list | None = None, level: int | None = None) -> dict:
@@ -54,12 +55,13 @@ class Live:
         for n in w.zone_null_zones(z.id):
             graded &= ~((pts[:, 0] >= n.x0) & (pts[:, 0] <= n.x1) & (pts[:, 1] >= n.y0) & (pts[:, 1] <= n.y1) & (pts[:, 2] >= n.z0) & (pts[:, 2] <= n.z1))
         k = 2 if p.philosophy.two_oo_n() else 1
+        basis = zone_basis(w, z)
         votes, seen, counts = zone_detectors_for(w, z, hz), [], np.zeros(len(pts), np.int16)
         for d in votes:
             sig = tuple(getattr(d, f) for f in SEEN)
             m = self.masks.get(sig)
             if m is None:
-                m = self.masks[sig] = detector_mask(w, z, d, hz, pts, self.solids)
+                m = self.masks[sig] = detector_mask(w, z, d, hz, pts, self.solids, basis)
                 if len(self.masks) > KEEP:
                     self.masks.popitem(last=False)
             else:

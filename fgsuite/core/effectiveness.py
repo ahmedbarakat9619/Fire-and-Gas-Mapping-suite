@@ -60,8 +60,8 @@ def case_coverage(project, case, known: dict | None = None) -> float | None:
         return d3[-1].cov_2plus if project.philosophy.two_oo_n() else d3[-1].one_oo_n()
     if known is not None:
         return (known.get(f"{z.id}|{case.hazard}") or {}).get("achieved")
-    from .coverage import achieved, compute
-    return achieved(project, compute(project, z, case.hazard))
+    from .coverage import achieved, result
+    return achieved(project, result(project, z, case.hazard))
 
 
 def evaluate(case, coverage: float | None = None, sensor_arch: str = "1oo1") -> EffResult:

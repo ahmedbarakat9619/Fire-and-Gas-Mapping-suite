@@ -13,7 +13,12 @@ import numpy as np
 T_EPS = 1e-6  # part of the view length ignored at both ends (a target ON a surface is not hidden by it)
 
 
+MOUNT_M = 0.15  # m, a detector this deep in a solid is still taken as mounted on it (bracket, coarse outline)
+
+
 class Solid:
+    name = ""
+
     def __init__(self, lo, hi):
         self.lo, self.hi = np.asarray(lo, float), np.asarray(hi, float)
 
@@ -24,6 +29,12 @@ class Solid:
     def holds(self, p):
         """The detector itself is in / on the solid (mounted on it): the solid does not blind it."""
         return bool(((p >= self.lo) & (p <= self.hi)).all())
+
+    def free(self, p):
+        """Places a bracket's length from p that are clear of the solid."""
+        for d in MOUNT_M * np.concatenate([np.eye(3), -np.eye(3)]):
+            if not self.holds(p + d):
+                yield p + d
 
     def hits(self, p0, P):
         """Segments p0 -> P that touch the bounding box (slab method)."""
@@ -312,25 +323,52 @@ class Solids:
 
     def __init__(self, items):
         self.items = [s for s in items if s is not None]
+        self._box = None
+
+    def _near(self, lo, hi):
+        """The solids whose box touches the box lo..hi."""
+        if self._box is None or len(self._box[0]) != len(self.items):
+            self._box = np.array([s.lo for s in self.items], float).reshape(-1, 3), np.array([s.hi for s in self.items], float).reshape(-1, 3)
+        a, b = self._box
+        return [self.items[i] for i in np.flatnonzero(((b >= lo) & (a <= hi)).all(1))]
+
+    def buried(self, p) -> str:
+        """Name of the solid the point stands in, more than a bracket's length (MOUNT_M) from its skin; "" = in the open."""
+        p = np.asarray(p, float)
+        for s in self._near(p, p):
+            if s.inside(p[None])[0] and not next(s.free(p), None) is not None:
+                return s.name or "a solid"
+        return ""
 
     def __len__(self):
         return len(self.items)
 
     def inside(self, P):
         m = np.zeros(len(P), bool)
-        for s in self.items:
-            m |= s.inside(P)
+        if not len(P) or not self.items:
+            return m
+        o = np.argsort(P[:, 0], kind="stable")            # only the points between the ends of a solid are looked at
+        Q, k = P[o], np.zeros(len(P), bool)
+        xs = Q[:, 0]
+        for s in self._near(P.min(0), P.max(0)):
+            a, b = np.searchsorted(xs, s.lo[0], "left"), np.searchsorted(xs, s.hi[0], "right")
+            if b > a:
+                k[a:b] |= s.inside(Q[a:b])
+        m[o] = k
         return m
 
     def blocked(self, p0, P):
         m = np.zeros(len(P), bool)
         if not len(P) or not self.items:
             return m
-        lo, hi = np.minimum(P.min(0), p0), np.maximum(P.max(0), p0)
-        for s in self.items:
-            if (s.hi < lo).any() or (s.lo > hi).any() or s.holds(p0):
-                continue
+        for s in self._near(np.minimum(P.min(0), p0), np.maximum(P.max(0), p0)):
             free = ~m
+            if s.holds(p0):                               # mounted on it: it sees past it from where its bracket can reach
+                h = np.ones(int(free.sum()), bool)
+                for q in s.free(p0):
+                    h &= s.hits(q, P[free])
+                m[free] = h
+                continue
             m[free] = s.hits(p0, P[free])
             if m.all():
                 break
@@ -341,20 +379,25 @@ def project_solids(project) -> Solids:
     """All equipment, pipes, valves and obstacles - not only those of one zone: whatever stands between a detector
     and the hazard hides it."""
     out = []
+
+    def named(solids, name):
+        for s in solids:
+            s.name = name
+        return solids
     for e in project.equipment:
         if getattr(e, "solid", True) and min(e.length, e.width, e.height) > 0:
-            out.append(Solid((e.x, e.y, e.elevation), (e.x + e.length, e.y + e.width, e.elevation + e.height)))
+            out += named([Solid((e.x, e.y, e.elevation), (e.x + e.length, e.y + e.width, e.elevation + e.height))], e.tag)
     for r in project.pipe_runs:
         if r.include and r.od > 0:
             out.append(Tube((r.x1, r.y1, r.z1), (r.x2, r.y2, r.z2), r.od / 2))
     for f in project.fittings:
         if f.include and f.shape != "box":
-            out += obstacle_solids(f.body()) if f.blocks else []
+            out += named(obstacle_solids(f.body()), f.name) if f.blocks else []
         elif f.include:
             h = np.array([f.lx, f.ly, f.lz]) / 2
             c = np.array([f.x, f.y, f.z], float)
-            out.append(Solid(c - h, c + h))
+            out += named([Solid(c - h, c + h)], f.name)
     for o in project.obstacles:
         if getattr(o, "blocks", True):
-            out += obstacle_solids(o)
+            out += named(obstacle_solids(o), o.name)
     return Solids(out)

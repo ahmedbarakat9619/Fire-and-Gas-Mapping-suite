@@ -189,6 +189,8 @@ and click the text (CL EL / B.O.P / T.O.P).=ودوس على النص (CL EL / B.
 Undo=تراجع
 Redo=إعادة
 Undo (Ctrl+Z)=تراجع (Ctrl+Z)
+Turn it straight=اعدل الرسمة
+Leave it=سيبها
 Redo (Ctrl+Y)=إعادة (Ctrl+Y)
 Undo / redo=تراجع / إعادة
 History: go back several steps at once=السجل: ارجع كذا خطوة مرة واحدة
@@ -908,6 +910,7 @@ AR_P = [
     [r"^(\d+) surfaces? · (\d+) pipes?$", "$1 سطح · $2 ماسورة"], [r"^with (.+)$", "ومعاها {1}"], [r"^(\d+) flanges?, (\d+) valves?$", "$1 فلانشة و $2 محبس"],
     [r"^(\d+) valves?, (\d+) flanges?$", "$1 محبس و $2 فلانشة"], [r"^(\d+) flanges?$", "$1 فلانشة"], [r"^(\d+) valves?$", "$1 محبس"], [r"^Undo: (.+) \(Ctrl\+Z\)$", "تراجع: {1} (Ctrl+Z)"],
     [r"^In the 3D DXF: (.+?): modelled in the 3D obstructions DXF; the two points are only the box around it$", "في الـ 3D DXF: {1} مرسومة في 3D obstructions DXF؛ والنقطتين دول الصندوق اللي حواليها بس"],
+    [r"^The plant is drawn (.+?) degrees off the axes\. Zones and equipment .*$", "الموقع مرسوم مايل $1 درجة. المناطق والمعدات صناديق على المحاور: اعدل الرسمة قبل التعرف على العناصر. التصدير بيرجع لنفس ميل الرسمة الأصلية."],
     [r"^Open gap of (.+?)\.?$", "فجوة مفتوحة $1"], [r"^Declared units \((.+?)\) give a plausible size \((.+?)\)\.$", "وحدات الملف ($1) بتدي مقاس منطقي ($2)."],
     [r"^(\d+) items?$", "$1 عنصر"], [r"^(\d+) items? selected$", "$1 محدد"], [r"^(\d+) selected$", "$1 محدد"],
     [r"^(\d+) errors? · (\d+) warnings?$", "$1 خطأ · $2 تنبيه"], [r"^(\d+) warnings?$", "$1 تنبيه"], [r"^(\d+) errors?$", "$1 خطأ"],

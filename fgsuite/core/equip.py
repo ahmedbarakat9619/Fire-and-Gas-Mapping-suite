@@ -41,36 +41,36 @@ _SEAL = lambda en: (("seal", f"{en} shaft seal", "mid"),)  # noqa: E731
 KB = (
     Kind("loading_arm", "Piping manifold", "Loading arm", "ذراع تحميل", r"(MARINE |TRUCK |UN)?LOADING ?ARM|\bMLA\b|CHICKSAN|ذراع (ال)?(تحميل|شحن|تفريغ)", "LA|MLA", "",
          size=(.8, 8), leaks=(("flange", "swivel joints and flanged connection of the loading arm", "mid"),)),
-    Kind("pig_launcher", "Pig launcher/receiver", "Pig launcher / receiver", "قاذف / مستقبل Pig", r"PIG(GING)?[ -]?(LAUNCHER|RECEIVER|TRAP|SIGNAL ?BARREL)|\b(LAUNCHER|RECEIVER|SCRAPER ?TRAP)\b|\bPIG\b|مصيدة|قاذف|كاشط",
+    Kind("pig_launcher", "Pig launcher/receiver", "Pig launcher / receiver", "قاذف / مستقبل Pig", r"PIG(GING)?[ -]?(LAUNCHER|RECEIVER|TRAP|SIGNAL ?BARREL)|\b(LAUNCHER|(?<!AIR )RECEIVER(?! ?(TANK|VESSEL|DRUM))|SCRAPER ?TRAP)\b|\bPIG\b|مصيدة|قاذف|كاشط",
          "PL|PR|LR|ST", "", "rect", (1.5, 20), (("closure", "quick-opening closure (door) of the pig trap", "end1"),)),
     Kind("finfan", "Air-cooled heat exchanger", "Air cooler", "مبرد هوائي", r"FIN[ -]?FAN|AIR[ -]?(COOLED|COOLER)|AFTER ?COOLER|مبرد هواء|تبريد هوائي", "AC|EA|AE", "", "rect", (1.5, 30),
          (("flange", "header box plugs and nozzles of the air cooler", "end"),)),
-    Kind("hex_st", "Shell & tube heat exchanger", "Heat exchanger", "مبادل حراري", r"EXCHANGER|\bEXCH\b|REBOILER|CONDENSER|\bHEX\b|CHILLER|مبادل|مكثف", "E|HE|EX", "", "", (.8, 14),
+    Kind("hex_st", "Shell & tube heat exchanger", "Heat exchanger", "مبادل حراري", r"EXCHANGER|ECHANGEUR|\bEXCH\b|REBOILER|CONDENSER|\bHEX\b|CHILLER|مبادل|مكثف", "E|HE|EX", "", "", (.8, 14),
          (("flange", "channel and shell flanges of the exchanger", "end"),)),
-    Kind("fired_heater", "Fired heater", "Fired heater", "فرن / سخان", r"FIRED ?HEATER|FURNACE|\bBOILER\b|WATER ?BATH|LINE ?HEATER|INDIRECT ?HEATER|\bHEATER\b|سخان|فرن|غلاية", "H|FH|WBH|B", "", "", (.8, 30),
+    Kind("fired_heater", "Fired heater", "Fired heater", "فرن / سخان", r"FIRED ?HEATER|FURNACE|CHAUDIERE|\bBOILER\b|WATER ?BATH|LINE ?HEATER|INDIRECT ?HEATER|\bHEATER\b|سخان|فرن|غلاية", "H|FH|WBH|B", "", "", (.8, 30),
          (("flange", "burner fuel train of the heater", "end1"),)),
-    Kind("compressor", "Compressor/expander", "Compressor", "ضاغط", r"COMPRESSOR|EXPANDER|BLOWER|TURBO|\bCOMP\b|ضاغط|كباس", "K|KT", "C", "", (.6, 30), _SEAL("compressor")),
+    Kind("compressor", "Compressor/expander", "Compressor", "ضاغط", r"COMPRESS(OR|EUR)|EXPANDER|BLOWER|TURBO|\bCOMP\b|ضاغط|كباس", "K|KT", "C", "", (.6, 30), _SEAL("compressor")),
     Kind("turbine", "Compressor/expander", "Turbine", "توربينة", r"TURBINE|توربين", "GT", "", "rect", (1, 30), (("seal", "fuel gas train of the turbine", "mid"),)),
-    Kind("pump", "Centrifugal pump", "Pump", "مضخة / طلمبة", r"(?<!SUMP )PUMPS?\b|مضخ|طلمب", "P|PA|PU", "G", "", (.3, 8), _SEAL("pump")),
+    Kind("pump", "Centrifugal pump", "Pump", "مضخة / طلمبة", r"(?<!SUMP )PUMPS?\b|\bPOMPES?\b|مضخ|طلمب", "P|PA|PU", "G", "", (.3, 8), _SEAL("pump")),
     Kind("sump", "Sump/sump pump", "Sump / drain pit", "Sump / حفرة تصريف", r"\bSUMP\b|DRAIN ?(PIT|TANK|DRUM)|SLOP|CATCH ?BASIN|بيارة", "", "", "", (.4, 12), (("vent", "vent of the sump", "mid"),)),
     Kind("wellhead", "Production wellheads", "Wellhead / Christmas tree", "رأس بئر", r"WELL ?HEAD|(CHRISTMAS|XMAS|X-MAS) ?TREE|\bWELL ?(NO|#|-)? ?\d+|رأس بئر|رؤوس آبار|بئر", "WH|XT", "W", "", (.4, 8),
          (("flange", "flanges and stuffing box of the wellhead", "mid"),), "vessel_v"),
     Kind("metering", "Piping manifold", "Metering skid / meter", "عداد / Metering", r"METER(ING)?( ?(SKID|RUN|STATION))?\b|ORIFICE|PROVER|عداد|قياس الغاز", "FE|FQ", "", "rect", (.3, 20),
          (("flange", "flanges of the meter run", "end"),)),
     Kind("manifold", "Piping manifold", "Manifold / header", "مانيفولد", r"MANIFOLD|مانيفولد|مجمع خطوط", "MF", "", "rect", (.6, 40), (("flange", "flanged valves of the manifold", "mid"),)),
-    Kind("filter", PV, "Filter / strainer", "فلتر", r"FILTER|STRAINER|COALESCER|DUST ?SCRUBBER|CYCLONE|فلتر|مرشح|مصفاة", "FL|FS|FIL|CF", "F", "", (.25, 8), (("closure", "closure of the filter", "end1"),), "vessel_v"),
-    Kind("separator", PV, "Separator / scrubber", "فاصل", r"SEPARATOR|SCRUBBER|(KNOCK ?-?OUT|K\.?O\.?|FLASH) ?(DRUM|POT|VESSEL)|SLUG ?CATCHER|DESALTER|TREATER|فاصل|سكرابر", "KO|SEP", "S", "", (.4, 60),
+    Kind("filter", PV, "Filter / strainer", "فلتر", r"FILTER|FILTRE|STRAINER|COALESCER|DUST ?SCRUBBER|CYCLONE|فلتر|مرشح|مصفاة", "FL|FS|FIL|CF", "F", "", (.25, 8), (("closure", "closure of the filter", "end1"),), "vessel_v"),
+    Kind("separator", PV, "Separator / scrubber", "فاصل", r"SEPARAT(OR|EUR)|SCRUBBER|(KNOCK ?-?OUT|K\.?O\.?|FLASH) ?(DRUM|POT|VESSEL)|SLUG ?CATCHER|DESALTER|TREATER|فاصل|سكرابر", "KO|SEP", "S", "", (.4, 60),
          (("flange", "manway, nozzles and level connections of the vessel", "end"),), "vessel_v"),
     Kind("column", "Column/tower/contactor", "Column / contactor", "برج", r"COLUMN|\bTOWER\b|CONTACTOR|ABSORBER|STRIPPER|FRACTIONATOR|DE(METHAN|ETHAN|PROPAN|BUTAN)I[SZ]ER|DEHYDRATOR|برج (?!كهرباء)", "", "C|T", "round", (.4, 12),
          (("flange", "manway and nozzles of the column", "mid"),), "column"),
     Kind("sphere_tank", "LP storage tank", "Sphere", "خزان كروي", r"\bSPHERE\b|SPHERICAL|كروي", "", "", "round", (4, 40), (("flange", "bottom nozzle and valves of the sphere", "mid"),), "sphere_tank"),
     Kind("bullet", PV, "Bullet / LPG tank", "خزان بوتاجاز", r"\bBULLET\b|LPG ?(TANK|VESSEL|STORAGE)|خزان بوتاجاز", "", "", "rect", (2, 80), (("flange", "bottom nozzle and valves of the bullet", "end1"),)),
-    Kind("tank", "Atmospheric storage tank", "Storage tank", "خزان", r"\bTANKS?\b|\bTK\b|خزان|تانك", "T|TK", "", "", (.8, 120), (("vent", "vent and gauge hatch of the tank", "mid"), ("flange", "shell nozzle and valve of the tank", "end1")), "tank"),
+    Kind("tank", "Atmospheric storage tank", "Storage tank", "خزان", r"\bTANKS?\b|\bTK\b|\bBAC\b|\bRESERVOIR\b|خزان|تانك", "T|TK", "", "", (.8, 120), (("vent", "vent and gauge hatch of the tank", "mid"), ("flange", "shell nozzle and valve of the tank", "end1")), "tank"),
     Kind("reactor", PV, "Reactor", "مفاعل", r"REACTOR|مفاعل", "R", "", "", (.4, 15), (("flange", "manway and nozzles of the reactor", "mid"),), "reactor"),
     Kind("regulator", "Piping manifold", "Pressure reduction / regulator", "محطة تخفيض", r"\bPRMS\b|\bPRS\b|REGULATOR|PRESSURE ?REDUC|REDUCING ?STATION|تخفيض", "PRS", "", "rect", (.4, 20), (("flange", "flanged regulators and relief valves", "mid"),)),
     Kind("dispenser", "Piping manifold", "Dispenser", "طلمبة تموين", r"DISPENSER|FUEL(L)?ING ?POINT|موزع", "DSP", "", "", (.3, 4), (("other", "hose and breakaway of the dispenser", "mid"),)),
     Kind("cylinders", PV, "Cylinder rack / cascade", "أسطوانات", r"CASCADE|CYLINDERS?\b|BOTTLE ?RACK|STORAGE ?BANK|اسطوانات|أسطوانات", "", "", "", (.4, 15), (("flange", "manifold valves of the cylinders", "mid"),)),
-    Kind("vessel_v", PV, "Vessel", "وعاء ضغط", r"VESSEL|\bDRUM\b|ACCUMULATOR|SURGE|RECEIVER ?TANK|وعاء", "V|D|VS", "", "", (.25, 60), (("flange", "manway, nozzles and level connections of the vessel", "end"),), "vessel_v"),
+    Kind("vessel_v", PV, "Vessel", "وعاء ضغط", r"VESSEL|\bDRUM\b|\bBALLON\b|ACCUMULATOR|SURGE|RECEIVER ?TANK|وعاء", "V|D|VS", "", "", (.25, 60), (("flange", "manway, nozzles and level connections of the vessel", "end"),), "vessel_v"),
     Kind("skid", PV, "Package / skid", "وحدة مجمعة", r"\bSKID\b|PACKAGE|INJECTION ?UNIT|وحدة", "X|PK|PKG|SK|Z", "A", "rect", (.6, 40), (("flange", "flanged connections at the edge of the skid", "end"),)),
 )
 BY = {k.key: k for k in KB}
@@ -533,7 +533,7 @@ def survey(s, items, runs, texts, g=None) -> list:
     role = lambda l: s.roles.get(l, "auto")  # noqa: E731
     shapes = []
     for it in items:
-        if it.cls not in ("vessel", "equipment") and not (it.kind == "prism" and role(it.layer) == "auto" and it.cls == "structure") or it.kind in ("pipe", "run", "valve"):
+        if it.cls not in ("vessel", "equipment") and not (it.kind == "prism" and role(it.layer) == "auto" and it.cls == "structure") or it.kind in ("pipe", "run", "valve") or it.note.startswith(K.BORDER):
             continue
         P = it.footprint()
         b = _hull([(q[0], q[1], q[0], q[1]) for q in P])

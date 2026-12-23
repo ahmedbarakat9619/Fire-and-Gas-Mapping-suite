@@ -10,7 +10,7 @@ import os
 import tempfile
 
 from . import refdata as R
-from .coverage import achieved, compute, leak_source_visibility
+from .coverage import achieved, leak_source_visibility, result
 from .d3d_native import targets_summary
 from .design_basis import all_decisions, zone_basis
 from .ranking import HAZARD_EN, HAZARDS, rank_zone
@@ -30,7 +30,7 @@ def _result_for(project, z, hz):
     if d3:
         x = d3[-1]
         return "Detect3D", x.one_oo_n(), x.cov_2plus, x.cov_0
-    c = compute(project, z, hz)
+    c = result(project, z, hz)
     return "screening", c.cov_1oon, c.cov_2oon, c.f0
 
 
@@ -307,7 +307,7 @@ def blocks(project, images: list | None = None, include_screening_maps: bool = F
             for hz in HAZARDS:
                 if rank_zone(project, z)[hz].grade == "N/A":
                     continue
-                c = compute(project, z, hz)
+                c = result(project, z, hz)
                 pth = save_zone_map(os.path.join(tmp, f"{z.id}_{hz}.png"), project, z, c, hz,
                                     f"{z.name} - {HAZARD_EN[hz]}")
                 B.append(("fig", pth, f"{z.name} - {HAZARD_EN[hz]} coverage", 5.5))

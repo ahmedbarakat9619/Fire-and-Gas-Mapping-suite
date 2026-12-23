@@ -39,8 +39,8 @@ def _source_heights(project: Project, zone: Zone) -> list[float]:
     return hs
 
 
-def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGIN) -> VerticalRule:
-    if zone.hazards == "toxic":                    # people, not the cloud: where they walk, work and escape
+def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGIN, hazard: str = "") -> VerticalRule:
+    if (hazard or zone.hazards) == "toxic":                    # people, not the cloud: where they walk, work and escape
         top = round(zone.floor_z + 2.5, 3)
         return VerticalRule(zone.floor_z, top, "people",
                             f"Toxic gas is mapped where people walk, work and escape: {zone.floor_z:g} m to {top:g} m. Platforms in regular "

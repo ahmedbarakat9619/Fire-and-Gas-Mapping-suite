@@ -384,10 +384,34 @@ def open_drawing(path: str, progress=None) -> Session:
         warn.append({"code": "origin", "level": "info", "names": [],
                      "text": f"The drawing is far from 0,0 (plant / UTM coordinates): the local origin was put at "
                              f"{s.settings['origin_x']:.3f}, {s.settings['origin_y']:.3f}. Pick another one any time."})
+    a = _turned(idx)
+    if a:
+        warn.append({"code": "turned", "level": "info", "names": [], "rot": -a,
+                     "text": f"The plant is drawn {a:g} degrees off the axes. Zones and equipment are boxes along the axes: turn the drawing straight before "
+                             "you recognise it. The exports go back to the angle of the drawing."})
     s.info = {"insunits": info.insunits, "extmin": list(info.extmin), "extmax": list(info.extmax),
               "n_entities": info.n_entities, "layers": count or info.layers, "suggested_units": info.suggested_units,
               "units_reason": info.units_reason, "dxfversion": idx.doc.dxfversion, "warnings": warn}
     return s
+
+
+def _turned(idx) -> float:
+    """Angle (-45..45 deg) most of the straight lines have with the axes; 0 when the drawing is square or has no main direction."""
+    import numpy as np
+    big = [q for q in idx.polylines()[:60000] if len(q) < 12]
+    if not big:
+        return 0.0
+    d = np.concatenate([np.diff(np.asarray(q, float)[:, :2], axis=0) for q in big])
+    L = np.hypot(d[:, 0], d[:, 1])
+    a = np.degrees(np.arctan2(d[:, 1], d[:, 0])) % 90.0
+    h = np.bincount(np.round(a * 2).astype(int) % 180, L, minlength=180)      # half degrees
+    k = int(h.argmax())
+    near = np.minimum(np.abs(a - k / 2), 90 - np.abs(a - k / 2)) <= 1.0
+    if k in (0, 1, 179) or L[near].sum() < .5 * L.sum() or h[[0, 1, 179]].sum() > .2 * L.sum():
+        return 0.0
+    v = float(np.average((a[near] - k / 2 + 45) % 90 - 45, weights=L[near])) + k / 2
+    v = round(v, 2)
+    return v - 90 if v > 45 else v
 
 
 # ============================================================================ recognise
@@ -544,6 +568,13 @@ def recognise(s: Session, graph=None) -> dict:
             rest.append((lay, pts))
     for lay, pts in ways:
         ring(lay, pts, False, f"wall along the line on '{lay}'")
+    borders = [(lay, pts, why) for lay, pts in rest if _cls_for(role_of(lay)) == "equipment"
+               for why in [_border(pts, texts, [q for q in rest if q[1] is not pts], big, role_of)] if why]
+    for lay, pts, why in borders:       # the edge of a plot, a slab or a skid: it hides nothing and is no equipment
+        rest = [q for q in rest if q[1] is not pts]
+        n["border"] = n.get("border", 0) + 1
+        items.append(Item(id=f"PL{n['border']:03d}", kind="prism", cls="structure", name=f"PL{n['border']:03d}", layer=lay, include=False,
+                          note=f"{BORDER} on '{lay}': {why} (excluded)", pts=[[round(x, 4), round(y, 4)] for x, y in pts], z0=0.0, z1=.1))
     for lay, pts in rest:
         cls = _cls_for(role_of(lay))
         if any(_cls_for(role_of(ol)) == cls and _inside(pts, op) for ol, op in outer):
@@ -610,6 +641,32 @@ def recognise(s: Session, graph=None) -> dict:
     summary["leak_candidates"] = len(leaks)
     summary["elevation_texts"] = len(rec.elevations)
     return summary
+
+
+BORDER = "border round several items"
+
+
+def _border(pts, texts, others, circles, role_of) -> str:
+    """Why an outline is the edge of an area that holds equipment, and not equipment itself ("" = it may be equipment)."""
+    from . import equip as EQ
+    bb = _bbox(pts)
+    A, big = abs(_area(pts)), max(bb[2] - bb[0], bb[3] - bb[1]) > 12
+    tags = {}
+    for t in texts:
+        if bb[0] < t[1] < bb[2] and bb[1] < t[2] < bb[3]:
+            tag = EQ.read_tag(t[0])[0]
+            if tag and _pip(t[1], t[2], pts):
+                tags[tag] = (t[1], t[2])
+    held = [(lay, _bbox(p)) for lay, p in others if abs(_area(p)) < .5 * A and _inside(p, pts)]
+    held += [(c[0], (c[1] - c[3], c[2] - c[3], c[1] + c[3], c[2] + c[3])) for c in circles if 3.1416 * c[3] ** 2 < .5 * A and _pip(c[1], c[2], pts)]
+    if len(tags) > 1:
+        own = {min(((EQ.box_dist(x, y, b), i) for i, (_l, b) in enumerate(held)), default=(9, -1)) for x, y in tags.values()}
+        if big or len({i for d, i in own if d <= 1.5}) > 1:
+            return "the tags " + ", ".join(sorted(tags)[:4]) + (" ..." if len(tags) > 4 else "") + " stand in it"
+    known = [b for lay, b in held if role_of(lay) == "equipment"]
+    if big and role_of and len(known) > 1:
+        return f"{len(known)} outlines of equipment stand in it"
+    return ""
 
 
 def _network_filter(items, roles, el):

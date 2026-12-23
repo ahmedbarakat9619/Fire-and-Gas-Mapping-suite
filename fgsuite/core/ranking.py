@@ -179,13 +179,12 @@ def rank_zone(project: Project, zone: Zone, ign_gas: bool | None = None) -> dict
     if ign_gas is None:
         ign_gas = project.d3d_settings.get("ignition_for_gas", True)
     res = {}
-    eqs = project.zone_equipment(zone.id)
     for hz in HAZARDS:
         if not zone.covers(hz) or hz == "toxic" and not project.toxic_on():  # zone typed for another hazard (Detect3D "Fire/Gas Mapping Only")
             res[hz] = ZoneRank(zone.id, hz, "N/A", None, None, 0.0, "")
             continue
         best, tag = None, ""
-        for eq in eqs:
+        for eq in project.zone_equipment(zone.id, hz):
             rr = rank_equipment(eq, zone, ign_gas, project)[hz]
             if rr.applicable and (best is None or rr.rank > best.rank):
                 best, tag = rr, eq.tag

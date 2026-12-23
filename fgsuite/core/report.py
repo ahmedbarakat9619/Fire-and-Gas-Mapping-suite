@@ -16,7 +16,7 @@ from docx.shared import Cm, Pt, RGBColor
 from .. import APP_NAME, __version__
 from .integrity import results_for, stale
 from . import refdata as R
-from .coverage import achieved, compute
+from .coverage import achieved, result
 from .design_basis import all_decisions, zone_basis
 from .effectiveness import case_coverage, evaluate, study_arch
 from .model import Project
@@ -270,8 +270,9 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
 
     # ------------------------------------------------------------------ 2 inputs
     H1("Input Documents (EGPC §9.1)")
+    covered = "input document" in " ".join(project.assumptions).lower()
     _table(doc, ["#", "Required input", "Status"],
-           [(i + 1, en, "Available" if info.inputs_available.get(k) else "NOT AVAILABLE - assumption made")
+           [(i + 1, en, "Available" if info.inputs_available.get(k) else "NOT AVAILABLE - assumption made" if covered else "NOT AVAILABLE - no assumption yet")
             for i, (k, en, _) in enumerate(R.REQUIRED_INPUTS)], widths=[1, 11, 5])
 
     # ------------------------------------------------------------------ 3 philosophy
@@ -452,7 +453,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                 progress(int(80 * done / max(n_tot, 1)))
             d3 = results_for(project, z.id, hz, False)
             if include_builtin_maps:
-                cr = compute(project, z, hz)
+                cr = result(project, z, hz)
                 val = achieved(project, cr)
                 rows.append((z.name, HAZARD_EN[hz], "Suite (preliminary)", _pct(cr.f0), _pct(cr.f1), _pct(cr.f2),
                              _pct(cr.cov_1oon), _pct(cr.cov_2oon), _pct(r.target), verdict(val, r.target, r.min_acceptable)))

@@ -21,6 +21,7 @@ import numpy as np
 from . import fluids as F
 from . import refdata as R
 from .coverage import beam_blocked, build_grid, detector_mask, zone_detectors_for
+from .design_basis import zone_basis
 from .occlusion import project_solids
 from .model import Detector, Project, Zone
 
@@ -97,7 +98,6 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
         ys = np.arange(zone.y0 + spacing / 2, zone.y1, spacing)
         zs = [z]
         if not heavy:  # a tall gas zone needs more than one level: add levels one cloud apart
-            from .design_basis import zone_basis
             b = zone_basis(project, zone)
             step = max((b.toxic_cloud_m if hazard == "toxic" else b.gas_cloud_m) * 0.7, 1.0)
             v = zone.floor_z + step / 2
@@ -289,8 +289,10 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     some = np.concatenate([pts[pick], extra])
     have = zone_detectors_for(project, zone, hazard)
 
+    basis = zone_basis(project, zone)
+
     def see(d, p):
-        return detector_mask(project, zone, d, hazard, p, solids)
+        return detector_mask(project, zone, d, hazard, p, solids, basis)
 
     base_all = np.zeros(n, np.int16)
     base = np.zeros(len(some), np.int16)
