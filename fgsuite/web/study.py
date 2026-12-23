@@ -717,6 +717,25 @@ class Study:
             n += 1
             ask += CS.TYPE_ASK in o.notes
         ST.split(p, fresh)
+        # pressure (barg) and temperature typed on the item in the drawing: its own ones, not those of its stream
+        by, pt, was_pt = {q.id: q for q in p.equipment}, now.setdefault("eq_pt", {}), last.get("eq_pt", {})
+        for _e, it, _v in drawn:
+            o, mine, was = by.get("drw-" + it.id), [it.press, it.temp], was_pt.get(it.id, [None, None])
+            if o is None:
+                continue
+            for f, v, w in (("pressure_psig", None if it.press is None else round(it.press * 14.5038, 2), was[0]), ("temp_c", it.temp, was[1])):
+                if mine[f == "temp_c"] == w:
+                    continue
+                src = ST.get(p, o.stream)
+                o.own = [k for k in o.own if k != f]
+                if v is not None:
+                    setattr(o, f, v)
+                    if src is None or getattr(src, f) != v:
+                        o.own.append(f)
+                elif src is not None:
+                    setattr(o, f, getattr(src, f))
+            if mine != [None, None]:
+                pt[it.id] = mine
         ids = {"drw-" + k for k in vals_all}
         here = {i.id for i in items}                    # one that was put back by the engineer stays as long as it is drawn
         p.equipment = [q for q in p.equipment if not q.id.startswith("drw-") or q.id in ids or q.id[4:] in here and q.id[4:] in {x["item"] for x in left}]

@@ -198,6 +198,8 @@ class Item:
     rec_type: str = ""       # candidates: the library type the reason speaks about
     stream: str = ""         # fluid of the study inside a pipe / valve / equipment, "" = the main one
     eq_type: str = ""        # equipment type of the study chosen in the drawing, "" = recognised, "none" = no hazard source
+    press: float | None = None   # pressure (barg) and temperature (deg C) of this item when they are not those of its stream
+    temp: float | None = None
 
     @classmethod
     def from_dict(cls, d):
@@ -1711,6 +1713,9 @@ def signature(s: Session) -> str:
                 i.pop(k, None)
         for k in _NEW_FIELDS + (() if i["kind"] == "asset" else ("asset",)):
             if k == "asset" or not i[k] or k == "params" and i["kind"] != "asset":
+                i.pop(k)
+        for k in ("press", "temp"):
+            if i[k] is None:
                 i.pop(k)
     for k in d["leaks"]:
         k.pop("status")

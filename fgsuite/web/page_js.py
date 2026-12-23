@@ -21,7 +21,7 @@ const cv=$('cv'),cvi=$('cvi'),cvu=$('cvu'),TCTX=cv.getContext('2d'),ICTX=cvi.get
 function toast(t,err){const e=$('toast');e.textContent=t;e.className=err?'err':'';e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',err?9000:3500)}
 // what changes the drawing on the server and the automatic save go one after the other, never at the same time: a save that overtakes a
 // command would put the drawing back to the state before it
-const WIRE=/^\/api\/(open|upload|session\/load|settings|window|origin|recognise|suggest|leaks|convert|edit|doctor\/fix|items\/(convert|repair)|smart\/pick|asset\/(create|fit|update|assign|leaks))$/; let WIRED=0;
+const WIRE=/^\/api\/(open|upload|session\/load|settings|window|origin|recognise|suggest|leaks|convert|make|edit|doctor\/fix|items\/(convert|repair)|smart\/pick|asset\/(create|fit|update|assign|leaks))$/; let WIRED=0;
 async function api(path,body,raw){ if(body===undefined||!WIRE.test(path.split('?')[0])||body&&body.preview) return api1(path,body,raw);
   if(savePending&&S&&S.open&&/open|upload|load/.test(path)) await flushSave(true).catch(()=>{});       // the last edits of the drawing that is put away
   while(SAVING) await SAVING.catch(()=>{}); WIRED++; try{ return await api1(path,body,raw)} finally{ setTimeout(()=>{ WIRED--; if(!WIRED&&savePending) queueSaveLater()})} }
@@ -606,7 +606,7 @@ function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='
  }}
 // one field of one item (table, properties panel and top strip all go through here); returns false if nothing to do
 function setField(it,f,v,el){
- if(f==='include') it.include=!!v; else if(f==='occlude') setOcc(it,v?'solid':'porous'); else if(f==='rot'){ if(it.kind!=='asset'||follower(it)) return false; rotIt(it,[it.x,it.y],(toNum(v)-it.rot)*Math.PI/180) } else if(f==='name') it.name=String(v); else if(f==='stream'){ if(!isPipe(it)&&!isEq(it)) return false; it.stream=v} else if(f==='eq_type'){ if(v==='?'||!mayEq(it)) return false; it.eq_type=v} else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
+ if(f==='include') it.include=!!v; else if(f==='occlude') setOcc(it,v?'solid':'porous'); else if(f==='rot'){ if(it.kind!=='asset'||follower(it)) return false; rotIt(it,[it.x,it.y],(toNum(v)-it.rot)*Math.PI/180) } else if(f==='name') it.name=String(v); else if(f==='stream'){ if(!isPipe(it)&&!isEq(it)) return false; it.stream=v} else if(f==='press'||f==='temp'){ if(!isEq(it)) return false; const x=toNum(v); if(String(v).trim()!==''&&isNaN(x)) return false; it[f]=String(v).trim()===''?null:x} else if(f==='eq_type'){ if(v==='?'||!mayEq(it)) return false; it.eq_type=v} else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
  else if(f==='bendD'){ if(it.kind==='run') it.bend=+v>0?+(+v*it.od).toFixed(4):0 }
  else if(f==='z'||f==='cl'){ if(it.kind==='asset') moveIt(it,0,0,+v-it.z); else if(it.kind==='run'){ const z0=it.path.length?it.path[0][2]:it.z; moveIt(it,0,0,+v-z0)} else if(it.kind==='pipe'||it.kind==='valve') it.z=+v; else return false }
  else if(['z0','h','z1'].includes(f)&&!(it.kind==='prism'||it.kind==='vcyl')){ if(isPipe(it)&&!['run','asset'].includes(it.kind)) return false; if(it.kind==='asset'&&f==='h') return assetH(it,+v); if(f==='z0') setZ0(it,+v); else if(f==='h') setH(it,+v); else setZ0(it,+v-(zr(it)[1]-zr(it)[0])) }

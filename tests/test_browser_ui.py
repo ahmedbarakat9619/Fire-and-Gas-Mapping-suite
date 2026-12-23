@@ -60,3 +60,20 @@ def test_browser_audit(tmp_path, part, scale, size):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@needs_browser
+def test_item_from_selected_drawing_lines(tmp_path):
+    """Window left to right / right to left, then vessel, loading arm, tanks and pipe from the selected lines."""
+    import make_group
+    from fgsuite.web import server
+    dxf = str(tmp_path / "group.dxf")
+    make_group.make(dxf)
+    srv, st, url = server.serve(int(os.environ.get("FGS_TEST_PORT", 8900)) + 1, str(tmp_path / "work"), open_browser=False, block=False)
+    try:
+        r = subprocess.run(["node", os.path.join(HERE, "ui", "make.js"), url, dxf, os.environ.get("FGS_SHOTS", "")], capture_output=True, text=True, timeout=300)
+        print(r.stdout)
+        assert r.returncode == 0, "\n".join(x for x in r.stdout.splitlines() if not x.startswith("OK")) + r.stderr
+    finally:
+        srv.shutdown()
+        srv.server_close()

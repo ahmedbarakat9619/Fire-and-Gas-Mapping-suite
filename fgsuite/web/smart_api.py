@@ -149,9 +149,9 @@ def _part(st, q, z=None, fixed=False, layer=""):
     return made[0], msg
 
 
-def _with_fittings(st, d, it, q):
-    """The valves, flanges and reducers drawn on a new pipe: ([items], gaps that are still open, words)."""
-    s, g = st.s, st.trace_graph(purpose="snap")
+def _with_fittings(st, d, it, q, g=None):
+    """The valves, flanges and reducers drawn on a new pipe: ([items], gaps that are still open, words). ``g``: only these lines."""
+    s, g = st.s, g or st.trace_graph(purpose="snap")
     key = (tuple(tuple(p) for p in q["path"]), q["od"])
     F = getattr(g, "_fits", None)
     if F is None:

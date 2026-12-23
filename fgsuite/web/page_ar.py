@@ -4,6 +4,47 @@ listed stays English, so a new text never breaks the page. The layout stays left
 
 # one per line: English = Arabic
 AR_T = """
+as its fluid=زي المادة بتاعتها
+From lines=من الخطوط
+From drawing lines=من خطوط الرسمة
+From drawing lines…=من خطوط الرسمة…
+Item from drawing lines=عنصر من خطوط الرسمة
+Make an item from drawing lines=اعمل عنصر من خطوط الرسمة
+Make equipment / pipe from drawing lines…=اعمل معدة أو ماسورة من خطوط الرسمة…
+Draw it as an item=ارسمها كعنصر
+Draw it=ارسمها
+1. Window round the lines of one thing (a loading arm, a vessel, a pipe).=1. حدّد بالماوس حوالين خطوط حاجة واحدة (لودنج آرم، vessel، ماسورة).
+2. Say what it is.=2. قول هي إيه.
+3. It is drawn from the library at its real size.=3. تترسم من المكتبة بمقاسها الحقيقي.
+What is it?=دي إيه؟
+Connected=المتصلة بيها
+Similar=اللي شبهها
+Layer=نفس الطبقة
+Block=نفس الـ Block
+search: vessel, arm, valve ...=بحث: vessel، محبس ...
+Turned °=الدوران °
+Tag / name=الـ Tag / الاسم
+Fluid inside=المادة اللي جواها
+Own pressure, barg=ضغطها هي، barg
+Own temperature, °C=حرارتها هي، °C
+More values=قيم زيادة
+Z from drawing=المنسوب من الرسمة
+One item for each separate thing=عنصر لكل حاجة منفصلة
+Takes the place of=تتحط بدل
+Suggest its leak points=اقترح نقط التسريب بتاعتها
+Select more lines like these=حدّد خطوط زيادة زي دي
+measured from the drawing=متقاس من الرسمة
+typed by you=إنت اللي كاتبه
+points where it is drawn=متجه زي ما هو مرسوم
+check the direction=راجع الاتجاه
+One of the values is not a length=فيه قيمة مش طول صحيح
+Nothing is fully inside. Drag from right to left to take what the window touches=مفيش حاجة جوه المربع بالكامل. اسحب من اليمين للشمال علشان تاخد أي حاجة بيلمسها
+Nothing here=مفيش حاجة هنا
+Select the drawing lines first.=حدّد خطوط من الرسمة الأول.
+The selected lines have no size.=الخطوط المحددة ملهاش مقاس.
+No pipe in the selected lines: two parallel lines as far apart as a pipe is wide, or a centre line.=مفيش ماسورة في الخطوط دي: لازم خطين متوازيين المسافة بينهم قطر ماسورة، أو خط محور.
+Draw zones and leak sources with their own tools.=ارسم المناطق ومصادر التسريب من الأدوات بتاعتها.
+Select a group of drawing lines (as in AutoCAD), say what it is, and it is drawn from the library at its real size (Shift+G)=حدّد مجموعة خطوط زي AutoCAD، قول هي إيه، وتترسم من المكتبة بمقاسها الحقيقي (Shift+G)
 Select and edit=تحديد وتعديل
 Recognise by itself=اتعرّف لوحدك
 All tools=كل الأدوات
@@ -303,7 +344,6 @@ Shape=الشكل
 Class=النوع
 Kind=النوع
 Size=المقاس
-Fluid inside=المائع اللي فيها
 Equipment type in the study=نوع المعدة في الدراسة
 Recognised by the program=البرنامج يتعرف عليه
 Not a hazard source=مش مصدر خطر
@@ -352,7 +392,6 @@ auto level=منسوب تلقائي
 with fittings=مع القطع
 follow lines=اتبع الخطوط
 leaks at open gaps=تسريب عند الفجوات
-Z from drawing=المنسوب من الرسمة
 ⋯ options=⋯ خيارات
 more options of this tool=خيارات تانية للأداة دي
 Selects=بيحدد
@@ -731,7 +770,6 @@ That is not a number=ده مش رقم
 That is not a length=ده مش طول
 That is not a number. Examples: 2.5 · 2500mm · 8ft · 2,5=ده مش رقم. أمثلة: 2.5 · 2500mm · 8ft
 One of the values in the panel is not a number=فيه قيمة في اللوحة مش رقم
-One of the values is not a length=فيه قيمة مش طول
 Type a value first=اكتب قيمة الأول
 Point 2 must be greater than Point 1 in X, Y and Z=النقطة 2 لازم تكون أكبر من النقطة 1 في X و Y و Z
 The second corner must be above the first one (X1 > X0, Y1 > Y0, top > bottom)=الركن التاني لازم يكون أكبر من الأول
@@ -854,7 +892,6 @@ Detect3D input=بيانات Detect3D
 Point 1=نقطة 1
 Point 2=نقطة 2
 In the 3D DXF: diagonal in plan: a box would block a whole rectangle; modelled in the 3D obstructions DXF=في الـ 3D DXF: مايلة في المسقط، والـ Box هيحجب مستطيل كامل؛ فاترسمت في 3D obstructions DXF
-Turned °=الدوران °
 Sits on=واقف على
 ground / independent=الأرض / مستقل
 Type=النوع
@@ -938,11 +975,16 @@ AR_G = {
     "lib_ax": "دوس على طرفي المحور، أو اكتب الطول والزاوية.",
     "lib_ln": "دوس على نقط الخط. كليك يمين = إنهاء.",
     "lib_ar": "دوس على ركنين، أو اختار \"Polyline\" من الشريط لأي شكل.",
+    "make": "حدّد خطوط <b>حاجة واحدة</b> من الرسمة: اسحب <b>شمال ← يمين</b> = اللي جوه المربع بالكامل بس (أزرق)، و<b>يمين ← شمال</b> = أي حاجة بتلمسها (أخضر). دوسة = خط زيادة، و<kbd>Shift</kbd> = تشيل. <kbd>Enter</kbd> = ارسمها، و<kbd>Esc</kbd> = من الأول.",
     "3d": "3D: زرار الشمال = لف · اليمين = تحريك · العجلة = تكبير · دوس على مجسم تحدده.",
 }
 
 # messages with values: [regular expression, Arabic with $1 $2 ...]
 AR_P = [
+    [r"^(\d+) drawing lines? selected$", "$1 خط محدد من الرسمة"], [r"^(\d+) drawing line\(s\) taken out$", "اتشال $1 خط"],
+    [r"^(\d+) long line\(s\) that leave it were not measured$", "$1 خط طويل خارج منها ما اتحسبش في المقاس"], [r"^(\d+) leak point\(s\) to confirm$", "$1 نقطة تسريب مستنية موافقتك"],
+    [r"^points away from its (.+) pipe$", "الاتجاه بعيد عن الماسورة بتاعتها $1"], [r"^turned like (.+)$", "نفس اتجاه $1"], [r"^(\d+) pipes?$", "$1 ماسورة"],
+    [r"^(\d+) x (.+)$", "$1 × {2}"], [r"^takes the place of (.+)$", "بدل $1"],
     [r'^"(.*)" is not a DXF or DWG drawing\.$', '"$1" مش رسمة DXF ولا DWG.'], [r"^(\d+) DWG file\(s\) written$", "اتكتب $1 ملف DWG"],
     [r"^Making the DWG files …$", "بيجهّز ملفات DWG …"], [r"^(\d+) items, (\d+) faces$", "$1 عنصر، $2 وجه"], [r"^Folder: (.+)$", "الفولدر: $1"],
     [r"^(\d+) candidates - accept the good ones in the Proposals panel$", "اتلقى $1 حاجة: وافق على الصح منها"], [r"^(\d+) item\(s\): (.+?) - Ctrl\+Z to undo$", "اتضاف $1 عنصر (Ctrl+Z يرجّعها)"],
@@ -999,7 +1041,7 @@ if(AR){ document.documentElement.classList.add('ar-ui'); const st=document.creat
    att=e=>{ for(const a of ['title','placeholder']){ const o=e.getAttribute(a); if(o){ const t=tr(o); if(t!==o) e.setAttribute(a,t)} } },
    walk=r=>{ if(r.nodeType===3) return txt(r); if(r.nodeType!==1) return; const w=document.createTreeWalker(r,NodeFilter.SHOW_TEXT); let n; const l=[]; while(n=w.nextNode()) l.push(n); l.forEach(txt); att(r); r.querySelectorAll('[title],[placeholder]').forEach(att)};
   walk(document.body); new MutationObserver(l=>{ for(const m of l){ if(m.type==='characterData') txt(m.target); else if(m.type==='attributes') att(m.target); else m.addedNodes.forEach(walk)} }).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','placeholder']});
-  const g0=guide; guide=h=>{ const k=view==='3d'&&['select','pan'].includes(mode)?'3d':mode; g0(S&&S.open&&!(xform&&xform.base)&&!(mode==='split'&&splitT)&&!(mode==='pipe2e'&&pipeP1)&&AR_G[k]||tr(h))}; setGuide() }
+  const g0=guide; guide=h=>{ const k=view==='3d'&&['select','pan'].includes(mode)?'3d':MK.on?'make':mode; g0(S&&S.open&&!(xform&&xform.base)&&!(mode==='split'&&splitT)&&!(mode==='pipe2e'&&pipeP1)&&AR_G[k]||tr(h))}; setGuide() }
 window.addEventListener('storage',async e=>{ if(e.key==='fg_lang'){ try{ await flushSave()}catch(x){} location.reload()} });
 """
 

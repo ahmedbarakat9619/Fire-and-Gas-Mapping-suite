@@ -20,6 +20,7 @@ from ..core.asset_library import CATS
 from ..core import pipe_data as PD
 from ..core.type_registry import REGISTRY
 from . import lib_api as LA
+from . import make_api as MA
 from . import smart_api as SA
 
 PREFIX = {"building": "BLD", "equipment": "EQ", "structure": "ST", "slab": "SL", "pit": "PIT", "roof": "RF", "custom": "CU",
@@ -113,7 +114,7 @@ def _convert(st, d):
                    "message": " ".join([f"{len(made)} x {label}", *msg])})
     if d.get("preview"):
         s.items = before
-    return r
+    return {**r, "made": made} if d.get("raw") else r
 
 
 def _edit(st, d):
@@ -177,9 +178,9 @@ def _edges(st, d):
 
 ROUTES = {"/api/registry": _registry, "/api/select": _select, "/api/convert": _convert, "/api/edit": _edit,
           "/api/doctor": _doctor, "/api/doctor/fix": _doctor_fix, "/api/trace/auto": _auto, "/api/trace/gaps": _gaps,
-          "/api/trace/path": _path, "/api/trace/edges": _edges, **LA.ROUTES, **SA.ROUTES}
+          "/api/trace/path": _path, "/api/trace/edges": _edges, **LA.ROUTES, **SA.ROUTES, **MA.ROUTES}
 FAST = {"/api/trace/path", "/api/trace/edges"}
-CHANGES = {"/api/convert", "/api/edit", "/api/doctor/fix"} | LA.CHANGES | SA.CHANGES
+CHANGES = {"/api/convert", "/api/edit", "/api/doctor/fix"} | LA.CHANGES | SA.CHANGES | MA.CHANGES
 
 
 def handle(st, path, d) -> dict:

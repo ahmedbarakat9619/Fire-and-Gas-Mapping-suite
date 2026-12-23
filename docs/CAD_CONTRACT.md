@@ -1,4 +1,4 @@
-# Contract of the CAD engine (v7.6)
+# Contract of the CAD engine (v7.7)
 
 What an asset library, a Detect3D exporter or a new Studio UI can rely on. Nothing here needs a change of the engine.
 
@@ -92,6 +92,15 @@ A finding (diagnostic): `{key, code, level: error|warn|info, text, ids, at, valu
 for all items. Codes: `micro_gap, closed_gaps, open_loop, bridges`; `duplicate, overlap, short_edge, redundant,
 winding, stray_z, orphan, hole_outside, crossing`, plus the file report of the import.
 
+### Selected lines to an item (`fgsuite.web.make_api`, `fgsuite.core.group_make`)
+
+`POST /api/make` `{ids, win, type, each, params, at, tag, stream, eq_type, press, temp, replace, leaks, levels, fits, preview}` measures the
+selected drawing lines and draws one library item (or one for each of several equal things), or pipes with their fittings. `params` holds
+only what the engineer typed: it counts more than what was measured. `win` is the window that was drawn; lines that only pass through it
+are left out of the size. The answer is that of a command (`items`, `removed`, `leaks`, `message`) with `read`: `types` (suggestions with
+`conf` and `why`), `tag`, `params`, `got` (names of the measured ones), `at`, `parts`, `over` (items already there), `out`. `press` (barg)
+and `temp` (deg C) of an item are its own ones in the study; `null` = those of its fluid.
+
 ## 5. The page (`window.FG` in `/draw`)
 
 | Member | Use |
@@ -108,7 +117,7 @@ winding, stray_z, orphan, hole_outside, crossing`, plus the file report of the i
 | `FG.core` | pure geometry (`geo`), numbers (`num`), `PathDraft`, `CommandStack`, `ToolMachine`; runs in node too |
 | `FG.on(event, fn)` | `tool {from, to, tool}`, `history {type, label}`, `selection {items, lines}`, `model {items}`, `command {label, items, removed}`, `bridges {n}` |
 
-### Interface modules (order of loading: ..., `JS_WS`, `JS_VIEW`, `JS_SHELL`)
+### Interface modules (order of loading: ..., `JS_WS`, `JS_VIEW`, `JS_SHELL`, `JS_MAKE`, `JS_SIMPLE`)
 
 | Module | Holds |
 |---|---|
@@ -128,7 +137,7 @@ grab 9, close 10, polar 9, track 7, click 4), `LIMITS` for time and size guards.
 
 | Key | Command | Key | Command |
 |---|---|---|---|
-| `V` | select | `X` / `Shift+X` | trim / extend |
+| `V` / `Shift+G` | select / item from drawing lines | `X` / `Shift+X` | trim / extend |
 | `P` `W` `E` | pick inside, walk edge, closed entity | `U` / `Shift+U` | undo / chamfer |
 | `L` `A` | polyline, arc | `O` or `Y` | offset |
 | `G` `R` `C` `B` `H` | polygon, rectangle, circle, wall, drum | `J` | join / merge |
