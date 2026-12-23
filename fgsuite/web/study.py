@@ -1031,14 +1031,14 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                 native.open_path(f)
             return {"file": f}
         if path == "/study/d3d/volume":        # what Detect3D should give with the null-zones of the hand-over, for the crowded zones
-            from ..core.coverage import LEFT, handed_over, outside_boxes
+            from ..core.coverage import handed_over, handover_parts
             cov, sig = st.coverage_all(), st._cov_sig()
             for z in p.zones:
-                crowded = z.graded_mode != "zone" and outside_boxes(p, z)[1] > LEFT
-                own = {h: v for h, _o, v in handed_over(p, z, sig)} if crowded else {}
+                got = handover_parts(p, z)
+                own = {h: v for h, _o, v in handed_over(p, z, sig)} if got[0].nulls or len(got) > 1 else {}
                 for h in ("fire", "gas", "toxic"):
                     if f"{z.id}|{h}" in cov:
-                        cov[f"{z.id}|{h}"]["hand"] = _r(own[h]) if h in own else None
+                        cov[f"{z.id}|{h}"].update(hand=_r(own[h]) if h in own else None, parts=len(got))
             return {"derived": st.derived()}
         if path == "/study/d3d/headers":
             return {"det": D3.headers(p, D3.DET_FIELDS), "cov": D3.headers(p, D3.COV_FIELDS)}

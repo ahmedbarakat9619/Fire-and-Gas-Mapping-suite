@@ -9,7 +9,7 @@ import pytest
 
 from fgsuite.core import applications as APP
 from fgsuite.core import workflow as WF
-from fgsuite.core.coverage import build_grid, compute, equipment_boxes, outside_boxes, result, zone_detectors_for
+from fgsuite.core.coverage import build_grid, compute, equipment_boxes, handed_over, handover_parts, part_points, result, zone_detectors_for
 from fgsuite.core.d3d_setup import items
 from fgsuite.core.model import Detector, Equipment, NullZone, Project, Zone
 from fgsuite.core.occlusion import project_solids
@@ -119,28 +119,28 @@ def test_a_thin_zone_has_points():
 
 
 @pytest.mark.parametrize("key,toxic", [("lpg_storage", False), ("refinery", False), ("well_bay", False), ("sour", True)])
-def test_the_null_zones_of_the_handover_give_the_volume_of_the_study(tmp_path, key, toxic):
+def test_the_handover_gives_the_volume_of_the_study(tmp_path, key, toxic):
     s = study(tmp_path, key, toxic=toxic)
+    n = 0
     for z in s.p.zones:
+        got = handover_parts(s.p, z)
+        n += sum(len(q.nulls) for q in got)
         if not equipment_boxes(s.p, z):
             continue
-        boxes, rest = outside_boxes(s.p, z)
-        assert boxes and len(boxes) <= 20 and rest < .02
-        for i, a in enumerate(boxes):                                         # no overlaps, inside the zone
-            assert z.x0 - 1e-6 <= a[0] < a[3] <= z.x1 + 1e-6 and z.floor_z - 1e-6 <= a[2] < a[5] <= z.ceiling_z + 1e-6
-            for b in boxes[i + 1:]:
-                assert not all(min(a[k + 3], b[k + 3]) - max(a[k], b[k]) > .02 for k in range(3))
-        g = build_grid(s.p, z)
-        q = copy.deepcopy(s.p)
-        q.zone(z.id).graded_mode = "zone"
-        q.null_zones += [NullZone(name="o", parent_id=z.id, **inner(b)) for b in boxes]
-        g2 = build_grid(q, q.zone(z.id))
-        assert abs(int(g2.graded.sum()) - int(g.graded.sum())) < .12 * g.graded.sum()
-        h = z.hazards
-        if rank_zone(s.p, z)[h].grade != "N/A":
-            assert abs(compute(q, q.zone(z.id), h).cov_2oon - compute(s.p, z, h).cov_2oon) < .08
-    rows = [r for r in items(s.p) if r[1] == "Null-Zone" and "outside" in r[2]]
-    assert len(rows) == sum(len(outside_boxes(s.p, z)[0]) for z in s.p.zones)
+        g, seen = build_grid(s.p, z), 0
+        for q in got:
+            assert q.nulls and len(q.nulls) <= 20 and q.left < .1 * q.graded + 1
+            for i, a in enumerate(q.nulls):                                   # no overlaps, inside the box
+                assert all(q.box[k] - 1e-6 <= a[k] < a[k + 3] <= q.box[k + 3] + 1e-6 for k in range(3))
+                for b in q.nulls[i + 1:]:
+                    assert not all(min(a[k + 3], b[k + 3]) - max(a[k], b[k]) > .02 for k in range(3))
+            seen = seen | part_points(g, q)
+        assert not (g.graded & ~seen).any() and seen.sum() < 1.12 * g.graded.sum()
+        assert all(abs(own - his) < .04 for _h, own, his in handed_over(s.p, z))
+    rows = items(s.p)
+    assert sum(1 for r in rows if r[1] == "Null-Zone" and "outside" in r[2]) == n
+    zones = {r[2] for r in rows if r[1] == "Zone"}
+    assert all(r[3][len("Zone = "):] in zones for r in rows if r[1] == "Null-Zone")
 
 
 def test_the_whole_box_figure_stands_beside_the_one_of_the_study(tmp_path):
@@ -269,27 +269,60 @@ def test_zones_over_the_same_ground_share_the_equipment():
     assert [e.tag for e in p.zone_equipment(deck.id)] == ["V-9"] and [e.tag for e in p.zone_equipment(low.id)] == ["K-1"]
 
 
-def test_the_handover_of_a_crowded_zone_says_what_to_expect(tmp_path):
-    import time
+def crowd(n=30):
     r = np.random.default_rng(3)
     z = Zone(name="Crowd", hazards="gas", x1=60, y1=40, ceiling_z=8)
-    p = Project(zones=[z], equipment=[vessel(f"V-{i}", z.id, float(r.uniform(1, 55)), float(r.uniform(1, 35))) for i in range(30)])
+    p = Project(zones=[z], equipment=[vessel(f"V-{i}", z.id, float(r.uniform(1, 55)), float(r.uniform(1, 35))) for i in range(n)])
     p.detectors = [Detector(tag=f"GD-{i}", kind="point_gas", zone_id=z.id, x=float(r.uniform(1, 59)), y=float(r.uniform(1, 39)), z=1.5) for i in range(40)]
+    return p, z
+
+
+def test_a_crowded_zone_is_handed_over_in_pieces_that_follow_the_equipment():
+    import time
+    p, z = crowd()
+    p.null_zones = [NullZone(name="pit", parent_id=z.id, x0=10, y0=10, z0=0, x1=50, y1=14, z1=1, reason="pit")]
     t = time.time()
     rows = items(p)
     assert time.time() - t < 8
-    boxes, rest = outside_boxes(p, z)
-    note = next(q for q in rows if q[1] == "Check")
-    assert rest > .02 and "smaller zones" in note[-1]
-    g = build_grid(p, z)
-    cut = np.zeros(len(g.pts), bool)
-    for b in boxes:
-        cut |= ((g.pts >= b[:3]) & (g.pts <= b[3:])).all(axis=1)
-    assert not (cut & g.graded).any()                                         # nothing that is graded is cut away
-    q = copy.deepcopy(p)
-    q.zones[0].graded_mode = "zone"
-    q.null_zones += [NullZone(name="o", parent_id=z.id, **inner(b)) for b in boxes]
-    assert f"{compute(q, q.zones[0], 'gas').cov_2oon:.1%}" in note[-1]
+    got = handover_parts(p, z)
+    assert 1 < len(got) <= 12 and len({q.name for q in got}) == len(got)
+    (_h, own, his), = handed_over(p, z)
+    assert abs(own - his) < .025
+    pit = [r for r in rows if r[1] == "Null-Zone" and r[2].startswith("pit")]
+    assert len(pit) > 1 and all(r[3].startswith("Zone = Crowd - part") for r in pit)
+
+
+def test_the_results_of_the_pieces_come_back_as_one(tmp_path):
+    from openpyxl import Workbook
+
+    from fgsuite.core import d3d_native as N
+    from fgsuite.core.detect3d import import_coverage
+    p, z = crowd()
+    got, g, cr = handover_parts(p, z), build_grid(p, z), compute(p, z, "gas")
+
+    def book(parts, name):
+        wb = Workbook()
+        wb.active.title = "Cover Sheet"
+        wb.active.append(["Gas Detector Coverage"])
+        ws = wb.create_sheet("Gas Coverage by Risk Grade")
+        ws.append(["Zone", "Zero (0ooN)", "1 or more (≥1ooN)", "2 or more (≥2ooN)", "3 or more (≥3ooN)"])
+        for q in parts:
+            c = cr.counts[part_points(g, q)]
+            ws.append([q.name, *[float(v) for v in ((c == 0).mean(), (c >= 1).mean(), (c >= 2).mean(), (c >= 3).mean())]])
+        f = str(tmp_path / name)
+        wb.save(f)
+        return f
+    s = N.scan([book(got, "Gas_Detector_Coverage.xlsx")], p)
+    assert [(r.zone, zid) for r, zid, _f in s.coverage] == [("Crowd", z.id)], s.warnings
+    N.apply(p, s)
+    his = handed_over(p, z)[0][2]
+    assert p.d3d_results[-1].cov_2plus == pytest.approx(his, abs=.01)         # two pieces share the points of their common edge
+    s = N.scan([book(got[:-1], "Gas_Detector_Coverage.xlsx")], p)
+    assert not s.coverage and "missing" in " ".join(s.warnings)
+    # the same from a table
+    rows = [[q.name, *[float(v) for v in ((c == 0).mean(), (c == 1).mean(), (c >= 2).mean())]] for q in got for c in [cr.counts[part_points(g, q)]]]
+    res = import_coverage(p, rows, {"zone": 0, "cov_0": 1, "cov_1": 2, "cov_2plus": 3}, "gas")
+    assert len(res) == 1 and res[0].cov_2plus == pytest.approx(his, abs=.01)
 
 
 def test_a_save_that_fails_keeps_the_last_good_study(tmp_path):

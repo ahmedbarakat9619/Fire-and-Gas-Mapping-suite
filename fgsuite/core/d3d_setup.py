@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 
-from .coverage import LEFT, equipment_boxes, handed_over, outside_boxes, signature
+from .coverage import LEFT, equipment_boxes, handed_over, handover_parts, outside_boxes, signature
 from .design_basis import zone_basis
 from .detect3d import Transform, num3
 from .model import Project
@@ -23,9 +23,9 @@ def graded_text(project: Project, z) -> str:
     """What the suite graded in this zone, for the sheets that go to Detect3D."""
     if z.graded_mode == "zone" or not equipment_boxes(project, z):
         return "Whole zone box"
-    rest = outside_boxes(project, z)[1]
-    return (f"Equipment + {project.philosophy.graded_buffer_m:g} m; the null-zones 'outside' of the zone cut away " +
-            ("the rest" if rest <= LEFT else f"most of the rest, but {rest:.0%} of the zone box stays in although it is not graded: the zone is crowded"))
+    got = handover_parts(project, z)
+    how = f"Equipment + {project.philosophy.graded_buffer_m:g} m; the null-zones 'outside' cut away the rest"
+    return how if len(got) == 1 else f"{how}. Crowded: enter it as the {len(got)} zones '{got[0].name}' ... '{got[-1].name}'; the suite joins their results"
 
 
 def items(project: Project) -> list[list]:
@@ -84,27 +84,36 @@ def items(project: Project) -> list[list]:
         else:
             typ = "Fire and Gas Mapping"
             gr = " / ".join(dict.fromkeys(gname(z, h) for h in ("fire", "gas", "toxic") if gname(z, h) != "N/A")) or "-"
-        rows.append(["Zone", z.name, typ, gr, *_box(z.x0, z.y0, z.floor_z, z.x1, z.y1, z.ceiling_z),
-                     "", "", "", "", "; ".join(t for t in (z.description, "Graded volume: " + graded_text(project, z)) if t)])
+        got = handover_parts(project, z)
+        note = "; ".join(t for t in (z.description, "Graded volume: " + graded_text(project, z)) if t)
+        for q in got:
+            rows.append(["Zone", q.name, typ, gr, *_box(*q.box), "", "", "", "", note if q is got[0] else f"Piece of the zone {z.name}"])
     for n in project.null_zones:
         parent = project.zone(n.parent_id)
-        rows.append(["Null-Zone", n.name, f"Zone = {parent.name if parent else '?'}", "",
-                     *_box(n.x0, n.y0, n.z0, n.x1, n.y1, n.z1), "", "", "", "",
-                     f"{n.reason}. Select the parent zone when adding - Edit Item cannot change it "
-                     "(to fix: delete and recreate)."])
+        note = (f"{n.reason}. Select the parent zone when adding - Edit Item cannot change it "
+                "(to fix: delete and recreate).")
+        b = (n.x0, n.y0, n.z0, n.x1, n.y1, n.z1)
+        got = handover_parts(project, parent) if parent else []
+        if len(got) < 2:
+            rows.append(["Null-Zone", n.name, f"Zone = {parent.name if parent else '?'}", "", *_box(*b), "", "", "", "", note])
+        for q in got if len(got) > 1 else ():          # a piece of it for every piece of the zone it reaches into
+            c = [max(b[k], q.box[k]) for k in range(3)] + [min(b[k], q.box[k]) for k in range(3, 6)]
+            if all(c[k + 3] - c[k] > .01 for k in range(3)):
+                rows.append(["Null-Zone", f"{n.name} ({q.name.rsplit(' - ', 1)[-1]})", f"Zone = {q.name}", "", *_box(*c), "", "", "", "", note])
     # Detect3D grades the whole box of a zone; the study grades the equipment and the buffer round it
     sig = ""
     for z in project.zones:
-        boxes, rest = outside_boxes(project, z)
+        _boxes, rest = outside_boxes(project, z)
         for h, own, his in handed_over(project, z, sig := sig or signature(project)) if rest > LEFT else ():
             rows.append(["Check", f"{z.name} - {h}", "Coverage to expect", "", "", "", "", "", "", "",
-                         f"{len(boxes)} null-zones cannot follow {len(equipment_boxes(project, z))} items: {rest:.0%} of the zone box is still in although it is not "
-                         f"graded. For exactly the volume of this sheet the suite gives {his:.1%}; round the equipment (the figure of the study) {own:.1%}. "
-                         f"Compare Detect3D with {his:.1%}, or map the area as smaller zones."])
-        for i, b in enumerate(boxes, 1):
-            rows.append(["Null-Zone", f"{z.name} - outside {i}", f"Zone = {z.name}", "", *_box(*b), "", "", "", "",
-                         f"Not part of the graded volume (equipment + {ph.graded_buffer_m:g} m). " + ("Needed for the same coverage figure as in the study: "
-                         "without it Detect3D grades the whole box of the zone." if rest <= LEFT else "See the row 'Check' of this zone.")])
+                         f"The null-zones cannot follow all {len(equipment_boxes(project, z))} items: some volume that is not graded is still in. For exactly the "
+                         f"volume of this sheet the suite gives {his:.1%}; round the equipment (the figure of the study) {own:.1%}. "
+                         f"Compare Detect3D with {his:.1%}."])
+        for q in handover_parts(project, z):
+            for i, b in enumerate(q.nulls, 1):
+                rows.append(["Null-Zone", f"{q.name} - outside {i}", f"Zone = {q.name}", "", *_box(*b), "", "", "", "",
+                             f"Not part of the graded volume (equipment + {ph.graded_buffer_m:g} m). Needed for the same coverage figure as in the study: "
+                             "without it Detect3D grades the whole box of the zone."])
     # Detectors
     for d in project.detectors:
         if d.kind == "flame":

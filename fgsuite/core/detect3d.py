@@ -205,6 +205,7 @@ def export_handover(project: Project, path: str) -> str:
         ws.append([r[k] for k in keys])
     _style_header(ws, len(keys))
 
+    from .coverage import handover_parts
     from .d3d_setup import graded_text
     t = Transform.for_handover(project.d3d_settings)
     ws = wb.create_sheet("Zones")
@@ -263,8 +264,8 @@ def export_handover(project: Project, path: str) -> str:
     for z in project.zones:
         zr = rank_zone(project, z)
         for hz in ("fire", "gas", "toxic"):
-            if zr[hz].grade != "N/A":
-                ws.append([z.name, hz] + [None] * 5)
+            for q in handover_parts(project, z) if zr[hz].grade != "N/A" else ():
+                ws.append([q.name, hz] + [None] * 5)
     _style_header(ws, len(COV_FIELDS))
     wb.save(path)
     return path
@@ -450,7 +451,12 @@ def import_coverage(project: Project, rows: list, mapping: dict, default_hazard:
     """Results of the rows whose zone has the name of a study zone. ``skipped`` collects why a row was left out."""
     from .d3d_native import in_percent
     zones = {z.name.strip().lower(): z.id for z in project.zones}
-    out, skipped = [], [] if skipped is None else skipped
+    from .coverage import handover_parts
+    pieces = {q.name.strip().lower(): (z.id, i) for z in project.zones for got in [handover_parts(project, z)] if len(got) > 1
+              for i, q in enumerate(got)}
+    for k, (zid, _i) in pieces.items():
+        zones.setdefault(k, zid)
+    out, piece, skipped = [], {}, [] if skipped is None else skipped
     cols = [mapping[k] for k in ("cov_0", "cov_1", "cov_2plus", "cov_1oon", "cov_2oon") if mapping.get(k) is not None]
     div = 100.0 if in_percent(r[i] for r in rows for i in cols if i < len(r)) else 1.0
 
@@ -489,4 +495,27 @@ def import_coverage(project: Project, rows: list, mapping: dict, default_hazard:
             continue
         out.append(Detect3DResult(zone_id=zones[zn], hazard=hz, cov_0=c0, cov_1=c1, cov_2plus=c2,
                                   source_file=os.path.basename(source), method=method))
+        if zn in pieces:
+            piece[id(out[-1])] = pieces[zn][1]
+    return _joined(project, out, piece, skipped)
+
+
+def _joined(project: Project, out: list, piece: dict, skipped: list) -> list:
+    """The results of the pieces of a crowded zone (see coverage.handover_parts) as one result of the zone, by volume."""
+    from .coverage import part_weights
+    by = {}
+    for r in out:
+        if id(r) in piece:
+            by.setdefault((r.zone_id, r.hazard), {})[piece[id(r)]] = r
+    out = [r for r in out if id(r) not in piece]
+    for (zid, hz), got in by.items():
+        z = project.zone(zid)
+        w = part_weights(project, z)
+        if len(got) < len(w):
+            skipped.append(f"'{z.name}' {hz}: results of {len(got)} of its {len(w)} pieces; all of them are needed")
+            continue
+        mean = lambda k: None if any(getattr(q, k) is None for q in got.values()) else sum(w[i] * getattr(q, k) for i, q in got.items())  # noqa: E731
+        first = got[0]
+        out.append(Detect3DResult(zone_id=zid, hazard=hz, cov_0=mean("cov_0"), cov_1=mean("cov_1"), cov_2plus=mean("cov_2plus"),
+                                  source_file=first.source_file, method=first.method, notes=f"joined from {len(w)} pieces of the zone"))
     return out

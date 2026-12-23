@@ -215,9 +215,9 @@ def _d3d(p: Project, add, ranks, stale, cov=None):
             w, own, his = c.get("whole"), c.get("suite"), c.get("hand")
             if his is not None and own is not None and own - his > .05 and abs(c["achieved"] - his) < min(abs(c["achieved"] - own), abs(c["achieved"] - w) if w is not None else 9):
                 add("warn", f"{z.name} / {HAZARD_EN[h]}: crowded zone - the null-zones of the hand-over leave ground in that is not graded (the suite gives {his:.0%} for that "
-                    f"volume, {own:.0%} round the equipment). Map it as smaller zones before adding detectors",
+                    f"volume, {own:.0%} round the equipment). Compare with that figure before adding detectors",
                     f"{z.name} / {HAZARD_AR[h]}: منطقة زحمة، والـ Null-zones بتاعة التسليم سايبة مساحة مش مطلوبة (البرنامج بيطلّع لنفس الحجم {his:.0%}، وحوالين المعدات {own:.0%}). "
-                    "قسّمها مناطق أصغر قبل ما تزوّد كواشف", "handover")
+                    "قارن بالرقم ده قبل ما تزوّد كواشف", "handover")
             elif w is not None and own is not None and own - w > .05 and abs(c["achieved"] - w) < abs(c["achieved"] - own):
                 add("warn", f"{z.name} / {HAZARD_EN[h]}: Detect3D seems to have graded the whole zone box (the suite gives {w:.0%} for it, {own:.0%} round the equipment). "
                     "Add the null-zones 'outside' of the hand-over workbook and run it again",

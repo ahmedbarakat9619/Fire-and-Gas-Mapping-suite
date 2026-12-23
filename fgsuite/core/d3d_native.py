@@ -441,6 +441,7 @@ def scan(paths: list, project: Project) -> ImportSummary:
         s.warnings.append("Files come from different Detect3D versions: "
                           + ", ".join(version_str(v) for v in sorted(versions)) + ". The newest is used for angles.")
     s.version = max(versions) if versions else None
+    cov_rows = _join_pieces(project, cov_rows, s.warnings)
     rows_only = [r for r, _ in cov_rows]
     src = {id(r): f for r, f in cov_rows}
     for r in rows_only:
@@ -462,6 +463,35 @@ def scan(paths: list, project: Project) -> ImportSummary:
                               "choose the zone before applying.")
     _detector_warnings(s, project)
     return s
+
+
+def _join_pieces(project: Project, cov_rows: list, warnings: list) -> list:
+    """The rows of the pieces of a crowded zone (coverage.handover_parts) become the rows of the zone, weighted by volume."""
+    from .coverage import handover_parts, part_weights
+    for z in project.zones:
+        names = {q.name.strip().lower(): i for i, q in enumerate(handover_parts(project, z))}
+        if len(names) < 2:
+            continue
+        w, out, by = part_weights(project, z), [], {}
+        for r, f in cov_rows:
+            i = names.get(r.zone.strip().lower())
+            if i is None:
+                out.append((r, f))
+            else:
+                by.setdefault((r.hazard, f), {}).setdefault(i, []).append(r)
+        for (hz, f), got in by.items():
+            lost = [i + 1 for i in range(len(w)) if i not in got]
+            if lost:
+                warnings.append(f"'{z.name}' ({hz}) was handed over as {len(w)} zones; the results of part {', '.join(map(str, lost))} are missing, so it "
+                                "is not imported. Run all of them, or export the hand-over again if the equipment changed since.")
+                continue
+            # the row of a piece that counts: of its grade when that grade has volume, else its total
+            rows = [next((r for r in got[i] if r.grade and r.ge0 is not None and r.ge0 < 1 - 1e-9), next((r for r in got[i] if not r.grade), got[i][0]))
+                    for i in range(len(w))]
+            mean = lambda k: None if any(getattr(r, k) is None for r in rows) else sum(a * getattr(r, k) for a, r in zip(w, rows))  # noqa: E731, B023
+            out.append((CoverageRow(hz, z.name, "", mean("ge0"), mean("ge1"), mean("ge2"), mean("ge3"), rows[0].sheet), f))
+        cov_rows = out
+    return cov_rows
 
 
 def to_study_frame(project: Project, dets: list):

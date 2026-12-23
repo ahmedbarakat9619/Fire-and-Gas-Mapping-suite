@@ -64,15 +64,6 @@ class CoverageResult:
         m = self.grid.free
         return None if m is None or not m.any() else float((self.counts[m] >= k).mean())
 
-    def left_by(self, boxes: list, k: int) -> float | None:
-        """The same share when ``boxes`` are cut out of the zone box as null-zones."""
-        if self.grid.free is None:
-            return None
-        m, P = self.grid.free.copy(), self.grid.pts
-        for b in boxes:
-            m &= ~((P > np.array(b[:3]) + 1e-6) & (P < np.array(b[3:]) - 1e-6)).all(axis=1)      # a point on the edge belongs to the item
-        return float((self.counts[m] >= k).mean()) if m.any() else None
-
     def slice_counts(self, level: int) -> np.ndarray:
         nz, ny, nx = self.grid.shape
         c = self.counts.reshape(nz, ny, nx)[level].astype(float)
@@ -138,38 +129,107 @@ def equipment_boxes(project: Project, zone: Zone) -> list:
 
 
 BOXES: dict = {}
-LEFT = .02                                            # share of the zone box that may stay in without a word
+LEFT = .03                                            # not graded but still in, as a share of the graded volume: no word about it
 
 
-def outside_boxes(project: Project, zone: Zone, most: int = 20) -> tuple[list, float]:
-    """The part of the zone box that is not graded, as boxes (biggest first), and the share of the zone box that is still in
-    after ``most`` of them although it is not graded. Programs that grade the whole box of a zone need them as null-zones to
-    grade the same volume. Nothing that is graded is ever cut away."""
+@dataclass
+class Part:
+    """One zone box of the hand-over: the whole zone of the study, or a piece of a crowded one drawn tight round its equipment."""
+    name: str
+    box: tuple                                        # x0, y0, z0, x1, y1, z1
+    nulls: tuple                                      # boxes to cut out of it
+    left: float                                       # volume that stays in although it is not graded, m3
+    graded: float                                     # graded volume in it, m3
+
+
+def handover_parts(project: Project, zone: Zone, most: int = 20) -> list:
+    """The zone as another program has to get it. Such a program grades the whole box of a zone, so what is not graded is cut out
+    with null-zones (``most`` for one box). Where they cannot follow the equipment of a crowded zone, the zone is handed over as
+    several smaller ones: together they hold all that is graded. Nothing that is graded is ever cut away."""
+    whole = (zone.x0, zone.y0, zone.floor_z, zone.x1, zone.y1, zone.ceiling_z)
     E = equipment_boxes(project, zone)
     if not E:
-        return [], 0.0
-    key = (tuple(sorted(E)), zone.x0, zone.y0, zone.floor_z, zone.x1, zone.y1, zone.ceiling_z, most)
+        return [Part(zone.name, whole, (), 0.0, 0.0)]
+    key = (tuple(sorted(E)), whole, most)
     if key not in BOXES:
         while len(BOXES) > 200:
             BOXES.pop(next(iter(BOXES)))
-        BOXES[key] = _outside(np.array(sorted(E)), np.array(key[1:7], float), most)
-    boxes, rest = BOXES[key]
-    return list(boxes), rest
+        BOXES[key] = _parts(np.array(sorted(E)), np.array(whole, float), most)
+    got = BOXES[key]
+    return [Part(zone.name if len(got) == 1 else f"{zone.name} - part {i}", *q) for i, q in enumerate(got, 1)]
+
+
+def _parts(E, box, most, size=6.0, limit=12):
+    """[(box, null boxes, volume left in, graded volume)]: split where the boxes round both halves save the most."""
+    vol = lambda b: float(np.prod(b[3:] - b[:3]))  # noqa: E731
+    hull = lambda B: np.concatenate([B[:, :3].min(0), B[:, 3:].max(0)])  # noqa: E731
+
+    def measured(B, b):
+        nulls, left, graded = _outside(B, b, most, 26 if len(B) <= 14 else 14)
+        return [B, b, nulls, left, graded]
+    got = [measured(E, box)]
+    while len(got) < limit:
+        best = (0.0, None)
+        for i, (B, b, _n, left, graded) in enumerate(got):
+            if left <= LEFT * graded:
+                continue
+            h = hull(B)
+            for ax in (0, 1):
+                for v in np.unique(np.round(np.concatenate([B[:, ax], B[:, ax + 3]]), 2)):
+                    if v - h[ax] < size or h[ax + 3] - v < size:
+                        continue
+                    lo, hi = B.copy(), B.copy()
+                    lo[:, ax + 3] = np.minimum(lo[:, ax + 3], v)
+                    hi[:, ax] = np.maximum(hi[:, ax], v)
+                    lo, hi = (q[q[:, ax + 3] - q[:, ax] > 1e-6] for q in (lo, hi))
+                    if len(lo) and len(hi):
+                        # what the two smaller boxes save, and a little for two halves of the same size: each gets its own null-zones
+                        a, c = vol(hull(lo)), vol(hull(hi))
+                        s = vol(h) - a - c + .1 * min(a, c)
+                        if s > best[0]:
+                            best = (s, (i, lo, hi))
+        if best[1] is None:
+            break
+        i, lo, hi = best[1]
+        got[i:i + 1] = [measured(q, np.round(hull(q), 2)) for q in (lo, hi)]
+    return [(tuple(float(v) for v in b), n, left, graded) for _B, b, n, left, graded in got]
+
+
+def outside_boxes(project: Project, zone: Zone, most: int = 20) -> tuple[list, float]:
+    """All null boxes of the hand-over of a zone, and the volume that stays in although it is not graded (share of the graded one)."""
+    got = handover_parts(project, zone, most)
+    return [b for q in got for b in q.nulls], sum(q.left for q in got) / max(sum(q.graded for q in got), 1e-9)
 
 
 def handed_over(project: Project, zone: Zone, sig: str = "") -> list:
-    """[(hazard, coverage of the study, coverage of the volume that the null-zones of the hand-over leave)] of the hazards with
-    detectors: what another program gives that has the same detectors and these null-zones."""
+    """[(hazard, coverage of the study, coverage of the volume that is handed over)] of the hazards with detectors: what another
+    program gives that has the same detectors, zones and null-zones."""
     from .ranking import rank_zone
-    boxes, _rest = outside_boxes(project, zone)
-    k, out = 2 if project.philosophy.two_oo_n() else 1, []
+    got, k, out = handover_parts(project, zone), 2 if project.philosophy.two_oo_n() else 1, []
     for h, r in rank_zone(project, zone).items():
         if r.grade != "N/A" and zone_detectors_for(project, zone, h):
             cr = result(project, zone, h, sig)
-            v = cr.left_by(boxes, k)
-            if cr.n_points and v is not None:
-                out.append((h, achieved(project, cr), v))
+            m = np.any([part_points(cr.grid, q) for q in got], axis=0)
+            if cr.n_points and m.any():
+                out.append((h, achieved(project, cr), float((cr.counts[m] >= k).mean())))
     return out
+
+
+def part_weights(project: Project, zone: Zone) -> list:
+    """Share of each piece of the zone in the volume that is handed over: the results of the pieces are joined with it."""
+    g = build_grid(project, zone)
+    n = np.array([part_points(g, q).sum() for q in handover_parts(project, zone)], float)
+    return (n / n.sum()).tolist() if n.sum() else [1 / len(n)] * len(n)
+
+
+def part_points(grid: Grid, part: Part) -> np.ndarray:
+    """Points of the grid that another program grades in this part. A point exactly on the edge of a null box belongs to the item
+    beside it when there is one."""
+    P, e = grid.pts, 1e-6
+    m = grid.free & ((P >= np.array(part.box[:3]) - e) & (P <= np.array(part.box[3:]) + e)).all(axis=1)
+    for b in part.nulls:
+        m &= grid.graded | ~((P >= np.array(b[:3]) - e) & (P <= np.array(b[3:]) + e)).all(axis=1)
+    return m
 
 
 def _outside(E, box, most, cuts=26):
@@ -193,8 +253,10 @@ def _outside(E, box, most, cuts=26):
                 c = np.array([*keep, c[-1]])
         C.append(c)
     M, (dx, dy, dz) = empty(C), (np.diff(c) for c in C)
-    tot, out = float(np.prod(box[3:] - box[:3])), []
-    while len(out) < most:
+    cells = lambda m, c: float(np.einsum("ijk,i,j,k", m.astype(float), *(np.diff(q) for q in c)))  # noqa: E731
+    F, tot, out = empty(full), float(np.prod(box[3:] - box[:3])), []
+    graded = max(tot - cells(F, full), 1e-9)
+    while len(out) < most and cells(M, C) > .4 * LEFT * graded:
         best = (.0005 * tot, None)
         for k0 in range(len(dz)):
             Z = np.logical_and.accumulate(M[:, :, k0:], axis=2)
@@ -217,12 +279,12 @@ def _outside(E, box, most, cuts=26):
             break
         i0, i1, j0, j1, k0, k1 = best[1]
         M[i0:i1, j0:j1, k0:k1] = False
-        out.append((*(float(np.ceil(v * 100 - 1e-6) / 100) for v in (C[0][i0], C[1][j0], C[2][k0])),      # to the cm, never into what is graded
-                    *(float(np.floor(v * 100 + 1e-6) / 100) for v in (C[0][i1], C[1][j1], C[2][k1]))))
-    F = empty(full)                                   # what stays in, measured on the true volume
+        out.append((*(float(np.ceil(v * 100 - 1e-6) / 100) + 0.0 for v in (C[0][i0], C[1][j0], C[2][k0])),      # to the cm, never into what is graded
+                    *(float(np.floor(v * 100 + 1e-6) / 100) + 0.0 for v in (C[0][i1], C[1][j1], C[2][k1]))))
+    # what stays in, measured on the true volume
     for b in out:
         F[np.ix_(*[((c[1:] + c[:-1]) / 2 > b[k]) & ((c[1:] + c[:-1]) / 2 < b[k + 3]) for k, c in enumerate(full)])] = False
-    return tuple(out), float(np.einsum("ijk,i,j,k", F.astype(float), *(np.diff(c) for c in full))) / max(tot, 1e-9)
+    return tuple(out), cells(F, full), graded
 
 
 def flame_sees(det: Detector, pts: np.ndarray, range_factor: float, solids: Solids) -> np.ndarray:
