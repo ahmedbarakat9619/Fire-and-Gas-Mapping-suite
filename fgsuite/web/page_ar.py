@@ -714,6 +714,132 @@ There is only one way along the lines to here=مفيش غير طريق واحد 
 Click on an edge line of the pipe=دوس على خط من خطوط الماسورة
 Both clicks are on the same line: click on the opposite edge.=الضغطتين على نفس الخط: دوس على الخط اللي قصاده
 Click on the two edge lines of the pipe (zoom in for a small one).=دوس على خطين الماسورة (قرّب للماسورة الصغيرة)
+Class (all)=النوع (للكل)
+Z0 bottom (m)=القاع Z0 (م)
+Bottom (m)=القاع (م)
+Elbow R (×D)=نصف قطر الكوع (×D)
+include=داخل في الشغل
+Zoom=قرّب عليه
+In the coverage=في التغطية
+Solid - blocks the view=مصمت - بيحجب الرؤية
+Semi-open (grating, fence, louver)=نص مفتوح (Grating، سور، Louver)
+Reference only - never blocks=مرجع بس - مش بيحجب
+Change the type to=غيّر النوع لـ
+choose…=اختار…
+Solid wall=حيطة مصمتة
+Firewall=حيطة ضد الحريق (Firewall)
+Blast wall=حيطة ضد الانفجار (Blast wall)
+Partition=قاطوع
+Acoustic wall=حيطة عازلة للصوت
+Flat roof=سقف مستوي
+Pitched / gable roof=سقف جمالون
+Sloped / lean-to roof=سقف مايل
+Vaulted roof=سقف مقبب
+Sunshade / canopy=مظلة
+Solid deck=أرضية مصمتة (Deck)
+Platform (solid)=منصة مصمتة
+Mezzanine=ميزانين
+Concrete slab=بلاطة خرسانة
+Equipment plinth=قاعدة معدة
+Terrain pad=أرض مستوية (Pad)
+Extruded outline=شكل بارتفاع
+Outline with sloping top=شكل سطحه مايل
+Ramp=منحدر (Ramp)
+Earth berm / embankment=ساتر ترابي
+Bund wall / dike=حيطة Bund / Dike
+Curb=بردورة
+Trench / drainage channel=ترنش / مجرى صرف
+Steel grating deck=أرضية Grating
+Wire mesh fence=سور سلك
+Handrail / guardrail=درابزين
+Louver bank=شبابيك Louver
+Staircase=سلم
+Ladder=سلم بحّاري
+Open truss / bracing=جمالون مفتوح / Bracing
+Vertical storage tank=خزان رأسي
+Vertical vessel=وعاء رأسي
+Horizontal vessel / drum=وعاء أفقي / Drum
+Horizontal separator=فاصل أفقي
+Bullet tank=خزان Bullet
+Sphere / Hortonsphere=خزان كروي
+Column / tower=برج
+Reactor=مفاعل
+Stack=مدخنة
+Flare stack=شعلة (Flare)
+Box / package=صندوق / Package
+Cabinet / panel=كابينة / لوحة
+Control shelter=غرفة تحكم (Shelter)
+E-house=غرفة كهربا (E-house)
+Transformer=محول
+Equipment skid=معدات على Skid
+Shell & tube exchanger=مبادل Shell & tube
+Air cooler (fin-fan)=مبرد هواء (Fin-fan)
+Pump=طلمبة
+Compressor=ضاغط
+Turbine=توربينة
+Motor=موتور
+Generator=مولد
+Pipe-rack bent (portal frame)=إطار Pipe rack
+Rack longitudinal beams=كمرات Pipe rack الطولية
+Pipe bundle=حزمة مواسير
+Pipe=ماسورة
+Elbow=كوع
+Tee / branch=تي / فرع
+Lateral 45°=فرع 45°
+Reducer=مسلوب (Reducer)
+Flange joint=وصلة فلانشات
+Blind flange=فلانشة مصمتة (Blind)
+End cap=طبة (Cap)
+Manifold=مانيفولد
+Metering skid=Skid قياس
+Hose station=محطة خراطيم
+Loading arm=ذراع شحن (Loading arm)
+Vent=فنت (Vent)
+Open drain=درين مفتوح
+Save as preset=احفظه كمقاس جاهز
+Drag the bend points in the plan, drag a round mid-point to add a bend, double-click a bend to delete it.=اسحب نقط الكيعان في المسقط، اسحب نقطة النص المدوّرة تضيف كوع، ودبل كليك على الكوع يمسحه.
+outside diameter:=القطر الخارجي:
+· steel OD:=· قطر الصلب:
+· bottom of pipe:=· قاع الماسورة:
+· top of pipe:=· أعلى الماسورة:
+· length:=· الطول:
+· slope %:=· الميل %:
+Detect3D input=بيانات Detect3D
+Point 1=نقطة 1
+Point 2=نقطة 2
+In the 3D DXF: diagonal in plan: a box would block a whole rectangle; modelled in the 3D obstructions DXF=في الـ 3D DXF: مايلة في المسقط، والـ Box هيحجب مستطيل كامل؛ فاترسمت في 3D obstructions DXF
+Turned °=الدوران °
+Sits on=واقف على
+ground / independent=الأرض / مستقل
+Type=النوع
+flange pair=فلانشتين
+blind flange=فلانشة مصمتة
+end cap=طبة
+Axis=المحور
+horizontal=أفقي
+vertical=رأسي
+Ends=النهايات
+flanged=بفلانشات
+welded=ملحوم
+Stem=الساق
+to the left=ناحية الشمال
+to the right=ناحية اليمين
+up=لفوق
+down=لتحت
+Pipe is=الماسورة
+Fluid=المائع
+Pipe flange and neck at end 1=فلانشة الماسورة ورقبتها عند الطرف 1
+Pipe flange and neck at end 2=فلانشة الماسورة ورقبتها عند الطرف 2
+flanges, seals, vents ... as suggestions=فلانشات و Seals و Vents كاقتراحات
+What it is: change the class or make it a library part=نوعه إيه: غيّر النوع أو خليه قطعة من المكتبة
+a click takes everything that is connected to the line or pipe=دوسة واحدة تاخد كل اللي متصل بالخط أو الماسورة
+Copy: click a base point, then each place (Ctrl+C / Ctrl+V, or hold Ctrl and drag)=نسخ: دوس نقطة أساس، وبعدين كل مكان (Ctrl+C / Ctrl+V، أو Ctrl مع السحب)
+Push / pull: height and level=زوّد / قلّل: الارتفاع والمنسوب
+Take the level from another item=خد المنسوب من عنصر تاني
+Flip the normal / direction=اقلب الاتجاه
+Lock / unlock=اقفل / افتح
+AutoCAD colour=لون AutoCAD
+as typed=زي ما كتبت
 """
 
 # guide of each tool (HTML)
@@ -771,6 +897,11 @@ AR_G = {
 
 # messages with values: [regular expression, Arabic with $1 $2 ...]
 AR_P = [
+    [r"^([\d.]+) m$", "$1 م"],
+    [r"^(\w+): (\S+) pipe$", "$1: ماسورة $2"], [r"^CL (.+?) m as typed$", "المحور $1 م زي ما كتبت"], [r"^(\d+) of (\d+) items$", "$1 من $2 عنصر"],
+    [r"^(\d+) surfaces? · (\d+) pipes?$", "$1 سطح · $2 ماسورة"], [r"^with (.+)$", "ومعاها {1}"], [r"^(\d+) flanges?, (\d+) valves?$", "$1 فلانشة و $2 محبس"],
+    [r"^(\d+) valves?, (\d+) flanges?$", "$1 محبس و $2 فلانشة"], [r"^(\d+) flanges?$", "$1 فلانشة"], [r"^(\d+) valves?$", "$1 محبس"], [r"^Undo: (.+) \(Ctrl\+Z\)$", "تراجع: {1} (Ctrl+Z)"],
+    [r"^In the 3D DXF: (.+?): modelled in the 3D obstructions DXF; the two points are only the box around it$", "في الـ 3D DXF: {1} مرسومة في 3D obstructions DXF؛ والنقطتين دول الصندوق اللي حواليها بس"],
     [r"^Open gap of (.+?)\.?$", "فجوة مفتوحة $1"], [r"^Declared units \((.+?)\) give a plausible size \((.+?)\)\.$", "وحدات الملف ($1) بتدي مقاس منطقي ($2)."],
     [r"^(\d+) items?$", "$1 عنصر"], [r"^(\d+) items? selected$", "$1 محدد"], [r"^(\d+) selected$", "$1 محدد"],
     [r"^(\d+) errors? · (\d+) warnings?$", "$1 خطأ · $2 تنبيه"], [r"^(\d+) warnings?$", "$1 تنبيه"], [r"^(\d+) errors?$", "$1 خطأ"],
@@ -787,6 +918,16 @@ AR_P = [
 ]
 
 _T = dict(line.split("=", 1) for line in AR_T.strip().splitlines() if not line.startswith("="))
+_T.update({  # texts that hold a "=" themselves
+    "zoom (100% = whole window)": "التقريب (100% يعني الرسمة كلها)",
+    "auto = the tool decides from the drawing: what is drawn there, its layer, and the same shapes you already have. Any class can be chosen here": "auto يعني البرنامج يقرر من الرسمة: اللي مرسوم هناك، والطبقة، والأشكال اللي زيها عندك. وتقدر تختار أي نوع من هنا",
+    "CAD Creation in Detect3D: the same numbers as in the exported Excel": "CAD Creation في Detect3D: نفس الأرقام اللي في ملف الـ Excel",
+    "Drawn flange OD (0 = by class)": "قطر الفلانشة المرسوم (0 يعني حسب الـ Class)",
+    "Drawn thickness (0 = by class)": "التخانة المرسومة (0 يعني حسب الـ Class)",
+    "Drawn flange thickness (0 = by class)": "تخانة الفلانشة المرسومة (0 يعني حسب الـ Class)",
+    "Length, end to end (0 = standard)": "الطول من الطرف للطرف (0 يعني القياسي)",
+    "A click on a pipe (Smart pick, Trace pipe) also makes the valves, flanges and reducers drawn on it. Off = the pipe alone.": "الدوسة على ماسورة بتعمل كمان المحابس والفلانشات والمسلوبات اللي مرسومة عليها. مقفول = الماسورة لوحدها.",
+})
 
 JS_AR = r"""
 // ============================================================== language: English page, Arabic on the way to the screen
@@ -795,9 +936,10 @@ const AR_T=%T%, AR_G=%G%, AR_P=%P%.map(([r,t])=>[new RegExp(r),t]);
 function tr(s){ if(!AR||!s) return s; const m=/^(\s*(?:[▸✓⬚+●•]\s*)?)([\s\S]*?)(\s*(?:[▾…]|\((?:Ctrl|Shift|[A-Z]\w{0,2})[^)]*\))?\s*)$/.exec(s), k=s.trim().replace(/\s+/g,' '); if(!/[A-Za-z]/.test(k)) return s;
   const one=t=>Object.prototype.hasOwnProperty.call(AR_T,t)?AR_T[t]:null; let r=one(k); if(r==null&&m){ const q=one(m[2].replace(/\s+/g,' ')); if(q!=null) return m[1]+q+m[3]}
   if(r==null){ const c=/^(.+?)( · |: )(.+)$/.exec(k); if(c){ const a=one(c[1]), b=one(c[3]); if(a!=null&&b!=null) r=a+c[2]+b} }
-  if(r==null) for(const [x,t] of AR_P){ const g=x.exec(k); if(g){ r=t.replace(/\$(\d)/g,(_,i)=>g[i]||'').replace(/\{(\d)\}/g,(_,i)=>one(g[i])||g[i]); break} }
+  if(r==null) for(const [x,t] of AR_P){ const g=x.exec(k); if(g){ r=t.replace(/\$(\d)/g,(_,i)=>g[i]||'').replace(/\{(\d)\}/g,(_,i)=>(g[i]?tr(g[i]):'')); break} }
+  if(r==null&&k.includes(' · ')){ const u=/^(.*?)( - Ctrl\+Z to undo)?$/.exec(k), l=u[1].split(' · '), q=l.map(t=>{ if(!/[A-Za-z]/.test(t)) return t; const o=tr(t); return o===t?null:o}); if(q.some((t,i)=>t!=null&&t!==l[i])) r=q.map((t,i)=>t==null?l[i]:t).join(' · ')+(u[2]?' (Ctrl+Z يرجّعها)':'')}
   return r==null?s:(/^\s/.test(s)?' ':'')+r+(/\s$/.test(s)?' ':'')}
-if(AR){ document.documentElement.classList.add('ar-ui'); const st=document.createElement('style'); st.textContent='.ar-ui button,.ar-ui label,.ar-ui .hint,.ar-ui .kv,.ar-ui h4,.ar-ui option,.ar-ui #toast,.ar-ui .nt,.ar-ui td,.ar-ui th,.ar-ui input[type=text]{unicode-bidi:plaintext}.ar-ui #guide{direction:rtl;text-align:right}.ar-ui{font-family:"Segoe UI",Tahoma,sans-serif}'; document.head.appendChild(st);
+if(AR){ document.documentElement.classList.add('ar-ui'); const st=document.createElement('style'); st.textContent='.ar-ui button,.ar-ui label,.ar-ui .hint,.ar-ui .kv,.ar-ui h4,.ar-ui option,.ar-ui .nt,.ar-ui td,.ar-ui th,.ar-ui input[type=text]{unicode-bidi:plaintext}.ar-ui #toast{direction:rtl;text-align:right}.ar-ui #guide{direction:rtl;text-align:right}.ar-ui{font-family:"Segoe UI",Tahoma,sans-serif}'; document.head.appendChild(st);
   const SKIP='script,style,kbd,.brand,textarea,#status,#sb_xyz,#sb_w,.ar,.ar2,[data-notr]', txt=n=>{ const p=n.parentElement; if(!p||p.closest(SKIP)) return; const o=n.nodeValue, t=tr(o); if(t===o) return; if(p.tagName==='OPTION'&&!p.hasAttribute('value')) p.setAttribute('value',o.trim()); n.nodeValue=t},
    att=e=>{ for(const a of ['title','placeholder']){ const o=e.getAttribute(a); if(o){ const t=tr(o); if(t!==o) e.setAttribute(a,t)} } },
    walk=r=>{ if(r.nodeType===3) return txt(r); if(r.nodeType!==1) return; const w=document.createTreeWalker(r,NodeFilter.SHOW_TEXT); let n; const l=[]; while(n=w.nextNode()) l.push(n); l.forEach(txt); att(r); r.querySelectorAll('[title],[placeholder]').forEach(att)};

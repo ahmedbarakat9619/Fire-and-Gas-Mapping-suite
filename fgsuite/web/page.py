@@ -134,7 +134,7 @@ button:disabled{opacity:.45;cursor:default}
 .big button{padding:7px 6px;text-align:left;line-height:1.2}.big button small{display:block;color:var(--mute);font-weight:400;font-size:11px}
 kbd{display:inline-block;border:1px solid var(--line2);border-bottom-width:2px;border-radius:3px;padding:0 4px;font:10.5px Consolas,monospace;background:var(--panel2);color:var(--mute)}
 .badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;color:#fff}.ok{background:var(--okbg)}.bad{background:var(--badbg)}
-#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:42px;max-width:520px;background:#1c2633;color:#fff;padding:9px 14px;border-radius:8px;display:none;white-space:pre-wrap;z-index:30;border:1px solid rgba(14,165,233,.4);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);top:92px;pointer-events:none;max-width:520px;background:#1c2633;color:#fff;padding:9px 14px;border-radius:8px;display:none;white-space:pre-wrap;z-index:30;border:1px solid rgba(14,165,233,.4);box-shadow:0 8px 24px rgba(0,0,0,.25)}
 #toast.err{background:var(--badbg);border-color:var(--badbg)}
 .layers td:first-child{max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
