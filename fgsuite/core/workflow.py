@@ -105,6 +105,9 @@ def _model(p: Project, add):
     wait = len(p.leak_sources) - len(nl)
     if wait:
         add("warn", f"{wait} proposed leak sources wait for your confirmation", f"{wait} مصدر تسريب مقترح مستني تأكيدك", "leak_sources")
+    ask = p.d3d_settings.get("eq_review") or []
+    if ask:
+        add("warn", f"{len(ask)} shapes of the drawing may be equipment: say yes or no", f"{len(ask)} شكل في الرسمة ممكن يكون معدة: قول أيوه أو لأ", "review")
     for x in ZR.null_zone_issues(p):
         x = x if isinstance(x, (list, tuple)) else (x, x)
         add("warn", x[0], x[1] if len(x) > 1 else x[0], "null_zones")

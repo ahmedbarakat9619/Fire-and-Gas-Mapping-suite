@@ -572,7 +572,7 @@ function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='
  }}
 // one field of one item (table, properties panel and top strip all go through here); returns false if nothing to do
 function setField(it,f,v,el){
- if(f==='include') it.include=!!v; else if(f==='occlude') setOcc(it,v?'solid':'porous'); else if(f==='rot'){ if(it.kind!=='asset'||follower(it)) return false; rotIt(it,[it.x,it.y],(toNum(v)-it.rot)*Math.PI/180) } else if(f==='name') it.name=String(v); else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
+ if(f==='include') it.include=!!v; else if(f==='occlude') setOcc(it,v?'solid':'porous'); else if(f==='rot'){ if(it.kind!=='asset'||follower(it)) return false; rotIt(it,[it.x,it.y],(toNum(v)-it.rot)*Math.PI/180) } else if(f==='name') it.name=String(v); else if(f==='stream'){ if(!isPipe(it)) return false; it.stream=v} else if(f==='cls'){ const c=String(v).trim(); if(c&&it.kind!=='valve') it.cls=c } else if(f==='color') it.color=v; else if(f==='group') it.group=String(v).trim();
  else if(f==='bendD'){ if(it.kind==='run') it.bend=+v>0?+(+v*it.od).toFixed(4):0 }
  else if(f==='z'||f==='cl'){ if(it.kind==='asset') moveIt(it,0,0,+v-it.z); else if(it.kind==='run'){ const z0=it.path.length?it.path[0][2]:it.z; moveIt(it,0,0,+v-z0)} else if(it.kind==='pipe'||it.kind==='valve') it.z=+v; else return false }
  else if(['z0','h','z1'].includes(f)&&!(it.kind==='prism'||it.kind==='vcyl')){ if(isPipe(it)&&!['run','asset'].includes(it.kind)) return false; if(it.kind==='asset'&&f==='h') return assetH(it,+v); if(f==='z0') setZ0(it,+v); else if(f==='h') setH(it,+v); else setZ0(it,+v-(zr(it)[1]-zr(it)[0])) }

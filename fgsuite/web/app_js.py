@@ -1,4 +1,5 @@
 # JavaScript of the unified app (core + components + workspaces). Assembled into app_page.APP_PAGE.
+from .app_flow import FLOW_JS
 from .app_layout import LAYOUT_JS
 from .app_study import STUDY_JS
 from .app_ws import WS_JS
@@ -36,7 +37,7 @@ let busyN=0; function busy(on){busyN+=on?1:-1;$('busy').style.display=busyN>0?'b
 async function api(path,body,quiet){ busy(true); try{ const r=await fetch(path,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
     const j=await r.json(); if(!r.ok||j.error){ if(!quiet) { if(j.trace) console.warn(j.trace); toast(LANG==='ar'&&j.error_ar||j.error||'Error','err')}; throw j} return j } finally{busy(false)} }
 function toast(t,kind){ const e=document.createElement('div'); e.className='toast '+(kind||''); e.textContent=t; const h=$('toasts'); while(h.querySelectorAll('.toast:not(.ask):not(.err):not(.busy)').length>1) h.querySelector('.toast:not(.ask):not(.err):not(.busy)').remove(); h.appendChild(e); if(kind!=='busy') setTimeout(()=>e.remove(),kind==='err'?9000:3200); return e}
-function setStudy(j){ if(j.project){P=j.project} if(j.derived) D=j.derived; if(j.refs) REF=j.refs; if('path' in j) PATH=j.path; if('dirty' in j) DIRTY=j.dirty; header()}
+function setStudy(j){ if(j.project){P=j.project; ZSIG=zoneSig()} if(j.derived) D=j.derived; if(j.refs) REF=j.refs; if('path' in j) PATH=j.path; if('dirty' in j) DIRTY=j.dirty; header()}
 function header(){ syncHz(); $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'; $('ppath').textContent=PATH||L('not saved yet','لم يُحفظ بعد');
   const st=$('stale'); if(st) st.style.display=D&&D.drawing&&D.drawing.results_stale?'':'none';
   buildRail(); stepBar(); const s=$('saved'); s.className=DIRTY?'dirty':''; s.textContent=DIRTY?L('● Unsaved','● غير محفوظ'):L('✓ Saved','✓ محفوظ'); document.title=(DIRTY?'• ':'')+((P&&P.info.name)||'F&G Mapping Suite')}
@@ -44,12 +45,15 @@ function header(){ syncHz(); $('ptitle').textContent=(P&&P.info.name)||'F&G Mapp
 // ---------------------------------------------------------------- undo + sync (the page owns the project)
 const snap=()=>JSON.stringify(P);
 // while a mouse button is down an object of the study may be held: it is not replaced under the hand
-let PRESSED=false; for(const [e,v] of [['mousedown',true],['mouseup',false],['blur',false]]) window.addEventListener(e,q=>{ if(e!=='blur'||q.target===window) PRESSED=v},true);
+let PRESSED=null; const LATE=new Map(); for(const [e,v] of [['mousedown',1],['mouseup',0],['blur',0]]) window.addEventListener(e,q=>{ if(e==='blur'&&q.target!==window) return; PRESSED=v?q.target:null; if(!v&&LATE.size) setTimeout(()=>{ const l=[...LATE.values()]; LATE.clear(); l.forEach(f=>f())},0)},true);
+// a panel is not rebuilt between the press and the release of a button in it: the click would be lost (a field that is left by that press saves first)
+function later(host,fn){ if(PRESSED&&PRESSED.nodeType&&host.contains(PRESSED)&&PRESSED.closest('button,a,summary,label,.ci,.next')){ LATE.set(host,fn); return true} LATE.delete(host); return false}
+function setHtml(host,html){ if(!host||later(host,()=>setHtml(host,html))||host._html===html) return; host._html=html; host.innerHTML=html}
 function mark(){ UNDO.push(snap()); if(UNDO.length>150) UNDO.shift(); REDO=[]}
-function commit(opts){ opts=opts||{}; DIRTY=true; header(); clearTimeout(saveT); saveT=setTimeout(push,opts.now?0:350); if(opts.render!==false) refresh()}
-async function push(){ clearTimeout(saveT); const body={project:P}, sent=JSON.stringify(P); try{ const j=await api('/study/project',body,true); D=j.derived; if(j.patched&&!PRESSED&&JSON.stringify(P)===sent) P=j.project; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
-function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); P=JSON.parse(UNDO.pop()); commit({now:true}); render()}
-function redo(){ if(!REDO.length) return; UNDO.push(snap()); P=JSON.parse(REDO.pop()); commit({now:true}); render()}
+function commit(opts){ opts=opts||{}; DIRTY=true; rehome(); header(); clearTimeout(saveT); saveT=setTimeout(push,opts.now?0:350); if(opts.render!==false) refresh()}
+async function push(){ clearTimeout(saveT); saveT=null; const body={project:P}, sent=JSON.stringify(P); try{ const j=await api('/study/project',body,true); D=j.derived; if(j.patched&&!PRESSED&&JSON.stringify(P)===sent) P=j.project; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
+function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); P=JSON.parse(UNDO.pop()); ZSIG=zoneSig(); commit({now:true}); render()}
+function redo(){ if(!REDO.length) return; UNDO.push(snap()); P=JSON.parse(REDO.pop()); ZSIG=zoneSig(); commit({now:true}); render()}
 
 // ---------------------------------------------------------------- questions: a card in the corner, the page stays usable
 let ASK=null; function ask(text,yes,no,input){ if(ASK) ASK(null); return new Promise(res=>{ const e=document.createElement('div'); e.className='toast ask'; e.setAttribute('role','alertdialog'); const t=document.createElement('div'); t.textContent=text; e.appendChild(t); let i=null; if(input!==undefined){ i=document.createElement('input'); i.type='text'; i.dir='ltr'; i.value=input; e.appendChild(i)}
@@ -177,4 +181,4 @@ function bindForm(host,obj,onch){ host.addEventListener('change',e=>{ const k=e.
   obj[k]=t.type==='checkbox'?t.checked:t.type==='number'?(t.value===''?null:+t.value):t.value; commit({render:false}); onch&&onch(k)})}
 """
 
-APP_JS = CORE_JS + WS_JS.replace("/*LAYOUT*/", LAYOUT_JS).replace("/*STUDY*/", STUDY_JS)
+APP_JS = CORE_JS + WS_JS.replace("/*FLOW*/", FLOW_JS).replace("/*LAYOUT*/", LAYOUT_JS).replace("/*STUDY*/", STUDY_JS)

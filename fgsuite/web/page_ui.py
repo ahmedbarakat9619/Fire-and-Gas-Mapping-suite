@@ -95,6 +95,8 @@ let OPENED=false; const _refreshSide=refreshSide; refreshSide=function(){ _refre
 setTimeout(()=>{ if(!S||!S.open) openStep(1); ctxStrip(); renderList(); if(!S||!S.open){ const r=PREF.rtab; sideTab('steps'); PREF.rtab=r; savePref()} },0);
 
 // ---------------------------------------------------------------- properties of the selection (inspector)
+// the fluids of the study around this tool: [[id or "" for the main one, text]]
+function studyStreams(){ try{ const s=window.parent!==window&&window.parent.studyStreams&&window.parent.studyStreams(); return s&&s.length?s:null}catch(e){ return null}}
 function renderProps(){ const host=$('props'); if(!host) return; const its=selItems().filter(i=>!i.candidate); if(!its.length){ host.innerHTML=''; host.className=''; return}
   if(host.contains(document.activeElement)&&host.dataset.key===[...sel].join(',')) return;  // do not rebuild under the cursor
   host.dataset.key=[...sel].join(','); host.className='props'; const one=its.length===1?its[0]:null, sf=its.filter(isSurf), pp=its.filter(isPipe);
@@ -122,6 +124,7 @@ function renderProps(){ const host=$('props'); if(!host) return; const its=selIt
     h+=`<div class="pg" style="margin-top:6px"><div><label>Size</label><select data-p="nps">${nps&&NPS[nps]?'':`<option value="">${esc(nps||'(mixed)')}</option>`}${Object.keys(NPS).map(k=>`<option ${k===nps?'selected':''}>${k}</option>`).join('')}</select></div>${f('OD (m)','od',od,0.001)}${f('CL Z (m)','cl',cl,0.01)}</div>`;
     if(pp.some(i=>i.kind==='run')){ const bd=common(i=>i.kind==='run'?(i.bend>0?(i.bend/i.od).toFixed(1):'0'):''); h+=`<div class="pg" style="margin-top:6px">${f('Elbow R (×D)','bendD',bd,0.5,'min="0"')}<div><label>Length</label><input disabled value="${one&&one.kind==='run'?runLen(one).toFixed(2)+' m':''}"></div><div></div></div>`}
     if(one&&one.kind==='run') h+=`<div class="tip">Drag the bend points in the plan, drag a round mid-point to add a bend, double-click a bend to delete it.</div>`}
+  const fl=pp.length&&studyStreams(); if(fl){ const cs=common(i=>isPipe(i)?i.stream||'':'§'); h+=`<div class="pg two" style="margin-top:6px"><div><label>Fluid inside</label><select data-p="stream">${cs==='§'||!fl.some(s=>s[0]===cs)?'<option value="">(mixed)</option>':''}${fl.map(([k,t],i)=>`<option value="${esc(k)}" ${k===cs?'selected':''}>${i?'':'Main: '}${esc(t)}</option>`).join('')}</select></div><div></div></div>`}
   h+=`<div class="pa"><label style="display:flex;gap:5px;align-items:center;margin:0 8px 0 0"><input type="checkbox" data-p="include" ${its.every(i=>i.include)?'checked':''}> include</label>
     ${one?`<input type="color" data-p="color" value="${one.color||CLS_COL[one.cls]||'#7048e8'}" title="colour" style="width:30px;padding:0;height:24px">`:''}
     <button onclick="setMode('move')">Move</button><button onclick="setMode('rotate')">Rotate</button><button onclick="dupSel()">Duplicate</button><button onclick="zoomSel()">Zoom</button><button onclick="delSel()">Delete</button></div>`;
