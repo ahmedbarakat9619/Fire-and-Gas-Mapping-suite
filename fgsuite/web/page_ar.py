@@ -190,6 +190,14 @@ Undo=تراجع
 Redo=إعادة
 Undo (Ctrl+Z)=تراجع (Ctrl+Z)
 Turn it straight=اعدل الرسمة
+Two things to check before you start=حاجتين تأكد منهم قبل ما تبدأ
+One thing to check before you start=حاجة واحدة تأكد منها قبل ما تبدأ
+What does 1 unit of this drawing mean?=الوحدة الواحدة في الرسمة دي معناها إيه؟
+Pick the line whose sizes are right for your site.=اختار السطر اللي مقاساته مظبوطة على موقعك.
+The plant is drawn at an angle=الموقع مرسوم مايل
+Zones are boxes along the axes. The exports go back to the angle of the drawing.=المناطق صناديق على المحاور. التصدير بيرجع لزاوية الرسمة الأصلية.
+Use this=استخدم ده
+Later=بعدين
 Leave it=سيبها
 Redo (Ctrl+Y)=إعادة (Ctrl+Y)
 Undo / redo=تراجع / إعادة
@@ -921,6 +929,10 @@ AR_P = [
     [r"^(\S+) added(.*)$", "$1 اتضاف$2"], [r"^(\d+) selected item\(s\) updated$", "$1 عنصر اتعدل"], [r"^Already traced as (.+)$", "مرسوم قبل كده باسم $1"],
     [r"^Already in the model: (.+?) - it is selected now$", "موجود في الموديل: $1 - اتحدد دلوقتي"],
     [r"^Work level Z = (.+)$", "منسوب الشغل Z = $1"], [r"^Layout: (.+)$", "الترتيب: {1}"], [r"^Preset saved: (.+)$", "المقاس اتحفظ: $1"],
+    [r"^([✓✕]) the two lines of the pipes are a standard outside diameter apart \((\d+%) of (\d+)\)$", "$1 المسافة بين خطين المواسير قطر خارجي قياسي ($2 من $3)"],
+    [r"^([✓✕]) the size of (\d+) items with a tag$", "$1 مقاس $2 معدات عليها Tag"], [r"^([✓✕]) (\d+) texts are written in feet and inches$", "$1 $2 نصوص مكتوبة بالقدم والبوصة"],
+    [r"^([✓✕]) (\d+) dimension\(s\) of the drawing say so$", "$1 $2 من أبعاد الرسمة بتقول كده"], [r"^([✓✕]) the note (.+)$", "$1 الملاحظة $2"],
+    [r"^The file says: (.+)$", "الملف نفسه مكتوب فيه: $1"],
     [r"^(.+?): (\d+) points are needed$", "{1}: محتاج $2 نقط"], [r"^Uploading (.+)$", "بيرفع $1"], [r"^Distance (.+)$", "المسافة $1"],
     [r"^No closed area here: the lines are open\. The nearest gap is (.+?) - click its mark to bridge it\.$",
      "مفيش مساحة مقفولة هنا: الخطوط مفتوحة. أقرب فجوة $1 - دوس على علامتها تتقفل."],
@@ -928,6 +940,7 @@ AR_P = [
 
 _T = dict(line.split("=", 1) for line in AR_T.strip().splitlines() if not line.startswith("="))
 _T.update({  # texts that hold a "=" themselves
+    "1 = 1 millimetre": "1 = 1 مليمتر", "1 = 1 centimetre": "1 = 1 سنتيمتر", "1 = 1 metre": "1 = 1 متر", "1 = 1 foot": "1 = 1 قدم", "1 = 1 inch": "1 = 1 بوصة",
     "zoom (100% = whole window)": "التقريب (100% يعني الرسمة كلها)",
     "auto = the tool decides from the drawing: what is drawn there, its layer, and the same shapes you already have. Any class can be chosen here": "auto يعني البرنامج يقرر من الرسمة: اللي مرسوم هناك، والطبقة، والأشكال اللي زيها عندك. وتقدر تختار أي نوع من هنا",
     "CAD Creation in Detect3D: the same numbers as in the exported Excel": "CAD Creation في Detect3D: نفس الأرقام اللي في ملف الـ Excel",

@@ -383,3 +383,82 @@ def test_the_tank_is_the_item_and_not_its_dike(tmp_path):
     s, got = read(shapes_dxf(tmp_path / "t.dxf", [(0, 0, 30, 30)], [(15, 15, 8)], [("T-501", 14, 15)]))
     t = next(i for i in s.items if i.name == "T-501")
     assert got == ["T-501"] and t.kind == "vcyl"
+
+
+def piped(path, unit=1.0, header=6, rot=0.0, texts=(), dim=None, sheet=False):
+    """Two pumps on a common line, vessels, 6" pipes of two lines; ``unit``: drawing units in a metre."""
+    doc = ezdxf.new("R2010", setup=True)
+    doc.header["$INSUNITS"] = header
+    m, ents = doc.modelspace(), []
+    rect = lambda x, y, w, h: [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]  # noqa: E731
+    pump = doc.blocks.new("PUMP_X")
+    pump.add_lwpolyline(rect(-1.2, -.5, 2.4, 1), close=True)
+    pump.add_circle((-.6, 0), .4)
+    E, T = {"layer": "EQUIPMENT"}, {"layer": "TEXT"}
+    for x, t in ((8, "P-101A"), (13, "P-101B")):
+        ents += [m.add_blockref("PUMP_X", (x, 5), dxfattribs=E), m.add_text(t, height=.35, dxfattribs={**T, "insert": (x - 1, 3.6)})]
+    for x, t in ((5, "V-101"), (18, "V-102")):
+        ents += [m.add_lwpolyline(rect(x, 16, 8, 2.6), close=True, dxfattribs=E), m.add_text(t, height=.35, dxfattribs={**T, "insert": (x + 2, 17)})]
+    for y in (9, 10, 11, 12):
+        ents += [m.add_line((3, y + d), (28, y + d), dxfattribs={"layer": "PIPING"}) for d in (-.08415, .08415)]
+    for x in (8, 13, 22):
+        ents += [m.add_line((x + d, 5.5), (x + d, 8.9), dxfattribs={"layer": "PIPING"}) for d in (-.08415, .08415)]
+    ents += [m.add_text(t, height=.35, dxfattribs={**T, "insert": (1, 22 - i)}) for i, t in enumerate(texts)]
+    M = ezdxf.math.Matrix44.scale(unit) @ ezdxf.math.Matrix44.z_rotate(np.radians(rot))
+    for e in ents:
+        e.transform(M)
+    if dim:
+        for x in (0, 10):
+            m.add_linear_dim(base=(0, -2 * unit), p1=(x * unit, 0), p2=((x + 9) * unit, 0), text=dim(9)).render()
+    if sheet:
+        a, b, c, d = -25 * unit, -8 * unit, 45 * unit, 42 * unit
+        m.add_lwpolyline([(a, b), (c, b), (c, d), (a, d)], close=True)
+        for k in range(6):
+            m.add_line((c - 15 * unit, b + 2 * k * unit), (c, b + 2 * k * unit))
+    doc.saveas(path)
+    return str(path)
+
+
+@pytest.mark.parametrize("unit,header,want,ask", [(1, 6, "m", False), (1000, 4, "mm", False), (1 / .3048, 2, "ft", False), (1 / .3048, 6, "ft", True),
+                                                  (1 / .3048, 0, "ft", True), (1, 2, "m", True), (1, 0, "m", False), (1000, 0, "mm", False)])
+@pytest.mark.parametrize("rot", [0, 30])
+def test_the_unit_is_read_from_the_drawing_itself(tmp_path, unit, header, want, ask, rot):
+    from fgsuite.core import cad_convert as K
+    s = K.open_drawing(piped(tmp_path / "u.dxf", unit, header, rot))
+    assert s.settings["units"] == want, s.info["units_reason"]
+    q = s.info["ask"].get("units")
+    assert bool(q) == ask or not ask and q["unit"] == want
+    if ask:
+        o = {x["unit"]: x for x in q["options"]}[want]
+        assert ["V-101", 8.0, 2.6] in [[t, round(a, 1), round(b, 1)] for t, a, b in o["items"]] and q["why"]
+    assert ("turn" in s.info["ask"]) == bool(rot)
+
+
+def test_other_evidence_of_the_unit(tmp_path):
+    from fgsuite.core import cad_convert as K
+    from fgsuite.core.unit_check import evidence
+    for i, (kw, want) in enumerate(((dict(texts=("8'-6\"", "EL 12'-0\"", "24' - 3 1/2\"")), ("ft", "in")), (dict(texts=("ALL DIMENSIONS ARE IN FEET",)), ("ft", "in")),
+                                    (dict(dim=lambda v: f"{v * 1000:.0f}"), ("m",)), (dict(dim=lambda v: f"{v:.2f} ft"), ("ft",)))):
+        s = K.open_drawing(piped(tmp_path / f"{i}.dxf", 1, 6, **kw))
+        from fgsuite.core.cad import get_index
+        r = evidence(get_index(s.source), "m", 40)
+        said = {o["unit"]: o["score"] for o in r["options"]}
+        plain = {o["unit"]: o["score"] for o in evidence(get_index(piped(tmp_path / f"{i}p.dxf")), "m", 40)["options"]}
+        assert all(said[u] > plain[u] for u in want if u in said) and any(u in said for u in want), (kw, r)
+
+
+@pytest.mark.parametrize("rot,sheet", [(0, False), (30, False), (-17.5, False), (45, False), (25, True)])
+def test_the_angle_of_the_drawing_changes_nothing(tmp_path, rot, sheet):
+    from fgsuite.core import cad_convert as K
+    s, got = read(piped(tmp_path / "r.dxf", rot=rot, sheet=sheet))
+    assert got == ["P-101A", "P-101B", "V-101", "V-102"]
+    runs = [i for i in s.items if i.kind == "pipe" and i.include]
+    assert len(runs) >= 7 and all(abs(r.od - .1683) < 1e-3 for r in runs)
+    a = next(i for i in s.items if i.name == "P-101A").footprint()
+    c, d = np.cos(np.radians(rot)), np.sin(np.radians(rot))
+    assert np.mean([p[0] for p in a]) == pytest.approx(8 * c - 5 * d, abs=.02) and np.mean([p[1] for p in a]) == pytest.approx(8 * d + 5 * c, abs=.02)
+    assert abs(abs(s.info["turn"]) - abs(rot)) < .1
+    if rot:                                                                  # turned straight by the engineer: the same items
+        K.set_rotation(s, -s.info["turn"])
+        K.recognise(s)
+        assert sorted(i.name for i in s.items if i.include and i.cls in ("equipment", "vessel")) == got

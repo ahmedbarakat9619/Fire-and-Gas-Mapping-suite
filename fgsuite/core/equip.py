@@ -554,20 +554,39 @@ def survey(s, items, runs, texts, g=None) -> list:
         if len(set().union(*named)) > 1 and sum(1 for n in named if n) > 1:
             continue
         q.role, q.item = role(q.layer) if q.layer else "auto", None
-        # outlines that are only details of it (the base plate of an arm, the motor of a pump)
-        for o in shapes:
-            if o.item is not None and _over(o.box, q.box) > .8 and (o.box[2] - o.box[0]) * (o.box[3] - o.box[1]) < .9 * (q.box[2] - q.box[0]) * (q.box[3] - q.box[1]):
-                o.item.include, o.item.note = False, "part of the equipment round it; " + o.item.note
         shapes.append(q)
     give_texts(shapes, texts)
-    out = []
-    df = s.d()
+    judged = []
     for q in shapes:
         q.pipes = pipes_at(q.box, runs)
         x, y = (q.box[0] + q.box[2]) / 2, (q.box[1] + q.box[3]) / 2
         q.on_pipe = q.round and on_pipe(x, y, (q.box[2] - q.box[0]) / 2, runs)
-        v = judge(q)
+        judged.append((q, judge(q)))
+    size = lambda b: (b[2] - b[0]) * (b[3] - b[1])  # noqa: E731
+    lost = set()
+    for q, v in sorted(judged, key=lambda j: j[0].item is not None):
+        if id(q) in lost:
+            continue
+        inside = [(o, w) for o, w in judged if o is not q and o.item is not None and _over(o.box, q.box) > .8 and size(o.box) < .9 * size(q.box)]
+        if q.item is None:
+            # lines round several items with names of their own, or round nothing we know, take nothing away from them
+            if v.conf < ASK or len({w.tag for _o, w in inside if w.tag and w.conf >= ASK} - {v.tag}) > (0 if v.tag else 1):
+                lost.add(id(q))
+                continue
+        elif v.conf < SURE or not v.tag or v.key in ("", "skid", "cylinders", "metering", "manifold"):
+            continue
+        else:
+            inside = [(o, w) for o, w in inside if not w.tag]
+        # outlines that are only details of it (the base plate of an arm, the motor of a pump)
+        for o, _w in inside:
+            if not o.item.note.startswith("part of"):
+                o.item.include, o.item.note = False, "part of the equipment round it; " + o.item.note
+    out = []
+    df = s.d()
+    for q, v in judged:
         it = q.item
+        if id(q) in lost or it is not None and it.note.startswith("part of"):
+            continue
         if it is not None and it.note.startswith("check: several tags"):      # one package or an area: the engineer says which
             v.conf = min(v.conf, SURE - .01)
             v.why.append(it.note.split(" - ")[0][len("check: "):])
@@ -589,8 +608,8 @@ def survey(s, items, runs, texts, g=None) -> list:
                 continue
             it.cls = "equipment"
         it.rec_type, it.conf, it.reason = v.lib if v.key else it.rec_type or "box", v.conf, "; ".join(v.why)
-        it.include = v.conf >= SURE and not it.note.startswith("part of")
-        if not it.include and not it.note.startswith("part of"):
+        it.include = v.conf >= SURE
+        if not it.include:
             it.note = f"{'check: is it equipment?' if v.conf >= ASK else 'not taken as equipment'} ({it.reason}) - {it.note}"
         if v.tag and v.conf >= ASK and not any(i is not it and i.name == v.tag for i in items):
             it.name = v.tag

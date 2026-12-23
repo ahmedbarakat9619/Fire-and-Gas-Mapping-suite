@@ -148,7 +148,7 @@ class State:
             try:
                 old = K.Session.load(sess)
                 if os.path.abspath(old.source) == self.s.source:
-                    keep = {k: old.info[k] for k in ("export_sig", "last_export", "export_dir") if k in old.info}
+                    keep = {k: old.info[k] for k in ("export_sig", "last_export", "export_dir", "asked") if k in old.info}
                     old.info = {**self.s.info, **keep}
                     self.s = old
                     self.recall_export()
@@ -324,6 +324,8 @@ def make_handler(st: State):
                             K.set_units(s, d["units"])
                         if "rot_deg" in d and float(d["rot_deg"]) != float(s.settings.get("rot_deg", 0)):
                             K.set_rotation(s, float(d["rot_deg"]))
+                        if d.get("asked"):         # the engineer answered: unit and angle of the drawing
+                            s.info["asked"] = True
                         if "roles" in d:
                             s.roles.update({k: v for k, v in d["roles"].items() if v in K.ROLES})
                         if "locked" in d:

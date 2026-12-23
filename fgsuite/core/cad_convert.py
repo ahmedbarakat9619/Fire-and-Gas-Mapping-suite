@@ -36,6 +36,7 @@ from . import piping as P
 from . import shapes as SH
 from . import solids as SO
 from . import surface_graph as SG
+from . import unit_check as UC
 
 ROLES = ("auto", "piping", "equipment", "building", "structure", "annotation", "hide")
 ROLE_HELP = {
@@ -376,7 +377,14 @@ def open_drawing(path: str, progress=None) -> Session:
     warn = idx.warnings()
     s.locked = idx.locked_layers()          # shown but not picked or traced until the user unlocks them
     x0, y0, x1, y1 = *info.extmin, *info.extmax
-    k = C.UNITS[info.suggested_units]
+    a = _turned(idx)
+    ask, unit, reason = _unit_question(idx, a), info.suggested_units, info.units_reason
+    if ask:
+        unit = s.settings["units"] = ask["unit"]
+        if ask["why"]:
+            reason = f"Read as {UC.NAME[unit]}: " + "; ".join(ask["why"]) + f". The file says {info.insunits}."
+            warn = [w for w in warn if w["code"] != "units"] + [{"code": "units", "level": "warn", "names": [], "text": reason}]
+    k = C.UNITS[unit]
     if max(abs(x0), abs(y0), abs(x1), abs(y1)) * k > C.FAR_ORIGIN_M + max(x1 - x0, y1 - y0) * k:
         # plant / UTM coordinates: work near 0,0 (3D cards and rounding need it); exports go back exactly
         step = 10 / k
@@ -384,30 +392,52 @@ def open_drawing(path: str, progress=None) -> Session:
         warn.append({"code": "origin", "level": "info", "names": [],
                      "text": f"The drawing is far from 0,0 (plant / UTM coordinates): the local origin was put at "
                              f"{s.settings['origin_x']:.3f}, {s.settings['origin_y']:.3f}. Pick another one any time."})
-    a = _turned(idx)
     if a:
         warn.append({"code": "turned", "level": "info", "names": [], "rot": -a,
                      "text": f"The plant is drawn {a:g} degrees off the axes. Zones and equipment are boxes along the axes: turn the drawing straight before "
                              "you recognise it. The exports go back to the angle of the drawing."})
     s.info = {"insunits": info.insunits, "extmin": list(info.extmin), "extmax": list(info.extmax),
-              "n_entities": info.n_entities, "layers": count or info.layers, "suggested_units": info.suggested_units,
-              "units_reason": info.units_reason, "dxfversion": idx.doc.dxfversion, "warnings": warn}
+              "n_entities": info.n_entities, "layers": count or info.layers, "suggested_units": unit,
+              "units_reason": reason, "ask": {**({"units": ask} if ask and ask["open"] else {}), **({"turn": a} if a else {})}, "turn": a, "dxfversion": idx.doc.dxfversion, "warnings": warn}
     return s
+
+
+def _unit_question(idx, turned: float) -> dict | None:
+    """What the drawing itself says about its unit, when that is not simply what the file says. "open": the user has to confirm it."""
+    info = idx.info
+    size = max(info.extmax[0] - info.extmin[0], info.extmax[1] - info.extmin[1])
+    if not len(idx.polys) or size <= 0:
+        return None
+    doubt = info.insunits == "unitless" or "ignored" in info.units_reason
+    r = UC.evidence(idx, info.suggested_units, size, turned)
+    against = max((o["score"] for o in r["options"] if o["unit"] != r["unit"]), default=0) >= 3
+    if not doubt and not r["against"] and not against:
+        return None
+    tags = sorted(UC.tagged(idx, turned), key=lambda q: (q[1].key != "pump", q[0]))[:2]
+    for o in r["options"]:
+        k = C.UNITS[o["unit"]]
+        o["site"] = [round((info.extmax[i] - info.extmin[i]) * k, 1) for i in (0, 1)]
+        o["items"] = [[t, round(max(w, h) * k, 2), round(min(w, h) * k, 2)] for t, _k, w, h in tags]
+    return {**r, "file": info.insunits, "open": r["against"] or against or not r["sure"]}
 
 
 def _turned(idx) -> float:
     """Angle (-45..45 deg) most of the straight lines have with the axes; 0 when the drawing is square or has no main direction."""
     import numpy as np
-    big = [q for q in idx.polylines()[:60000] if len(q) < 12]
+    big = [np.asarray(q, float)[:, :2] for q in idx.polylines()[:60000] if len(q) < 12]
     if not big:
         return 0.0
-    d = np.concatenate([np.diff(np.asarray(q, float)[:, :2], axis=0) for q in big])
+    d = np.concatenate([np.diff(q, axis=0) for q in big])
     L = np.hypot(d[:, 0], d[:, 1])
+    if not L.any():
+        return 0.0
+    # the frame of the sheet and its title block are square whatever the plant is: a long line counts as an ordinary one
+    L = np.minimum(L, 3 * np.median(L[L > 0]))
     a = np.degrees(np.arctan2(d[:, 1], d[:, 0])) % 90.0
     h = np.bincount(np.round(a * 2).astype(int) % 180, L, minlength=180)      # half degrees
     k = int(h.argmax())
     near = np.minimum(np.abs(a - k / 2), 90 - np.abs(a - k / 2)) <= 1.0
-    if k in (0, 1, 179) or L[near].sum() < .5 * L.sum() or h[[0, 1, 179]].sum() > .2 * L.sum():
+    if k in (0, 1, 179) or L[near].sum() < max(.4 * L.sum(), 1.4 * h[[0, 1, 179]].sum()):
         return 0.0
     v = float(np.average((a[near] - k / 2 + 45) % 90 - 45, weights=L[near])) + k / 2
     v = round(v, 2)
@@ -415,8 +445,38 @@ def _turned(idx) -> float:
 
 
 # ============================================================================ recognise
+def off_axes(s: Session) -> float:
+    """Angle (-45..45 deg) the plant still has with the axes of the study."""
+    a = s.info["turn"] if "turn" in s.info else _turned(C.get_index(s.source))
+    r = (a + float(s.settings.get("rot_deg", 0) or 0)) % 90 if a else 0.0
+    r = r - 90 if r > 45 else r
+    return r if abs(r) > .3 else 0.0
+
+
 def recognise(s: Session, graph=None) -> dict:
-    """``graph``: the snap graph of the drawing when it is at hand (flanged joints and closures are read from it)."""
+    """Pipes, equipment, valves and leak sources of the drawing. A plant that is drawn at an angle is read straight and what is found
+    is turned back, so that the angle never changes what is found.
+    ``graph``: the snap graph of the drawing when it is at hand (flanged joints and closures are read from it)."""
+    a = off_axes(s)
+    if not a:
+        return _recognise(s, graph)
+    rot, old = s.settings.get("rot_deg", 0.0), s.cad_settings().transform()
+    s.settings["rot_deg"] = float(rot or 0) - a
+    straight = s.cad_settings().transform()
+    try:
+        res = _recognise(s)
+    finally:
+        s.settings["rot_deg"] = rot
+    f = lambda x, y: old.to_local(*straight.to_drawing(x, y))  # noqa: E731
+    for it in s.items:
+        transform_item(it, f, 1.0, a)
+    for q in s.leaks:
+        q.x, q.y = (round(v, 4) for v in f(q.x, q.y))
+    s.found = [(v, _bbox([f(x, y) for x in (b[0], b[2]) for y in (b[1], b[3])]), i) for v, b, i in s.found]
+    return res
+
+
+def _recognise(s: Session, graph=None) -> dict:
     doc = C.get_index(s.source).doc
     st = s.cad_settings()
     df = s.d()
