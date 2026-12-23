@@ -20,7 +20,8 @@ import numpy as np
 
 from . import fluids as F
 from . import refdata as R
-from .coverage import beam_blocked, build_grid, detector_mask, zone_detectors_for
+from . import wind as WIND
+from .coverage import beam_blocked, build_grid, detector_mask, source_basis, zone_detectors_for
 from .design_basis import zone_basis
 from .occlusion import project_solids
 from .model import Detector, Project, Zone
@@ -214,26 +215,44 @@ class _Search:
     """Fewest detectors (by cost) for a target, or the most coverage for a number of them: greedy start, then ruin and
     recreate (large neighbourhood search) with reverse deletion. Seeded: the same study gives the same layout."""
 
-    def __init__(self, masks, cost, base, k, target, budget, clash, low, low_c, leak, cost_cap=None):
+    def __init__(self, masks, cost, base, k, target, budget, clash, low, low_c, leak, cost_cap=None, wind=None, wind_goal=0.0, parts=()):
         self.M, self.Mf, self.cost, self.k, self.target = masks, masks.astype(np.float32), cost, k, target
         self.base, self.budget, self.clash, self.low, self.low_c, self.leak = base, budget, clash, low, low_c, leak
-        self.n, self.taken0 = masks.shape[1] - len(leak), clash(None)
+        # points of the sample: the graded volume, the leak sources, the cloud of every source in every wind (with its weight)
+        self.w = np.zeros(0) if wind is None else np.asarray(wind, float)
+        self.n, self.taken0 = masks.shape[1] - len(leak) - len(self.w), clash(None)
+        self.e, self.wind_goal = self.n + len(leak), wind_goal
         self.pt = np.ones(masks.shape[1], bool)
         self.pt[self.n:] = False                          # leak sources: extra points at the end, not part of the percentage
-        self.leak_max = np.minimum(masks[:, self.n:].any(axis=0) + base[self.n:], 1) if len(leak) else np.zeros(0)
+        self.leak_max = np.minimum(masks[:, self.n:self.e].any(axis=0) + base[self.n:self.e], 1) if len(leak) else np.zeros(0)
         self.low_goal = target
+        # the pieces of the graded volume: each one reaches the target, or what the places allow
+        self.parts = [(m, min(target, float((base[:self.n][m] + masks[:, :self.n][:, m].sum(axis=0) >= k).mean()))) for m in parts] if target < 2 else []
+
+    def short(self, cn):
+        """The pieces of the graded volume that are still below their goal."""
+        return [(m, g) for m, g in self.parts if float((cn[:self.n][m] >= self.k).mean()) < g - 1e-9]
 
     def cov(self, cn):
         return float((cn[:self.n] >= self.k).mean())
 
+    def blown(self, cn):
+        """Share of the outcomes source x wind that enough detectors notice."""
+        return float(self.w[cn[self.e:] >= self.k].sum()) if len(self.w) else 0.0
+
+    def partly(self, cn):
+        return float(self.w @ np.minimum(cn[self.e:], self.k)) / self.k
+
+    def windy(self, cn):
+        return self.wind_goal > 0 and self.blown(cn) < self.wind_goal - 1e-9
+
     def miss(self, cn):
         """What is still open besides the percentage: the floor layer of a cold spill, leak sources nobody sees."""
         lay = bool(self.low.any()) and float((cn[self.low] >= self.k).mean()) < self.low_goal - 1e-9
-        return lay, bool((np.minimum(cn[self.n:], 1) < self.leak_max).any())
+        return lay, bool((np.minimum(cn[self.n:self.e], 1) < self.leak_max).any()), bool(self.short(cn))
 
     def full(self, cn):
-        lay, leak = self.miss(cn)
-        return self.cov(cn) >= self.target - 1e-9 and not lay and not leak
+        return self.cov(cn) >= self.target - 1e-9 and not any(self.miss(cn)) and not self.windy(cn)
 
     def counts(self, S):
         return self.base + self.M[S].sum(axis=0, dtype=np.int16) if S else self.base.copy()
@@ -241,7 +260,7 @@ class _Search:
     def value(self, S, cn=None):
         """Higher is better: the target first, then cost, then coverage beyond it."""
         cn = self.counts(S) if cn is None else cn
-        c, score = float(self.cost[S].sum()), self.cov(cn) + .02 * float(np.minimum(cn[:self.n], self.k).mean()) / self.k
+        c, score = float(self.cost[S].sum()), self.cov(cn) + .02 * float(np.minimum(cn[:self.n], self.k).mean()) / self.k + (self.blown(cn) + .1 * self.partly(cn) if len(self.w) else 0)
         return (1, -c, score) if self.full(cn) and self.target < 2 else (0, score, -c)
 
     def grow(self, S, rng=None, cap=None, ban=None):
@@ -250,18 +269,25 @@ class _Search:
             used |= self.clash(i)
         low = self.low.copy()
         while len(S) < self.budget:
-            lay, leak = self.miss(cn)
-            if self.cov(cn) >= self.target - 1e-9 and not leak and not (lay and low.any()):
+            lay, leak, _part = self.miss(cn)
+            part = self.short(cn)
+            blow = self.windy(cn)
+            if self.cov(cn) >= self.target - 1e-9 and not leak and not blow and not part and not (lay and low.any()):
                 break
             need = (cn < self.k) & self.pt
             first = bool(low.any()) and lay and bool((self.low_c & ~used).any())
             if first:
                 need &= low
-            gains = self.Mf @ need.astype(np.float32)
             left = self.k * self.n * max(self.target - self.cov(cn), 0) + 1      # near the target a point is enough
+            if part and not first and self.cov(cn) >= self.target - 1e-9:        # the whole is there, a piece of it is not
+                need[:self.n] &= np.any([m for m, _g in part], axis=0)
+                left = self.k * sum(max(g * m.sum() - (cn[:self.n][m] >= self.k).sum(), 0) for m, g in part) + 1
+            gains = self.Mf @ need.astype(np.float32)
             gains = np.minimum(gains, left) / self.cost
+            if len(self.w) and not first:             # wanted: as heavy as the volume; else it only chooses between places that are equally good
+                gains = gains + (self.Mf[:, self.e:] @ (self.w * (cn[self.e:] < self.k)).astype(np.float32)) * self.n * (1.0 if blow else .1) / self.cost
             if leak and not first:
-                gains = gains + (self.Mf[:, self.n:] @ (cn[self.n:] < 1).astype(np.float32)) * .1 * self.n
+                gains = gains + (self.Mf[:, self.n:self.e] @ (cn[self.n:self.e] < 1).astype(np.float32)) * .1 * self.n
             if rng is not None:
                 gains = gains * (1 + .25 * rng.random(len(gains)))
             gains[used] = -1
@@ -298,6 +324,8 @@ class _Search:
         for i in T:
             used |= self.clash(i)
         gain = self.Mf[:, :self.n] @ ((cn[:self.n] == self.k - 1).astype(np.float32))
+        if len(self.w):
+            gain = gain + (self.Mf[:, self.e:] @ (self.w * (cn[self.e:] == self.k - 1)).astype(np.float32)) * self.n * (1.0 if self.wind_goal else .2)
         gain[used] = -1
         b = int(np.argmax(gain))
         return (T + [b], cn + self.M[b]) if gain[b] > 0 else (T, cn)
@@ -337,7 +365,47 @@ class _Search:
                 best, val = T, v
             if progress:
                 progress(60 + int(35 * r / max(rounds, 1)))
-        return best
+        return self.squeeze(best, rng, rounds, until, at) if rounds and self.target < 2 and self.value(best)[0] else best
+
+    def squeeze(self, S, rng, rounds, until, at):
+        """One detector less, then move the others until the target is met again: the way to a smaller number leads through layouts that
+        miss the target, which ruin and recreate never keeps. Repeated until a number cannot be reached."""
+        def score(cn):
+            return self.cov(cn) + .15 * float(np.minimum(cn[:self.n], self.k).mean()) / self.k - .02 * sum(self.miss(cn)) + (min(self.blown(cn), self.wind_goal) + .15 * self.partly(cn) if self.wind_goal else 0)
+        while len(S) > self.k:
+            cn = self.counts(S)
+            T = [q for q in S if q != max(S, key=lambda q: score(cn - self.M[q]) + 1e-3 * self.cost[q])]
+            most, cn = float(self.cost[S].sum()) - .5, self.counts(T)
+            now_s, idle, found = score(cn), 0, self.full(cn)
+            while not found and idle < rounds and now() < until:
+                idle += 1
+                m = int(rng.integers(1, min(3, len(T)) + 1))
+                i = T[int(rng.integers(len(T)))]
+                near = np.argsort(((at[T] - at[i]) ** 2).sum(1))[:m + 2]
+                out = {T[j] for j in rng.permutation(near)[:m]}
+                U = [q for q in T if q not in out]
+                cu, used, room = self.counts(U), self.taken0.copy(), most - float(self.cost[U].sum())
+                for q in U:
+                    used |= self.clash(q)
+                while room >= self.cost.min() - 1e-9:
+                    w = (cu == self.k - 1) * 1.0 + (cu < self.k - 1) * (.35 + .3 * rng.random())
+                    w[self.n:] = (cu[self.n:] < 1) * .03 * self.n
+                    g = (self.Mf @ w.astype(np.float32)) / self.cost * (1 + .12 * rng.random(len(self.cost)))
+                    g[used | (self.cost > room + 1e-9)] = -1
+                    b = int(np.argmax(g))
+                    if g[b] <= 0:
+                        break
+                    U.append(b)
+                    cu, room = cu + self.M[b], room - float(self.cost[b])
+                    used |= self.clash(b)
+                v = score(cu)
+                if v > now_s - .004 * rng.random():         # a little worse is allowed, to get out of a dead end
+                    idle = idle if v <= now_s + 1e-9 else max(idle - rounds // 8, 0)
+                    T, now_s, found = U, v, self.full(cu)
+            if not found:
+                return S
+            S = T
+        return S
 
 
 def optimise(project: Project, zone: Zone, hazard: str, template: Detector, target: float,
@@ -349,7 +417,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     ``beams``: open-path pairs next to the points (True) or "only". ``price``: cost of a pair in point detectors.
     ``leaks``: every confirmed leak source of the zone must be seen by one detector. ``exact``: use max_new detectors for the
     most coverage, whatever the target. ``quality``: fast (greedy only) | normal | best. ``levels``: see _candidates."""
-    grid = build_grid(project, zone, res)
+    grid = build_grid(project, zone, res, hazard=hazard)
     pts = grid.pts[grid.graded]
     n = len(pts)
     if n == 0:
@@ -359,9 +427,13 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         target += 1e-4                             # grade A* asks for more than its target
     solids = project_solids(project)
     extra = np.array([(s.x, s.y, s.z + (.5 if hazard == "fire" else 0)) for s in project.zone_leak_sources(zone.id)], float).reshape(-1, 3) \
-        if leaks and hazard != "toxic" else np.zeros((0, 3))
+        if (leaks or source_basis(project, zone, hazard)) and hazard != "toxic" else np.zeros((0, 3))     # near the sources: none is left out
     pick = np.sort(np.random.default_rng(3).choice(n, MAX_PTS, replace=False)) if n > 1.5 * MAX_PTS else np.arange(n)
-    some = np.concatenate([pts[pick], extra])
+    gone, blow_w, _who = WIND.outcomes(project, zone, hazard) if hazard != "fire" else (np.zeros((0, 3)), np.zeros(0), [])     # the cloud of every source in every wind
+    split = [m for _n, _b, m in WIND.pieces(project, zone, hazard, pts[pick]) if m.any()] if hazard != "fire" else []       # sub-zones: none is left behind
+    split = split if len(split) > 1 else []
+    must_blow = len(gone) > 0 and WIND.settings(project)["use"] == "target"
+    some = np.concatenate([pts[pick], extra, gone])
     have = zone_detectors_for(project, zone, hazard)
 
     basis = zone_basis(project, zone)
@@ -379,7 +451,10 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         return float((cn >= voting_k).mean())
 
     cands = _candidates(project, zone, hazard, template, spacing, beams, levels)
-    if not cands or max_new < 1 or not exact and cov(base_all) >= target and not len(extra):
+    while hazard != "fire" and quality != "fast" and len(cands) < 150 and spacing > 1.6:      # a small place: finer from the start
+        spacing /= 2
+        cands = _candidates(project, zone, hazard, template, spacing, beams, levels)
+    if not cands or max_new < 1 or not exact and cov(base_all) >= target and not len(extra) and not must_blow:
         return [], [(0, cov(base_all))]
     pitch = float(project.d3d_settings.get("beam_pitch_m") or BEAM_PITCH)
     # two detectors on one spot are blinded by the same obstruction and are no independent vote
@@ -433,13 +508,23 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         if cold:
             low[:len(pick)] = some[:len(pick), 2] <= zone.floor_z + LOW_LAYER
         low_c = at[:, 2] <= zone.floor_z + LOW_LAYER
+        # what no place can notice is not asked for (a cloud blown out of the zone): the figure beside the layout says it
+        most = float(blow_w[(base + masks.sum(axis=0))[-len(gone):] >= voting_k].sum()) if must_blow else 0.0
+        reach = min(target, most)
         if tall and ground and goal <= 1:  # high up there is much volume and little that leaks: the first metres have to reach the target by themselves
             low[:len(pick)] = some[:len(pick), 2] <= zone.floor_z + GROUND_M
             low_c = np.ones(len(cs), bool)
-        s = _Search(masks, cost, base, voting_k, goal, max_new, clash, low, low_c, extra)
-        where = {id(c): i for i, c in enumerate(cs)}
-        S = s.run(ROUNDS.get(quality, 400), now() + max(until - now(), .3) * share, at, progress, [[where[id(c)] for c in t] for t in starts],
-                  (opgd, ~opgd) if opgd.any() and not opgd.all() else ())
+        where, rounds = {id(c): i for i, c in enumerate(cs)}, ROUNDS.get(quality, 400)
+        first = [[where[id(c)] for c in t] for t in starts]
+        if source_basis(project, zone, hazard) and rounds and masks.size < 4e6:       # few points round a few sources: cheap, so look longer (the time limit stays)
+            rounds *= 4
+        bans, time = (opgd, ~opgd) if opgd.any() and not opgd.all() else (), max(until - now(), .3) * share
+        if len(gone):                                  # the fewest without the wind, then the best places for it: it never makes the number larger by itself
+            calm = _Search(masks[:, :-len(gone)], cost, base[:-len(gone)], voting_k, goal, max_new, clash, low[:-len(gone)], low_c, extra, parts=split)
+            first.append(calm.run(rounds, now() + time * .6, at, progress, list(first), bans))
+            time *= .7
+        s = _Search(masks, cost, base, voting_k, goal, max_new, clash, low, low_c, extra, wind=blow_w if len(gone) else None, wind_goal=reach if must_blow else 0.0, parts=split)
+        S = s.run(rounds, now() + time, at, progress, first, bans)
         return [cs[i] for i in S], s.value(S)
 
     add(cands)
@@ -547,7 +632,7 @@ def improve_existing(project: Project, zone: Zone, hazard: str, target: float, v
     small moves within the cable slack. The detectors of the project are not touched.
 
     Returns ([{"id", "tag", "what": "aim" | "move", "old": {...}, "new": {...}}], coverage before, coverage after)."""
-    grid = build_grid(project, zone, res)
+    grid = build_grid(project, zone, res, hazard=hazard)
     pts = grid.pts[grid.graded]
     votes = zone_detectors_for(project, zone, hazard)
     flagged = any(d.existing for d in project.detectors)

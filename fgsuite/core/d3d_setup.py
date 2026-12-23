@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 
-from .coverage import LEFT, equipment_boxes, graded_buffer, handed_over, handover_parts, outside_boxes, signature
+from .coverage import LEFT, equipment_boxes, graded_words, handed_over, handover_parts, outside_boxes, signature
 from .design_basis import zone_basis
 from .detect3d import Transform, num3
 from .model import Project
@@ -25,7 +25,7 @@ def graded_text(project: Project, z) -> str:
     if z.graded_mode == "zone" or not equipment_boxes(project, z):
         return "Whole zone box"
     got = handover_parts(project, z)
-    how = f"Equipment + {graded_buffer(project, z):g} m; the null-zones 'outside' cut away the rest"
+    how = f"{graded_words(project, z)}; the null-zones 'outside' cut away the rest"
     return how if len(got) == 1 else f"{how}. Crowded: enter it as the {len(got)} zones '{got[0].name}' ... '{got[-1].name}'; the suite joins their results"
 
 
@@ -113,7 +113,7 @@ def items(project: Project) -> list[list]:
         for q in handover_parts(project, z):
             for i, b in enumerate(q.nulls, 1):
                 rows.append(["Null-Zone", f"{q.name} - outside {i}", f"Zone = {q.name}", "", *_box(*b), "", "", "", "",
-                             f"Not part of the graded volume (equipment + {graded_buffer(project, z):g} m). Needed for the same coverage figure as in the study: "
+                             f"Not part of the graded volume ({graded_words(project, z)[0].lower() + graded_words(project, z)[1:]}). Needed for the same coverage figure as in the study: "
                              "without it Detect3D grades the whole box of the zone."])
     # Detectors
     for d in project.detectors:

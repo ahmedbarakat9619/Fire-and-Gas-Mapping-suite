@@ -92,6 +92,7 @@ class Philosophy:
     gas_actions: str = "Alarm, ESD/isolation, de-energise non-Ex equipment"
     toxic_actions: str = "Alarm, evacuation/shelter, ESD"
     notes: str = ""
+    wind: dict = field(default_factory=dict)  # {"rose": {"NW": 40, ...} % from, "calm": %, "north": deg, "use": place|target|off, "ref": ""}: core.wind
     # is toxic gas part of this study? None = not said: yes as soon as the study holds something toxic (Project.toxic_on)
     toxic_gas: Optional[bool] = None
 
@@ -217,6 +218,8 @@ class LeakSource:
     parent: str = ""      # name of the asset it belongs to
     cone: dict = field(default_factory=dict)  # Detect3D target cone {r1, r2, h} in metres; {} = the standard 1 ft2 pool fire
     stream: str = ""      # another fluid of the study than the main one
+    aim: Optional[float] = None    # plan direction the gas leaves in (0 = +X, 90 = +Y): a vent, a drain, a closure; None = to all sides, as from a flange
+    rate: float = 1.0     # how often it leaks compared with the other sources
 
 
 @dataclass
@@ -298,6 +301,7 @@ class Detector:
     z2: float = 3.0
     existing: bool = False
     locked: bool = False   # the automatic layout never moves or replaces it
+    support: str = ""      # what it stands on in 3D: "" (automatic) | pole | bracket | ceiling | none
     notes: str = ""
     # fields carried from / to Detect3D layout exports
     group: str = ""

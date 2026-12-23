@@ -143,6 +143,43 @@ def _release(s):
         ("ok", f"the design cloud is noticed at every confirmed source ({len(v)})", f"السحابة بتتلاحظ عند كل الـ {len(v)} مصدر", "@layout")
 
 
+@item("migration", "4.4 Table 2, B.5.2", "Release philosophy: gas that the wind carries away from the sources is thought of (ignition sources, people, air intakes nearby).",
+      "فلسفة كشف التسريب: الغاز اللي الهوا بياخده بعيد عن المصدر محسوب حسابه (مصادر اشتعال، ناس، مآخذ هوا قريبة).",
+      ("What lies downwind, and the perimeter detection or why none is needed", "إيه الموجود في اتجاه الهوا، وكواشف الحدود أو ليه مش محتاجينها"))
+def _migration(s):
+    from .coverage import source_basis
+    z = [q for q in s.has("gas") if source_basis(s.p, q, "gas")]
+    if not z:
+        return "na", "gas is looked for in the whole volume", "الغاز بيتدوّر عليه في الحجم كله", ""
+    tight = [q for q in z if q.congestion == "high"]
+    if tight:
+        return "open", f"high congestion, where gas can collect: grade the whole volume or say why not: {_names(tight)}", f"ازدحام عالي والغاز ممكن يتجمع: احسب الحجم كله أو اكتب السبب: {_names(tight)}", "@project:philosophy"
+    return "part", f"the coverage is that round the sources only: {_names(z)}", f"التغطية محسوبة حوالين المصادر بس: {_names(z)}", "@project:philosophy"
+
+
+@item("wind", "B.5.2, B.4.2", "Outdoors the layout follows the prevailing wind and still holds in low wind.",
+      "في الهوا الطلق: التوزيع ماشي مع الريح السايدة، وبرضه نافع لما الريح تهدى.")
+def _wind(s):
+    from . import wind as WD
+    z = [(q, h) for h in ("gas", "toxic") for q in s.has(h) if WD.release_points(s.p, q) and WD.wanted(s.p, q, h)]
+    if not z:
+        off = WD.settings(s.p)["use"] == "off" and any(not q.indoor for h in ("gas", "toxic") for q in s.has(h))
+        return ("open", "the wind is switched off for this study: say why", "الريح مقفولة في الدراسة دي: اكتب ليه", "@layout") if off else \
+            ("na", "the volume decides, whatever the wind (EGPC 8.2.2.1)", "الحجم هو اللي بيحكم مهما كانت الريح (EGPC 8.2.2.1)", "")
+    st = WD.settings(s.p)
+    w = [(q, WD.coverage(s.p, q, h)) for q, h in z]
+    txt = ", ".join(f"{q.name} {v['achieved']:.0%}" for q, v in w[:4])
+    if not st["given"]:
+        return "part", f"wind direction not entered, all directions count alike: {txt}", f"اتجاه الريح مش مكتوب، فكل الاتجاهات زي بعض: {txt}", "@layout"
+    lost = [k for _q, v in w for k, c in v["by_source_one"].items() if c <= 0]
+    if lost:
+        return "open", f"nobody notices these sources in any wind: {_names(lost)}", f"محدش بيلاحظ المصادر دي في أي ريح: {_names(lost)}", "@layout"
+    low = [f"{q.name} {v['achieved']:.0%}" for (q, h), (_q, v) in zip(z, w) if st["use"] == "target" and v["achieved"] < s.ranks[q.id][h].target - 1e-6]
+    if low:
+        return "open", f"the wind was made a target and is below it: {_names(low)}", f"الريح متظبطة تبقى هدف ولسه تحته: {_names(low)}", "@layout"
+    return "ok", f"calm {st['calm']:.0%}; share of source x wind that is noticed: {txt}", f"سكون {st['calm']:.0%}؛ المكتشف من كل مصدر × ريح: {txt}", "@layout"
+
+
 @item("perimeter", "4.4, 4.5, B.5.2", "Perimeter philosophy: gas that leaves the area towards people or intakes is noticed at its edge.",
       "فلسفة الحدود: الغاز اللي خارج من المنطقة ناحية الناس أو المآخذ يتكشف عند الحد.", ("Which sides matter and why (wind, people, intakes)", "أنهي ناحية مهمة وليه (رياح، ناس، مآخذ)"))
 def _perimeter(s):

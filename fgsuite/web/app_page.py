@@ -103,6 +103,7 @@ table.t td.ro{color:var(--mute);padding:4px 8px}table.t td.c{text-align:center}
 .split.wide{grid-template-columns:minmax(0,1fr) 460px}
 .pane{border-inline-start:1px solid var(--line);background:var(--panel);overflow:auto;padding:14px}
 .planwrap{position:relative;height:100%;min-height:0;min-width:0;overflow:hidden;background:var(--panel)}
+.two3{position:absolute;inset:0;display:flex;direction:ltr}.two3>div{position:relative;flex:1 1 0;min-width:0;height:100%;overflow:hidden}.two3>#ly_p3{border-left:1px solid var(--line)}.two3 .g3{cursor:grab;touch-action:none}#ly_leg{bottom:36px}#ly_h3{position:absolute;bottom:8px;left:10px;max-width:calc(100% - 20px);pointer-events:none;font-size:11.5px;color:var(--mute);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 8px}
 .planwrap canvas{position:absolute;inset:0;display:block;width:100%;height:100%}
 .split>*,.vsplit>*{min-width:0;min-height:0}.pane{position:relative;z-index:1}
 .ptools{position:absolute;top:10px;inset-inline-start:10px;display:flex;gap:4px;flex-wrap:wrap;z-index:2;max-width:calc(100% - 20px)}

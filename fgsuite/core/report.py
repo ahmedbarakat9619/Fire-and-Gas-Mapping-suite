@@ -18,7 +18,7 @@ from .. import APP_NAME, __version__
 from .integrity import results_for, stale
 from .isa_check import scenario_result, scenario_state, scenarios_of
 from . import refdata as R
-from .coverage import achieved, graded_buffer, result
+from .coverage import achieved, graded_words, result, source_basis
 from .design_basis import all_decisions, range_cap, zone_basis
 from .effectiveness import MITIGATION, case_coverage, evaluate, study_arch
 from .model import Project
@@ -304,7 +304,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         ("Point gas set points", f"{ph.point_alarm_pct:g} % LEL / {ph.point_action_pct:g} % LEL", "EGPC Table A2"),
         ("Open path set points", f"{ph.opgd_alarm_lelm:g} / {ph.opgd_action_lelm:g} LEL.m", "EGPC Table A2"),
         *([("Toxic set points", f"{ph.toxic_alarm_ppm:g} / {ph.toxic_action_ppm:g} ppm", "EGPC §8.3.3")] if tox_on else []),
-        ("Graded volume", f"Equipment + {ph.graded_buffer_m:g} m", "EGPC §8.2.2.1"),
+        ("Graded volume", f"Equipment + {ph.graded_buffer_m:g} m" + (f"; flammable gas in the open air: release sources + {ph.graded_buffer_m:g} m"
+                          if any(source_basis(project, z, "gas") for z in project.zones if z.covers("gas")) else ""), "EGPC §8.2.2.1" + (", Table B2; ISA 4.4" if ph.gas_philosophy == "release" else "")),
         ("A*/A acceptance", ">= 80 % (EGPC relaxation)" if ph.apply_egpc_relaxation else "Full target", "EGPC §8.5"),
     ], widths=[5, 6, 6])
     if not tox_on:
@@ -348,7 +349,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                  "Confirmed" if x.confirmed else "Proposed - to be confirmed") for x in project.leak_sources], font=7)
     zrows = [(z.name, {"all": "Fire & gas", "fire": "Fire only", "gas": "Gas only", "toxic": "Toxic only"}[z.hazards],
               f"({z.x0:g}, {z.y0:g}, {z.floor_z:g}) - ({z.x1:g}, {z.y1:g}, {z.ceiling_z:g})",
-              "Zone box minus null-zones" if z.graded_mode == "zone" else f"Equipment + {graded_buffer(project, z):g} m")
+              "Zone box minus null-zones" if z.graded_mode == "zone" else graded_words(project, z) + (f"; gas: {graded_words(project, z, 'gas')}" if z.hazards == "all" and source_basis(project, z, "gas") else ""))
              for z in project.zones]
     H2("Mapping zone extents")
     _table(doc, ["Zone", "Type", "Extent (m)", "Graded volume"], zrows, font=7)
@@ -492,6 +493,33 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                       "(A*/A only); FAIL = layout to be modified (add / re-aim / relocate detectors) and re-verified."
                       + (" OUT OF DATE = the zone, the detectors, the solids or the target size changed after this Detect3D result was "
                          "imported; it does not count until Detect3D is run again." if any(stale(project, x) for x in project.d3d_results) else ""))
+    gas_rows = [(z, hz, result(project, z, hz)) for z in project.zones for hz in ("gas", "toxic") if include_builtin_maps and ranks[z.id][hz].grade != "N/A"]
+    if gas_rows:
+        from . import wind as WD
+        H2("Basis of the number and the places of the gas detectors")
+        doc.add_paragraph("Each factor below enters the calculation. A welded pipe is no release source by itself; where the philosophy is release detection, the graded "
+                          "volume follows the flanged joints, valves, seals and other sources that were confirmed or drawn. The completeness of that list is for the engineer to confirm.")
+        for z, hz, cr in gas_rows:
+            _table(doc, [f"{z.name} - {HAZARD_EN[hz]}", "Value", "Reference"], [(f["en"], f["value_en"], f["ref"]) for f in WD.factors(project, z, hz)], widths=[4, 9, 4], font=7)
+        winds = [(z, hz, w) for z, hz, _cr in gas_rows if (w := WD.coverage(project, z, hz))]
+        if winds:
+            H2("Release sources in the wind (screening)")
+            s_ = WD.settings(project)
+            doc.add_paragraph("Every source is taken in 16 wind directions and in calm (ISA B.4.2, B.5.2; EGPC 8.2.3). In wind the design cloud stands half a cloud downwind of its source; in "
+                              "calm round it, or in front of an opening that has a direction. This is a geometric screening with the design cloud, not a dispersion calculation; "
+                              + ("the coverage in the wind has to reach the target as well. " if s_["use"] == "target" else "it decides between places and is no acceptance figure of its own. ")
+                              + (f"Wind data: {str((project.philosophy.wind or {}).get('ref') or '').strip() or 'entered by the engineer, source not stated'}." if s_["given"]
+                                 else "The wind direction is not known yet: all directions count alike."))
+            _table(doc, ["Zone", "Hazard", "Cases", "1ooN", "2ooN", "Weakest, wind from"],
+                   [(z.name, HAZARD_EN[hz], w["n"], _pct(w["one"]), _pct(w["two"]), ", ".join(f"{k} {v:.0%}" for k, v in sorted(w["by_wind"].items(), key=lambda q: q[1])[:3])) for z, hz, w in winds], font=7)
+            _table(doc, ["Zone", "Release source", "Seen by 1", f"Seen by {winds[0][2]['k']}"],
+                   [(z.name, k, _pct(w["by_source_one"][k]), _pct(v)) for z, hz, w in winds for k, v in w["by_source"].items()], font=7)
+        parts = [(z, hz, i, q) for z, hz, cr in gas_rows for i, q in enumerate(WD.sub_zones(project, z, hz, cr), 1)]
+        if len(parts) > 1:
+            H2("Sub-zones")
+            doc.add_paragraph("Sources whose graded volumes touch form one sub-zone (EGPC 8.2.2.1). The coverage of each is given, so that the average of the zone hides no gap.")
+            _table(doc, ["Zone", "Sub-zone", "Sources", "1ooN", "2ooN", "Target"],
+                   [(z.name, i, ", ".join(q["names"]), _pct(q["one"]), _pct(q["two"]), ranks[z.id][hz].target_text) for z, hz, i, q in parts], font=7)
     if not project.d3d_targets and project.leak_sources and any(d.kind == "flame" for d in project.detectors):
         from .coverage import leak_source_visibility
         vis = leak_source_visibility(project)

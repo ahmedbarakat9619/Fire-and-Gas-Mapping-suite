@@ -91,6 +91,29 @@ def recommend_method(project: Project) -> Decision:
     return Decision("Gas mapping method", choice, en, ar, "EGPC §8.2 / ISA Annex B & E")
 
 
+def recommend_gas_philosophy(project: Project) -> Decision:
+    """Which of the two philosophies of ISA 4.4 Table 2 / EGPC Table B2 suits the place."""
+    gas = [z for z in project.zones if z.covers("gas")]
+    shut = [z.name for z in gas if z.indoor or z.congestion == "high"]
+    if project.info.location == "offshore" or shut:
+        en, ar = (f"confined or congested: {', '.join(shut[:3])}", f"مكان مقفول أو مزدحم: {'، '.join(shut[:3])}") if shut else ("offshore facility", "منشأة بحرية")
+        return Decision("Flammable gas philosophy", "accumulation", f"Gas can collect here ({en}), so a cloud of the design size has to be noticed wherever it stands.",
+                        f"الغاز ممكن يتجمع هنا ({ar})، فالسحابة التصميمية لازم تتكشف في أي مكان تقف فيه.", "ISA 4.4 Table 2; EGPC Table B2")
+    return Decision("Flammable gas philosophy", "release", "Onshore, open to the air and not congested: gas does not collect, so detectors belong near the places it can come out of "
+                    "(flanges, valves, seals). Welded pipe is not such a place.",
+                    "منشأة برية مفتوحة ومش مزدحمة: الغاز مش بيتجمع، فمكان الكواشف جنب الأماكن اللي ممكن يخرج منها (فلانشات، محابس، موانع تسريب). الماسورة الملحومة مش منها.",
+                    "ISA 4.4 Table 2; EGPC Table B2")
+
+
+def settle_gas_philosophy(project: Project, congestion: str = "medium") -> bool:
+    """A new study from a drawing starts with the philosophy that suits the place; what an application or the engineer chose stays."""
+    if project.zones or project.d3d_settings.get("gas_basis_by"):
+        return False
+    project.philosophy.gas_philosophy = "accumulation" if congestion == "high" else recommend_gas_philosophy(project).choice
+    project.d3d_settings["gas_basis_by"] = "auto"
+    return True
+
+
 def used_method(project: Project) -> Decision:
     """What the engineer chose is what the study does; the advice of the program stays beside it."""
     d, use = recommend_method(project), project.philosophy.gas_method
@@ -245,6 +268,18 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
                             "release are excluded as null-zones.",
                             "الحجم المُصنّف هو صندوق المنطقة كاملاً (كتعريف Detect3D)، مع استبعاد الأجزاء التي لا يوجد بها "
                             "مصدر تسريب كـ Null-zones.", "EGPC 8.2.2.1", zn))
+    from .coverage import graded_buffer, release_wanted, source_basis
+    src = source_basis(project, zone, "gas") if zone.covers("gas") and zr["gas"].grade != "N/A" else []
+    if src:
+        names = ", ".join(q[0] for q in src[:12]) + (f" +{len(src) - 12}" if len(src) > 12 else "")
+        out.append(Decision("Graded volume for gas", f"{len(src)} release sources + {graded_buffer(project, zone):g} m",
+                            f"Release philosophy: the design cloud is looked for round the places gas can come out of ({names}), not along the welded pipe between them. "
+                            "Gas that the wind carries away from the sources is not part of this figure (ISA 4.4).",
+                            f"فلسفة كشف التسريب: السحابة بندوّر عليها حوالين الأماكن اللي الغاز ممكن يخرج منها ({names})، مش على طول الماسورة الملحومة. "
+                            "الغاز اللي الهوا بياخده بعيد عن المصادر مش داخل في الرقم ده (ISA 4.4).", "ISA 4.4 Table 2; EGPC Table B2, 8.2.2.1", zn))
+    elif release_wanted(project, zone, "gas") and zr["gas"].grade != "N/A" and zone.covers("gas"):
+        out.append(Decision("Graded volume for gas", "Volume round all equipment and pipes", "Release philosophy, but no release source is marked in this zone yet, so the whole volume is graded until there is one.",
+                            "فلسفة كشف التسريب، بس لسه مفيش مصدر تسريب متحدد في المنطقة دي، فالحجم كله بيتحسب لحد ما يتحدد.", "ISA 4.4", zn))
     for n in project.zone_null_zones(zone.id):
         en, ar = ZR.null_zone_text(project, n)
         out.append(Decision("Excluded volume (null-zone)", n.name, en, ar, "EGPC 8.2.2.1", zn))

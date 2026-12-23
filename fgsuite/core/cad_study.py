@@ -16,6 +16,7 @@ from . import fluids as F
 from . import zone_rules as ZR
 from .cad import CadSettings, get_index
 from .model import Equipment, NullZone, PipeRun, Zone
+from .design_basis import settle_gas_philosophy
 from .streams import empty_places
 
 SUSPECT_LAYERS = re.compile(r"FENCE|ROAD|WALL|BUILD|BLDG|SUPPORT|BOUNDARY|KERB|CURB|DRAIN_CH|DITCH|GRID|BORDER|FRAME",
@@ -401,6 +402,7 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
         boxes.append((e.x, e.y, e.x + e.length, e.y + e.width))
     res.equipment = sum(1 for e in project.equipment if e.notes.startswith("auto from CAD"))
     # zones: one set per group of equipment (units further than 10 m apart are different zones)
+    settle_gas_philosophy(project, proc.congestion)
     if proc.create_zones and boxes and (proc.replace_zones or not project.zones):
         if proc.replace_zones:
             project.zones.clear()
@@ -472,6 +474,7 @@ def zones_round(project, proc: ProcessData) -> list:
     boxes += _legs(runs)
     fp, buf, res, n = F.get(project, proc.fluid), project.philosophy.graded_buffer_m, AutoResult(), len(project.zones)
     toxic = bool(fp and fp.toxic or proc.h2s_ppm >= 100) and project.philosophy.toxic_gas is not False
+    settle_gas_philosophy(project, proc.congestion)
     k0 = len({(z.x0, z.y0, z.x1, z.y1) for z in project.zones})
     for k, (x0, y0, x1, y1) in enumerate(_clusters(boxes, 10.0), k0 + 1):
         mode = "zone" if _filled(boxes, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), buf) >= .5 else "equipment"
@@ -494,6 +497,8 @@ def _zones_around(project, proc, box, win, suffix, toxic, res, mode):
                     ceiling_z=6.0, occupancy=proc.occupancy, ignition=proc.ignition, congestion=proc.congestion,
                     hazards=hazard, graded_mode=mode)
     fz, gz = zone("Fire Zone", "fire"), zone("Gas Zone", "gas")
+    if project.philosophy.gas_philosophy == "release":
+        gz.graded_mode = "equipment"                  # graded round the sources, however full the place is
     for e in project.equipment:
         if e.notes.startswith("auto from CAD") and x0 <= e.x + e.length / 2 <= x1 and y0 <= e.y + e.width / 2 <= y1:
             e.zone_id = fz.id

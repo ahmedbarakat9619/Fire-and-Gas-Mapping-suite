@@ -14,6 +14,7 @@ to Detect3D, and so that the study can proceed in FEED before a 3D model exists.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -91,7 +92,8 @@ class TooBig(ValueError):
     """A zone nobody can calculate, mostly because millimetres were typed for metres."""
 
 
-def build_grid(project: Project, zone: Zone, res: float | None = None, solids: Solids | None = None) -> Grid:
+def build_grid(project: Project, zone: Zone, res: float | None = None, solids: Solids | None = None, hazard: str = "") -> Grid:
+    """``hazard``: what is mapped; it matters for a zone of all hazards, where gas may be graded round its release sources only."""
     res = res if res and res > 0 else project.grid_res_m if project.grid_res_m and project.grid_res_m > 0 else 1.0
     n = max((zone.x1 - zone.x0) / res, 1) * max((zone.y1 - zone.y0) / res, 1) * max((zone.ceiling_z - zone.floor_z) / res, 1)
     if n > MAX_POINTS:
@@ -106,12 +108,12 @@ def build_grid(project: Project, zone: Zone, res: float | None = None, solids: S
         zs = np.array([zone.floor_z + 0.5])
     Z, Y, X = np.meshgrid(zs, ys, xs, indexing="ij")
     pts = np.stack([X.ravel(), Y.ravel(), Z.ravel()], axis=1)
-    eqs = project.zone_equipment(zone.id)
+    eqs = project.zone_equipment(zone.id) or source_basis(project, zone, hazard)
     if zone.graded_mode == "zone":  # Detect3D-style: the whole zone box is graded
         graded = np.ones(len(pts), bool)
     elif eqs:
         g = np.zeros((len(zs), len(ys), len(xs)), bool)
-        for b in _reach(project, zone):               # the points are a raster (z, y, x): a box is a slice of it
+        for b in _reach(project, zone, hazard):       # the points are a raster (z, y, x): a box is a slice of it
             g[tuple(slice(np.searchsorted(a, b[k] - 1e-9), np.searchsorted(a, b[k + 3] + 1e-9, "right")) for k, a in ((2, zs), (1, ys), (0, xs)))] = True
         graded = g.ravel()
         if not graded.any():                          # the equipment stands wholly above or below: the zone itself is the volume
@@ -131,19 +133,67 @@ def graded_buffer(project: Project, zone: Zone) -> float:
     return project.philosophy.graded_buffer_m if zone.buffer_m is None else max(float(zone.buffer_m), 0.0)
 
 
-def item_boxes(project: Project, zone: Zone) -> list:
-    """The box of each item of a zone; the pipes leg by leg, not the rectangle round all of them."""
+WELDED = "Single welded pipe segment"
+
+
+def release_wanted(project: Project, zone: Zone, hazard: str = "") -> bool:
+    """The release philosophy counts for flammable gas in this zone (ISA 4.4 Table 2, EGPC Table B2). In a closed room gas collects
+    wherever it comes from, and a zone set to "whole zone" is graded whole."""
+    return (hazard or zone.hazards) == "gas" and project.philosophy.gas_philosophy == "release" and not zone.indoor and zone.graded_mode != "zone"
+
+
+def release_points(project: Project, zone: Zone) -> list:
+    """[(name, kind, box)] of the places of a zone where gas can come out: the confirmed leak sources, the flanged joints and valves of
+    the model that nobody has decided on, and equipment (pumps, vessels ...: their seals and nozzles). A welded pipe is none."""
     from .streams import pipe_boxes
+    out = [(s.tag or s.kind, "leak", (s.x, s.y, s.z, s.x, s.y, s.z)) for s in project.zone_leak_sources(zone.id)]
+    known = project.leak_sources                      # also the refused and the open ones: the engineer has them in hand
+    for f in project.fittings:
+        a = (f.asset or {}).get("params") or {}
+        if not f.include or not (f.kind == "flange" or a.get("ends") == "flanged") or not (zone.x0 <= f.x <= zone.x1 and zone.y0 <= f.y <= zone.y1):
+            continue
+        r = max(f.lx, f.ly) / 2 + .5
+        if not any(math.hypot(s.x - f.x, s.y - f.y) <= r for s in known):
+            out.append((f.name, "flange", (f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2, f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)))
+    for e in project.zone_equipment(zone.id):
+        b = (e.x, e.y, e.elevation, e.x + e.length, e.y + e.width, e.elevation + e.height)
+        if pipe_boxes(project, e, zone) is not None or e.eq_type == WELDED and any(b[0] - .2 <= s.x <= b[3] + .2 and b[1] - .2 <= s.y <= b[4] + .2 for s in known):
+            continue
+        out.append((e.tag, "item", b))
+    out = [(re.sub(r" \((valve|pipe|flange)\)$", "", n.replace("[drw] ", "")), k, b) for n, k, b in out]
+    return [q for q in out if q[2][5] >= zone.floor_z - graded_buffer(project, zone) and q[2][2] <= zone.ceiling_z + graded_buffer(project, zone)]
+
+
+def source_basis(project: Project, zone: Zone, hazard: str = "") -> list:
+    """The release points that define the graded volume, [] where the volume round all equipment and pipes is graded. Without a single
+    known source nothing can be placed near one, so then it is the volume as well."""
+    return release_points(project, zone) if release_wanted(project, zone, hazard) else []
+
+
+def graded_words(project: Project, zone: Zone, hazard: str = "") -> str:
+    if zone.graded_mode == "zone":
+        return "Whole zone box"
+    n = len(source_basis(project, zone, hazard))
+    return f"{n} release sources + {graded_buffer(project, zone):g} m (release philosophy)" if n else f"Equipment + {graded_buffer(project, zone):g} m"
+
+
+def item_boxes(project: Project, zone: Zone, hazard: str = "") -> list:
+    """The box of each item of a zone; the pipes leg by leg, not the rectangle round all of them. Gas under the release philosophy:
+    the boxes of the release sources."""
+    from .streams import pipe_boxes
+    src = source_basis(project, zone, hazard)
+    if src:
+        return [q[2] for q in src]
     out = []
     for e in project.zone_equipment(zone.id):
         out += pipe_boxes(project, e, zone) or [(e.x, e.y, e.elevation, e.x + e.length, e.y + e.width, e.elevation + e.height)]
     return out
 
 
-def _reach(project: Project, zone: Zone) -> list:
+def _reach(project: Project, zone: Zone, hazard: str = "") -> list:
     """The boxes of the items with the graded distance round them."""
     buf = graded_buffer(project, zone)
-    return [(*(v - buf for v in b[:3]), *(v + buf for v in b[3:])) for b in item_boxes(project, zone)]
+    return [(*(v - buf for v in b[:3]), *(v + buf for v in b[3:])) for b in item_boxes(project, zone, hazard)]
 
 
 def equipment_boxes(project: Project, zone: Zone) -> list:
@@ -599,7 +649,7 @@ def leak_source_visibility(project: Project) -> list[tuple]:
 def compute(project: Project, zone: Zone, hazard: str, res: float | None = None,
             grid: Grid | None = None) -> CoverageResult:
     solids = project_solids(project)
-    grid = grid or build_grid(project, zone, res, solids)
+    grid = grid or build_grid(project, zone, res, solids, hazard)
     counts = np.zeros(len(grid.pts), np.int16)
     per = {}
     g, basis = grid.graded, zone_basis(project, zone)
@@ -628,7 +678,7 @@ def signature(project: Project) -> str:
     d = project.to_dict()
     keep = {k: d[k] for k in ("zones", "equipment", "detectors", "obstacles", "null_zones", "pipe_runs", "fittings", "fluids", "philosophy",
                               "library", "grid_res_m")}
-    keep["leaks"] = [[s.x, s.y, s.z, s.confirmed] for s in project.leak_sources]
+    keep["leaks"] = [[s.x, s.y, s.z, s.confirmed, s.zone_id, s.aim, s.rate] for s in project.leak_sources]
     keep["d"] = {k: project.d3d_settings.get(k) for k in ("ignition_for_gas", "cloud_conc_lel")} | {"ambient": project.info.ambient_c}
     return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()
 

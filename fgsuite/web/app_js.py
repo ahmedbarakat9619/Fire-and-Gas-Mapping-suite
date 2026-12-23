@@ -1,4 +1,5 @@
 # JavaScript of the unified app (core + components + workspaces). Assembled into app_page.APP_PAGE.
+from .app_3d import VIEW3D_JS
 from .app_flow import FLOW_JS
 from .app_layout import LAYOUT_JS
 from .app_study import STUDY_JS
@@ -105,7 +106,7 @@ function commands(){ const c=WSDEF.map(w=>[L('Go to: ','اذهب إلى: ')+L(w.
    [L('Export Detect3D hand-over (xlsx)','تصدير ملف Detect3D'),()=>d3dExport('handover'),''],[L('Import Detect3D results','استيراد نتائج Detect3D'),()=>{go('d3d');d3dScan()},''],
    [L('Word report','تقرير Word'),()=>{go('report');reportWord()},''],[L('Toggle dark / light theme','تبديل المظهر'),toggleTheme,''],[L('العربية / English','العربية / English'),toggleLang,''],[L('Undo','تراجع'),undo,'Ctrl+Z'],[L('Redo','إعادة'),redo,'Ctrl+Y'],
    ...[[L('Gas set points','نقاط الضبط للغاز'),'project','setpoints','alarm action LEL انذار اجراء'],[L('Voting and philosophy','التصويت وفلسفة الكشف'),'project','philosophy','voting 1ooN 2ooN'],[L('Flame detector: model and range','كاشف اللهب: الموديل والمدى'),'project','range','sensitivity حساسية honeywell'],[L('Input documents','المستندات'),'project','inputs','المدخلات documents'],[L('ISA-TR84.00.07 check','مراجعة ISA-TR84.00.07'),'just','isa','compliance مطابقة'],[L('Assumptions','الافتراضات'),'just','assumptions','افتراض assumption'],[L('Engineering decisions','القرارات الهندسية'),'just','decisions','قرار justification مبررات'],[L('Risk reduction and scenarios','تقليل الخطورة والسيناريوهات'),'eff','scen','سيناريو scenario effectiveness فعاليه RRF SIL']].map(([t,ws,at,w])=>[t,()=>jump(ws,at),'',w]),
-   [L('Excluded zone (null zone)','منطقة مستثناة (Null zone)'),()=>{go('layout');WSX.layout.setTool('null')},'','dead ميته'],[L('Place a detector by hand','ضع كاشف بإيدك'),()=>{go('layout');WSX.layout.setTool('place')},'','add detector اضف كواشف'],[L('Register of detectors and leak sources (xlsx)','سجل الكواشف ومصادر التسريب (xlsx)'),()=>{go('report');reportReg()},'','list table جدول'],[L('Detector layout drawing (DXF)','لوحة توزيع الكواشف (DXF)'),()=>{go('report');reportDwg()},'','dwg رسمه'],[L('Company report template','قالب تقرير الشركة'),()=>{go('report');tplPick()},'','word template docx'],[L('Detector models and fluids of your own','موديلات ومواد من عندك'),()=>jump('project','own'),'','library مكتبه'] ])}
+   [L('Excluded zone (null zone)','منطقة مستثناة (Null zone)'),()=>{go('layout');WSX.layout.setTool('null')},'','dead ميته'],[L('Place a detector by hand','ضع كاشف بإيدك'),()=>{go('layout');WSX.layout.setTool('place')},'','add detector اضف كواشف'],[L('Register of detectors and leak sources (xlsx)','سجل الكواشف ومصادر التسريب (xlsx)'),()=>{go('report');reportReg()},'','list table جدول'],[L('Detector layout drawing (DXF)','لوحة توزيع الكواشف (DXF)'),()=>{go('report');reportDwg()},'','dwg رسمه'],[L('3D layout drawing (DXF)','رسمة التوزيع 3D (DXF)'),()=>{go('report');report3d()},'','dwg 3d رسمه سبورت fov'],[L('Company report template','قالب تقرير الشركة'),()=>{go('report');tplPick()},'','word template docx'],[L('Detector models and fluids of your own','موديلات ومواد من عندك'),()=>jump('project','own'),'','library مكتبه'] ])}
 // Arabic letters that people type in more than one way
 const norm=s=>String(s).toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي');
 function palette(){ const v=$('veil'); v.innerHTML=`<div id="pal"><input id="palq" placeholder="${L('Type a command or a workspace…','اكتب أمر أو اسم مساحة عمل…')}"><div class="items" id="palit"></div></div>`; v.classList.add('on');
@@ -197,4 +198,4 @@ function bindForm(host,obj,onch){ host.addEventListener('change',e=>{ const k=e.
   obj[k]=t.type==='checkbox'?t.checked:t.type==='number'?(t.value===''?null:+t.value):t.value; commit({render:false}); onch&&onch(k)})}
 """
 
-APP_JS = CORE_JS + WS_JS.replace("/*FLOW*/", FLOW_JS).replace("/*LAYOUT*/", LAYOUT_JS).replace("/*STUDY*/", STUDY_JS)
+APP_JS = CORE_JS + WS_JS.replace("/*FLOW*/", FLOW_JS).replace("/*LAYOUT*/", VIEW3D_JS + LAYOUT_JS).replace("/*STUDY*/", STUDY_JS)

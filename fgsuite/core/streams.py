@@ -245,12 +245,13 @@ def pipe_boxes(p: Project, e: Equipment, z) -> list | None:
 
 EMPTY = "nze-"                            # ids of the null zones made here
 WHY = "No equipment, pipe or leak source within {:g} m: no credible release or fire there"
+WHY_SOURCES = "No release source (flange, valve, equipment) within {:g} m; the pipe there is welded: release philosophy"
 
 
 def empty_places(p: Project) -> bool:
     """Null zones over the empty places of the zones that ask for it (``Zone.cut_empty``). They follow the size of the zone and what
     stands in it; once the engineer changes or deletes one, all of that zone stay as they are. True when something changed."""
-    from .coverage import empty_boxes, graded_buffer
+    from .coverage import empty_boxes, graded_buffer, source_basis
     known, ch = dict(p.d3d_settings.get("empty") or {}), False
     say = lambda n: [n.id, n.x0, n.y0, n.z0, n.x1, n.y1, n.z1, n.reason]  # noqa: E731
     for z in p.zones:
@@ -262,7 +263,7 @@ def empty_places(p: Project) -> bool:
             z.cut_empty, ch = False, True
             known.pop(z.id)
             continue
-        why = WHY.format(graded_buffer(p, z))
+        why = (WHY_SOURCES if source_basis(p, z) else WHY).format(graded_buffer(p, z))
         want = [(*b[:2], z.floor_z, *b[2:], z.ceiling_z) for b in empty_boxes(p, z)]
         if had is None or [q[1:7] for q in had] != [list(b) for b in want]:
             gone, no = {n.id for n in here}, 0

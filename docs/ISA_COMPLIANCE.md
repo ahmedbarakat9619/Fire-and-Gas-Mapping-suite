@@ -28,14 +28,14 @@ The requirements are paraphrased in the words of this project; the text of the d
 | B.3.1 | 1ooN and 2ooN count. | One cloud concentration and one set point (alarm or action) per calculation |
 | B.3.2 | The beam may be weakened or blocked by weather or steel. | Blocked beams are found; loss of signal in fog or dust is a written answer, not a calculation |
 | B.4 | Scenario coverage: frequency-weighted share of modelled releases that are detected. | The share is calculated and judged; which plume is detected is entered from the CFD study |
-| B.4.1 | Fire scenarios: heat or flame geometry against the detectors. | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
-| B.4.2 | Gas scenarios with leak size, direction and wind. | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
-| B.5.1-9 | Drainage and spill area taken into account. | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
-| B.5.1-13 | Prevailing wind and calm conditions considered for the first layout. | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
+| B.4.1 | Fire scenarios: heat or flame geometry against the detectors. | Left to the engineer (fire geometry, spill area, poisons) |
+| B.4.2 | Gas scenarios with leak size, direction and wind. | `core/wind.py`: every source in 16 winds and in calm, with the direction of the opening; the cloud keeps the design size, leak size and dilution are not modelled |
+| B.5.1-9 | Drainage and spill area taken into account. | Left to the engineer (fire geometry, spill area, poisons) |
+| B.5.1-13 | Prevailing wind and calm conditions considered for the first layout. | Left to the engineer (fire geometry, spill area, poisons) |
 | B.5.1-16 | Off-axis performance from the vendor. | Linear drop of the range to the edge of the cone; the polar diagram of the vendor is in Detect3D |
 | B.5.2-9 | Ventilation: gas detection in ducts and rooms, fans that must start on demand. | ISA check "intake": asked for in every indoor zone; smoke detectors are placed by rule and are not mapped |
 | B.5.2-14 | Toxic: detection at entry and exit points. | `coverage.perimeter_cover`: share of the edge of a toxic zone that is watched at breathing height; which sides, entrances and ways out matter is for the engineer to name |
-| B.5.2-16 | Poisons, dirt and humidity by technology. | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
+| B.5.2-16 | Poisons, dirt and humidity by technology. | Left to the engineer (fire geometry, spill area, poisons) |
 | C | Reasons why an action can fail to mitigate: late, too large, wrong place, damaged. | Asked for as basis and confirmation of the value, not reason by reason |
 | C Fig C.1 | A larger tree with several outcomes may be used. | One tree with four ends |
 
@@ -65,7 +65,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | 4.3 | Optical detectors may lose performance in a large smoky fire. | outside | core/coverage.py |
 | 4.3 | The philosophy states whether one or several detectors must see the hazard. | met | core/report.py:build_report; app_study.py |
 | 4.4 | A cloud of about 5 m in a congested area is the usual dangerous accumulation. | met | core/refdata.py:GAS_CLOUD_BY_CONGESTION |
-| 4.4 Table 2 | Gas philosophies: release detection or accumulation detection. | met | `coverage.leak_gas_reach`: the design cloud at every confirmed leak has to be noticed |
+| 4.4 Table 2 | Gas philosophies: release detection or accumulation detection. | met | `coverage.source_basis`: under release detection the graded volume is that round the sources, under accumulation that round everything; `design_basis.recommend_gas_philosophy` |
 | 4.4 Table 2 | Release philosophy puts detectors close to the sources. | met | `coverage.leak_gas_reach`: the design cloud at every confirmed leak has to be noticed |
 | 4.4 | Where gas can migrate out of the monitored area, detection inside is supplemented at the perimeter or along the egress path. | partly | `coverage.perimeter_cover`: share of the edge of a toxic zone that is watched at breathing height; which sides, entrances and ways out matter is for the engineer to name |
 | 4.4 | Accumulation philosophy looks for the volume that can explode, anywhere in the area. | met | core/coverage.py:compute |
@@ -189,12 +189,13 @@ The requirements are paraphrased in the words of this project; the text of the d
 | B.3.2 | Gas results at a chosen height. | met | app_layout.py; report.py 463 |
 | B.3.2 | Table with fractions for no, one and two or more gas detectors. | met | core/report.py:build_report |
 | B.4 | Scenario coverage: frequency-weighted share of modelled releases that are detected. | partly | The share is calculated and judged; which plume is detected is entered from the CFD study |
-| B.4.1 | Fire scenarios: heat or flame geometry against the detectors. | partly | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
-| B.4.2 | Gas scenarios with leak size, direction and wind. | partly | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
+| B.4.1 | Fire scenarios: heat or flame geometry against the detectors. | partly | Left to the engineer (fire geometry, spill area, poisons) |
+| B.4.2 | Gas scenarios with leak size, direction and wind. | partly | `core/wind.py`: every source in 16 winds and in calm, with the direction of the opening; the cloud keeps the design size, leak size and dilution are not modelled |
+| B.5.2-9 | Outdoors the first layout follows the prevailing wind and still works in low wind. | met | `core/wind.py`, optimiser and ISA check "wind"; the wind data are for the engineer to enter |
 | B.5 | The mapping accounts for local conditions when detectors are placed. | met | core/placement.py; zone_rules.py |
 | B.5.1-7 | Boundaries of the area are set by hazard and by common action. | met | zones; zone_rules.py |
-| B.5.1-9 | Drainage and spill area taken into account. | partly | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
-| B.5.1-13 | Prevailing wind and calm conditions considered for the first layout. | partly | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
+| B.5.1-9 | Drainage and spill area taken into account. | partly | Left to the engineer (fire geometry, spill area, poisons) |
+| B.5.1-13 | Prevailing wind and calm conditions considered for the first layout. | partly | Left to the engineer (fire geometry, spill area, poisons) |
 | B.5.1-14 | Technology fits the fuel and the background. | met | placement.py:unsuitable |
 | B.5.1-16 | Off-axis performance from the vendor. | partly | Linear drop of the range to the edge of the cone; the polar diagram of the vendor is in Detect3D |
 | B.5.1-17 | Performance under non-ideal conditions. | met | `Zone.optical` with its reason; ISA check "optical" |
@@ -209,7 +210,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | B.5.2-12 | Mounting height by gas density, cold vapour included. | met | zone_rules.py; placement.py |
 | B.5.2-14 | Toxic: detection at entry and exit points. | partly | `coverage.perimeter_cover`: share of the edge of a toxic zone that is watched at breathing height; which sides, entrances and ways out matter is for the engineer to name |
 | B.5.2-15 | Set points chosen with the detector and the purpose. | met | `coverage.set_point`: the own set point of a flammable gas detector, with its unit, decides what it sees; a toxic one set higher than the study is an open point |
-| B.5.2-16 | Poisons, dirt and humidity by technology. | partly | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
+| B.5.2-16 | Poisons, dirt and humidity by technology. | partly | Left to the engineer (fire geometry, spill area, poisons) |
 | C | Reasons why an action can fail to mitigate: late, too large, wrong place, damaged. | partly | Asked for as basis and confirmation of the value, not reason by reason |
 | C cat. 1 | Direct process actions (isolation, blowdown): value above 0 and below 1.0, judged by how well the action limits the harm. | met | 100 % only for suppression designed for the fire; otherwise no verdict |
 | C cat. 2 | Non-process actions (deluge, suppression) may be 1.0 only when the hazard is within the design basis and the system is verified for it, with enough medium and energy. | met | 100 % only for suppression designed for the fire; otherwise no verdict |

@@ -53,8 +53,10 @@ A = {}
 
 
 def _app(key, group, icon, en, ar, sub_en, sub_ar, size, fluid, barg, temp, eq, notes=(), indoor=False, occ="moderate", ign="average",
-         cong="medium", tox=None, manned="manned", loc="onshore", action="auto_action", fire="incipient", gas="accumulation",
+         cong="medium", tox=None, manned="manned", loc="onshore", action="auto_action", fire="incipient", gas="",
          method="volumetric", hazards=("fire", "gas"), actions=None, extra=()):
+    # ISA 4.4 Table 2: near the sources on an open onshore plant; anywhere where gas collects (closed, congested, offshore) or arrives
+    gas = gas or ("accumulation" if indoor or cong == "high" or loc == "offshore" or key in ("air_intake",) else "release")
     A[key] = dict(key=key, group=group, icon=icon, en=en, ar=ar, sub_en=sub_en, sub_ar=sub_ar, size=size, fluid=fluid, barg=barg,
                   temp=temp, eq=eq, notes=list(notes), indoor=indoor, occ=occ, ign=ign, cong=cong, tox=tox, manned=manned, loc=loc,
                   action=action, fire=fire, gas=gas, method=method, hazards=list(hazards), actions=actions or {}, extra=list(extra))
@@ -209,6 +211,7 @@ def build(key: str, o: dict | None = None) -> Project:
     i.manned = o.get("manned", a["manned"])
     ph = p.philosophy
     ph.fire_philosophy, ph.gas_philosophy, ph.gas_method = a["fire"], a["gas"], a["method"]
+    p.d3d_settings["gas_basis_by"] = "application"
     ph.action_mode = o.get("action_mode", a["action"])
     ph.fire_actions, ph.gas_actions = a["actions"].get("fire", ph.fire_actions), a["actions"].get("gas", ph.gas_actions)
     if ph.action_mode == "alarm_only" and "fire" not in a["actions"]:

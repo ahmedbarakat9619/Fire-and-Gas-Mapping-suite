@@ -19,6 +19,7 @@ from dataclasses import asdict, replace
 import numpy as np
 
 from ..core import refdata as R
+from ..core.wind import DIRS as WIND_DIRS
 from ..core.isa_check import confirm_scenarios, scenario_state, scenarios_of, stamp_scenarios
 from ..core.model import (Detector, Fitting, LeakSource, Obstacle, PipeRun, Project, UserDecision)
 from . import native
@@ -82,8 +83,9 @@ class Study:
 
     # ------------------------------------------------------------------ derived data
     def derived(self) -> dict:
-        from ..core.design_basis import all_decisions, recommend_method, zone_basis
+        from ..core.design_basis import all_decisions, recommend_gas_philosophy, recommend_method, zone_basis
         from ..core.ranking import determine_phase, rank_equipment, rank_zone
+        from ..core import coverage as COV
         from ..core import zone_rules as ZR
         p = self.p
         ign = p.d3d_settings.get("ignition_for_gas", True)
@@ -95,7 +97,9 @@ class Study:
                              for hz, r in zr.items()}
             b = zone_basis(p, z)
             basis[z.id] = {"fire_rho_kw": b.fire_rho_kw, "gas_cloud_m": b.gas_cloud_m, "toxic_cloud_m": b.toxic_cloud_m,
-                           "fire_range_factor": _r(b.fire_range_factor, 3), "fire_range_free": _r(b.fire_range_free, 3)}
+                           "fire_range_factor": _r(b.fire_range_factor, 3), "fire_range_free": _r(b.fire_range_free, 3),
+                           "gas_sources": [q[0] for q in COV.source_basis(p, z, "gas")] if z.covers("gas") else [],
+                           "gas_release": z.covers("gas") and COV.release_wanted(p, z, "gas")}
             try:
                 vr = ZR.fire_vertical(p, z) if z.hazards == "fire" else ZR.gas_vertical(p, z)
                 vert[z.id] = {"z0": vr.z0, "z1": vr.z1, "basis": vr.basis, "why_en": vr.why_en, "why_ar": vr.why_ar, "hall": ZR.high_hall(p, z) if z.hazards == "gas" else None}
@@ -141,7 +145,7 @@ class Study:
                         for hz in HAZ if z.covers(hz)} for z in p.zones}
         cov = self.known_coverage()
         return {"governs": {k: v for k, v in WF.governing(p, None).items()}, "gas_alt": {z.id: rank_zone(p, z, not ign)["gas"].grade for z in p.zones if z.covers("gas")}, "place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "d3d_stale": [i for i, x in enumerate(p.d3d_results) if stale(p, x)], "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
-                "drawing": link, "method": method, "isa": isa, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
+                "drawing": link, "method": method, "gas_rec": asdict(recommend_gas_philosophy(p)), "isa": isa, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
 
     def readiness(self, ranking) -> list:
         from ..core.integrity import results_for
@@ -216,7 +220,7 @@ class Study:
                 "phase_ar": R.PHASE_AR, "grade_ar": R.GRADE_AR,
                 "flame_lib": R.FLAME_DETECTOR_LIBRARY, "default_flame": R.DEFAULT_FLAME, "user_flame": self.own_default().get("name", ""), "gas_lib": R.GAS_DETECTOR_LIBRARY,
                 "det_kinds": R.DETECTOR_KINDS, "det_kinds_ar": R.DETECTOR_KIND_AR,
-                "required_inputs": R.REQUIRED_INPUTS, "fluids": FL.names(self.p),
+                "required_inputs": R.REQUIRED_INPUTS, "wind_dirs": list(WIND_DIRS), "fluids": FL.names(self.p),
                 "escape": {k: v[1] for k, v in R.ESCAPE.items()}, "escape_ar": R.ESCAPE_AR, "min_setpoint": R.MIN_SETPOINT_BY_GAS, "egpc": R.EGPC, "isa": R.ISA,
                 "native_dialogs": native.available(), "folder_dialog": native.has_folders()}
 
@@ -300,7 +304,7 @@ class Study:
             if goal:
                 r = {**r, "target": goal, "min_acc": min(r["min_acc"], goal)}
             if g and g["verdict"] == "FAIL" and r["achieved"] is not None and not goal:      # Detect3D sees less than the suite: aim higher by that difference
-                t = round(min(max(r["target"], r["achieved"] + r["target"] - g["achieved"]), .98), 3)
+                t = round(min(max(r["target"], r["achieved"] + r["target"] - g["achieved"]), .98 if r["achieved"] < .97 else 1.0), 3)      # above that the last points have to come from somewhere too
                 todo.append({**r, "target": t, "min_acc": t})
             elif fresh or goal or d.get("exact") or r["verdict"] != "PASS":
                 todo.append(r)
@@ -374,7 +378,7 @@ class Study:
                          "history": [[k, _r(c)] for k, c in hist], "ids": [x.id for x in got], "type": best["type"],
                          "alts": [{**{k: v for k, v in a.items() if k not in ("got", "hist")}, "new": [asdict(x) for x in a["got"]],
                                    "history": [[k, _r(c)] for k, c in a["hist"]]} for a in alts] if len(alts) > 1 else [],
-                         "one": self._alarm_only_count(w, z, hz, r["target"], got) if need == 2 and len(got) >= 8 and not d.get("exact") else None})
+                         "one": self._alarm_only_count(w, z, hz, r["target"], got) if need == 2 and len(got) >= (5 if hz == "gas" else 8) and not d.get("exact") else None})
         self.progress["auto_layout"] = 100
         idle = self._idle_existing(w) if any(x.existing for x in w.detectors) else []
         return {"idle": idle, "new": [asdict(x) for x in new], "changes": list(changes.values()), "rows": rows, "removed": gone}
@@ -389,7 +393,7 @@ class Study:
         from ..core.optimizer import GROUND_M, carrier, ground_cover
         out = {"high": [[x.tag, _r(x.z, 1), carrier(w, z, x)] for x in got if x.z > mount + 3], "ground": None}
         if z.ceiling_z - z.floor_z > 3 * GROUND_M:
-            g = build_grid(w, z, None)
+            g = build_grid(w, z, None, hazard="fire")
             pts, solids = g.pts[g.graded], project_solids(w)
             if len(pts):
                 v = ground_cover(np.sum([detector_mask(w, z, x, "fire", pts, solids) for x in zone_detectors_for(w, z, "fire")], axis=0, dtype=int), pts, z, need)
@@ -402,7 +406,7 @@ class Study:
 
         from ..core.coverage import build_grid, detector_mask, zone_detectors_for
         from ..core.occlusion import project_solids
-        g = build_grid(w, z, None)
+        g = build_grid(w, z, None, hazard=hz)
         pts, solids = g.pts[g.graded], project_solids(w)
         if not len(pts):
             return []
@@ -431,7 +435,7 @@ class Study:
             for hz, r in rank_zone(w, z).items():
                 mine = [x for x in w.detectors if x.existing and x.kind in fam[hz]] if r.grade != "N/A" else []
                 if mine:
-                    g = build_grid(w, z, None)
+                    g = build_grid(w, z, None, hazard=hz)
                     pts = g.pts[g.graded]
                     for x in mine if len(pts) else ():
                         best[x.tag] = max(best.get(x.tag, 0.0), float(detector_mask(w, z, x, hz, pts, solids).mean()))
@@ -496,7 +500,13 @@ class Study:
         vd = verdict(val, r.target, r.min_acceptable, r.strict) if val is not None else "-"
         c1, c2 = q["cov1"], q["cov2"]
         gp = PL.gap(SimpleNamespace(grid=SimpleNamespace(graded=q["graded"], pts=g.pts), counts=q["counts"]), q["k"]) if n else None
-        return {"zone": zid, "hazard": hz, "xs": [_r(v, 3) for v in g.xs], "ys": [_r(v, 3) for v in g.ys],
+        wind, parts, why = None, [], []
+        if hz != "fire":
+            from ..core import wind as WD
+            wind = WD.coverage(p, z, hz, q["votes"])
+            parts = WD.sub_zones(p, z, hz, SimpleNamespace(grid=SimpleNamespace(graded=q["graded"], pts=g.pts), counts=q["counts"]))
+            why = WD.factors(p, z, hz) if detectors is None and nulls is None else None      # while something is dragged the page keeps the last list
+        return {"wind": wind, "parts": parts, "why": why, "zone": zid, "hazard": hz, "xs": [_r(v, 3) for v in g.xs], "ys": [_r(v, 3) for v in g.ys],
                 "zs": [_r(v, 3) for v in g.zs], "nx": nx, "ny": ny, "cells": q["cells"], "level": level,
                 "cov_1oon": _r(c1), "cov_2oon": _r(c2), "f0": _r(1 - c1 if n else 0), "achieved": _r(val),
                 "verdict": vd, "n_points": n, "excluded": _r(1 - n / max(q["all"], 1)), "per_detector": {k: _r(v) for k, v in q["per"].items()},
@@ -1235,6 +1245,10 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                             for h in ("gas", "toxic") for ss in [scenarios_of(p, z, h)] if ss}
             return {"cases": out, "scenarios": sc}
         # ---------------------------------------------------------------- Detect3D
+        if path == "/study/scene3d":           # the plant, the detectors on their supports and what they cover, for the 3D view
+            from ..core import detector3d as T3
+            from ..core.live import _make
+            return T3.scene(p, None if d.get("detectors") is None else [_make(Detector, q) for q in d["detectors"]], str(d.get("have") or ""), d.get("known") or {}, d.get("plant", True))
         if path == "/study/d3d/export":
             what = d.get("what", "handover")
             nm = _safe(p.info.doc_no or p.info.name)
@@ -1250,6 +1264,10 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                 from ..core import cad_export as CX
                 f = st.out_path(nm + "_FG_layout.dxf")
                 CX.export_sheets(p, f)
+            elif what == "model3d":
+                from ..core import cad_export3d as C3
+                f = st.out_path(nm + "_FG_3D_layout.dxf")
+                C3.export_3d(p, f, fov=d.get("fov", True), gas=d.get("gas", True))
             else:
                 raise ValueError("unknown export")
             if d.get("open"):
