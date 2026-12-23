@@ -286,7 +286,7 @@ class Study:
             for ty in tries:
                 got, hist = optimise(w, z, hz, tmpl, r["target"], need, int(d.get("n") or 60), pitch, beams={"point": False, "beam": "only", "both": True}[ty],
                                      quality=quality, leaks=bool(d.get("leaks")), price=float(d["price"]) if d.get("price") else None, exact=bool(d.get("exact")),
-                                     levels=not (d.get("height") and hz == "fire"))
+                                     levels=False if d.get("height") and hz == "fire" else "mast" if d.get("masts") else True)
                 nb = sum(x.kind == "opgd" for x in got)
                 from ..core.optimizer import beam_cost
                 pr = float(d["price"]) if d.get("price") else beam_cost(w, z, tmpl.z)
@@ -304,8 +304,8 @@ class Study:
             if stop == "cap" and len(hist) > 3:           # at the rate of the last ones, at least so many more
                 k = max(len(hist) // 3, 1)
                 more = int((r["target"] - after) / max((hist[-1][1] - hist[-1 - k][1]) / (hist[-1][0] - hist[-1 - k][0] or 1), 1e-4)) + 1
-            rows.append({"stop": stop, "more": min(more, 999), "bands": self._open_bands(w, z, hz, need) if stop else [],
-                         "high": sum(x.z > tmpl.z + 3 for x in got) if hz == "fire" else 0,
+            rows.append({"stop": stop, "masts": bool(d.get("masts")), "more": min(more, 999), "bands": self._open_bands(w, z, hz, need) if stop else [],
+                         **(self._levels_note(w, z, need, got, tmpl.z, r["target"]) if hz == "fire" and got else {}),
                          "zone": z.id, "hazard": hz, "added": len(got), "changed": len(ch), "before": _r(before if ch else start) if not fresh else r["achieved"], "start": _r(start),
                          "after": _r(hist[-1][1]) if hist else None, "target": r["target"], "min_acc": r["min_acc"],
                          "history": [[k, _r(c)] for k, c in hist], "ids": [x.id for x in got], "type": best["type"],
@@ -315,6 +315,23 @@ class Study:
         self.progress["auto_layout"] = 100
         idle = self._idle_existing(w) if any(x.existing for x in w.detectors) else []
         return {"idle": idle, "new": [asdict(x) for x in new], "changes": list(changes.values()), "rows": rows, "removed": gone}
+
+    def _levels_note(self, w, z, need, got, mount, target) -> dict:
+        """What the engineer has to know about flame detectors in a tall zone: "high" = [tag, height, what carries it (or "")] of those far
+        above the usual height, "ground" = share seen of the first metres when that is less than the target."""
+        import numpy as np
+
+        from ..core.coverage import build_grid, detector_mask, zone_detectors_for
+        from ..core.occlusion import project_solids
+        from ..core.optimizer import GROUND_M, carrier, ground_cover
+        out = {"high": [[x.tag, _r(x.z, 1), carrier(w, z, x)] for x in got if x.z > mount + 3], "ground": None}
+        if z.ceiling_z - z.floor_z > 3 * GROUND_M:
+            g = build_grid(w, z, None)
+            pts, solids = g.pts[g.graded], project_solids(w)
+            if len(pts):
+                v = ground_cover(np.sum([detector_mask(w, z, x, "fire", pts, solids) for x in zone_detectors_for(w, z, "fire")], axis=0, dtype=int), pts, z, need)
+                out["ground"] = _r(v) if v < target - .005 else None
+        return out
 
     def _open_bands(self, w, z, hz, k) -> list:
         """[[from, to, share seen]] of the heights of a zone where less than half of the volume is seen, in metres."""
@@ -450,6 +467,7 @@ class Study:
         deleted in the study stays deleted."""
         from ..core import cad_convert as K
         from ..core import streams as ST
+        from ..core.workflow import READ_WITH
         if sess is None:
             raise ValueError("Open a drawing in the Drawing workspace first.")
         p = self.p
@@ -555,6 +573,8 @@ class Study:
         if sess.settings:
             p.cad = {**dict(sess.settings), "linked": True}
             p.info.inputs_available.setdefault("plot", True)      # the drawing itself: the engineer can untick it
+        if not auto or not last.get("eq_vals"):            # everything was read now; an automatic copy leaves older items as they were read
+            p.d3d_settings["read_with"] = READ_WITH
         p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess), "wait": _waiting(sess), "last": now}
         self.dirty = True
         return n
@@ -722,8 +742,40 @@ class Study:
             r.notes.append("Streams made from the texts of the drawing: " + ", ".join(q.name for q in made)
                            + ". They still have the pressure, temperature and H2S of the main stream: set them once in the fluids of the study.")
         ST.update(p)
+        from ..core.workflow import READ_WITH
+        p.d3d_settings["read_with"] = READ_WITH
         self.dirty = True
         return asdict(r)
+
+    def recheck(self, sess) -> dict:
+        """The equipment of the study against what the recognition of today reads from the same drawing; nothing is changed."""
+        import copy
+
+        from ..core import streams as ST
+        p, m = self.p, ST.main(self.p)
+        t = Study(self.workdir)
+        t.p = copy.deepcopy(p)
+        t.p.zones, t.p.equipment, t.p.obstacles, t.p.leak_sources, t.p.detectors, t.p.fittings, t.p.pipe_runs = [], [], [], [], [], [], []
+        t.p.d3d_settings = {k: v for k, v in p.d3d_settings.items() if k not in ("drawing", "eq_review", "eq_left")}
+        t.drawing_state = self.drawing_state
+        t.auto_cad(sess, {"fluid": m.fluid, "pressure": m.pressure_psig / 14.5038, "temp_c": m.temp_c, "h2s_ppm": m.h2s_ppm, "tox_gas": m.tox_gas} if m else {})
+        mid = lambda e: (e.x + e.length / 2, e.y + e.width / 2)  # noqa: E731
+        rows = []
+        for n in t.p.equipment:
+            if n.tag == "PIPING":
+                continue
+            x, y = mid(n)
+            o = next((e for e in p.equipment if e.tag == n.tag), None) or next((e for e in p.equipment if e.tag != "PIPING" and e.x <= x <= e.x + e.length and e.y <= y <= e.y + e.width
+                                                                               and max(e.length, e.width) < 2 * max(n.length, n.width)), None)
+            if o is None:
+                rows.append({"what": "new", "tag": n.tag, "eq": asdict(n), "id": ""})
+            elif o.eq_type != n.eq_type or o.fluid != n.fluid or abs(o.pressure_psig - n.pressure_psig) > 1:
+                rows.append({"what": "other", "tag": o.tag, "id": o.id, "was": [o.eq_type, o.fluid, _r(o.pressure_psig, 1)], "eq": asdict(n)})
+        ids = {q.id for q in p.streams}
+        for r in rows:                                     # a stream of the copy does not exist here: the values are its own
+            if r["eq"].get("stream") and r["eq"]["stream"] not in ids:
+                r["eq"].update(stream=None, own=[])
+        return {"rows": rows}
 
     def drawing_link(self) -> dict:
         """Is the study still the same as the drawing it was filled from, and the Detect3D results still valid?"""
@@ -1095,7 +1147,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                 own = {h: v for h, _o, v in handed_over(p, z, sig)} if got[0].nulls or len(got) > 1 else {}
                 for h in ("fire", "gas", "toxic"):
                     if f"{z.id}|{h}" in cov:
-                        cov[f"{z.id}|{h}"].update(hand=_r(own[h]) if h in own else None, parts=len(got))
+                        cov[f"{z.id}|{h}"].update(hand=_r(own[h]) if h in own else None, parts=len(got), nulls=sum(len(q.nulls) for q in got))
             return {"derived": st.derived()}
         if path == "/study/d3d/headers":
             return {"det": D3.headers(p, D3.DET_FIELDS), "cov": D3.headers(p, D3.COV_FIELDS)}
@@ -1196,6 +1248,10 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             return {"made": n, **st.state()}
         if path == "/study/drawing_link":
             return st.drawing_link()
+        if path == "/study/recheck":
+            if drawing_state is None or drawing_state.ready() is None:
+                raise ValueError("Open the drawing of this study in the Drawing workspace first, then compare.")
+            return st.recheck(drawing_state.s)
         if path == "/study/auto_cad":
             if drawing_state is None or drawing_state.ready() is None:
                 raise ValueError("Open the drawing in the Drawing workspace first (it gives the study its DXF, units, "

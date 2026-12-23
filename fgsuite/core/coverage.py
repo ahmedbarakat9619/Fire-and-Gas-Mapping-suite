@@ -237,11 +237,15 @@ def part_weights(project: Project, zone: Zone) -> list:
 def part_points(grid: Grid, part: Part) -> np.ndarray:
     """Points of the grid that another program grades in this part. A point exactly on the edge of a null box belongs to the item
     beside it when there is one."""
-    P, e = grid.pts, 1e-6
-    m = grid.free & ((P >= np.array(part.box[:3]) - e) & (P <= np.array(part.box[3:]) + e)).all(axis=1)
+    def cells(b):                                     # the points are a raster (z, y, x): a box is a slice of it
+        return tuple(slice(np.searchsorted(a, b[k] - 1e-6), np.searchsorted(a, b[k + 3] + 1e-6, "right")) for k, a in ((2, grid.zs), (1, grid.ys), (0, grid.xs)))
+    free, graded = grid.free.reshape(grid.shape), grid.graded.reshape(grid.shape)
+    m, q = np.zeros(grid.shape, bool), cells(part.box)
+    m[q] = free[q]
     for b in part.nulls:
-        m &= grid.graded | ~((P >= np.array(b[:3]) - e) & (P <= np.array(b[3:]) + e)).all(axis=1)
-    return m
+        q = cells(b)
+        m[q] &= graded[q]
+    return m.ravel()
 
 
 def _outside(E, box, most, cuts=26):

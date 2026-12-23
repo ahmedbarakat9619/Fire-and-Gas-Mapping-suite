@@ -369,8 +369,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         "and summed to 1ooN and 2ooN coverage fractions (ISA B.2.1 / B.3.1 steps 1-7).")
     doc.add_paragraph(
         "Flame detector effective range for the design fire is derived from the vendor's 1 ft² n-heptane baseline "
-        f"({R.BASELINE_FIRE_KW:g} kW) using the inverse-square law: R = R_baseline x sqrt(RHO/{R.BASELINE_FIRE_KW:g}) "
-        "(EGPC §8.3.1), reduced linearly towards the edge of the cone of vision to the vendor off-axis factor.")
+        f"({R.BASELINE_FIRE_KW:g} kW) as EGPC §8.3.1 asks, by the inverse-square law: R = R_baseline x sqrt(RHO/{R.BASELINE_FIRE_KW:g}), "
+        "reduced linearly towards the edge of the cone of vision to the vendor off-axis factor.")
 
     # ------------------------------------------------------------------ 6 targets
     H1("Hazard Ranking and Performance Targets (EGPC Annex C)")

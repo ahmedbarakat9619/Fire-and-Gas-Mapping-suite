@@ -10,6 +10,8 @@ this as a justified decision; the user may switch it off.
 """
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -84,8 +86,17 @@ class RankResult:
     parts: list = field(default_factory=list)  # [factor, side "L" | "C", value, label] - what the rank is made of
 
 
+def may_be(eq: Equipment) -> list:
+    """The types an item of the drawing may have while the question about it is open (cad_study.TYPE_ASK)."""
+    m = re.search(r"type not known - check \(may be: ([^)]*)\)", eq.notes or "")
+    return m.group(1).split(" | ") if m else []
+
+
 def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True, project: Project | None = None) -> dict:
-    base_f = R.EQUIPMENT_BASE_FREQUENCY.get(eq.eq_type, 1.0)
+    base_f, as_type = R.EQUIPMENT_BASE_FREQUENCY.get(eq.eq_type, 1.0), ""
+    for t in may_be(eq):                                  # not known yet: the worst of what it may be counts until the engineer says which
+        if R.EQUIPMENT_BASE_FREQUENCY.get(t, 0) > base_f:
+            base_f, as_type = R.EQUIPMENT_BASE_FREQUENCY[t], t
     occ_adj, occ_lbl = R.OCCUPANCY[zone.occupancy]
     ign_adj, ign_lbl = R.IGNITION[zone.ignition]
     phase, phase_reason = determine_phase(eq)
@@ -99,14 +110,14 @@ def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True, pro
 
     out = {}
     common = [
-        f"Step 1 base frequency factor ({eq.eq_type}{', own type, taken like ' + R.EQUIPMENT_LIKE[eq.eq_type] if eq.eq_type in R.EQUIPMENT_LIKE else ''}) = {base_f:+g}",
+        f"Step 1 base frequency factor ({eq.eq_type}{', own type, taken like ' + R.EQUIPMENT_LIKE[eq.eq_type] if eq.eq_type in R.EQUIPMENT_LIKE else ''}{'; its type is not known yet and it may be: ' + as_type if as_type else ''}) = {base_f:+g}",
         f"Step 2 occupancy adjustment ({occ_lbl}) = {occ_adj:+g}",
     ]
     cons_common = [
         f"Step 4 base consequence ({phase}; {phase_reason}) = {base_c:+g}",
         f"Step 4 pressure adjustment ({eq.pressure_psig:g} psig: {p_lbl}) = {p_adj:+g}",
     ]
-    pl = [["equipment", "L", base_f, eq.eq_type], ["occupancy", "L", occ_adj, occ_lbl]]
+    pl = [["equipment", "L", base_f, f"{eq.eq_type} (may be: {as_type})" if as_type else eq.eq_type], ["occupancy", "L", occ_adj, occ_lbl]]
     pc = [["phase", "C", base_c, phase], ["pressure", "C", p_adj, p_lbl]]
     no_burn = [f"{eq.fluid} does not burn (no LEL): no fire / flammable gas hazard -> N/A"]
     # Fire

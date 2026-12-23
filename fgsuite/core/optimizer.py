@@ -80,7 +80,22 @@ def _support(project: Project, zone: Zone, z: float, reach: float = 4.0):
     return lambda x, y: any(math.hypot(max(e.x - x, x - e.x - e.length, 0), max(e.y - y, y - e.y - e.width, 0)) <= reach for e in tall)
 
 
-def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, spacing: float, beams: bool = False, levels: bool = True) -> list:
+def carrier(project: Project, zone: Zone, d: Detector) -> str:
+    """Tag of the item beside a detector that is tall enough to carry it, or ""."""
+    near = [(math.hypot(max(e.x - d.x, d.x - e.x - e.length, 0), max(e.y - d.y, d.y - e.y - e.width, 0)), e.tag) for e in project.zone_equipment(zone.id)
+            if e.elevation + e.height >= d.z - 2]
+    return min(near)[1] if near and min(near)[0] <= 4 else ""
+
+
+def ground_cover(counts, pts, zone: Zone, k: int) -> float:
+    """Share of the first GROUND_M metres of a zone that ``k`` detectors see."""
+    q = pts[:, 2] <= zone.floor_z + GROUND_M
+    return float((counts[q] >= k).mean()) if q.any() else 1.0
+
+
+def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, spacing: float, beams: bool = False, levels: bool | str = True) -> list:
+    """Places to try. ``levels``: True = above the height of the template only where something tall can carry a detector; "mast" = also on
+    masts of their own; False = only the height of the template."""
     cands = []
     cx, cy = (zone.x0 + zone.x1) / 2, (zone.y0 + zone.y1) / 2
     if hazard == "fire":
@@ -100,16 +115,23 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
             for dp in (-30, 0, 30):
                 for tilt in tilts:
                     cands.append(replace(template, x=round(x, 2), y=round(y, 2), z=round(z, 1), pan_deg=float((base + dp) % 360), tilt_deg=tilt))
+        high = levels and zone.ceiling_z - zone.floor_z > 3 * GROUND_M
         for (x, y) in perim:
-            look(x, y, z, (-15, -30, -45))
+            look(x, y, z, (0, -15, -30, -45) if high else (-15, -30, -45))       # level: the upper part of a column from a distance
+        E = project.zone_equipment(zone.id)
+        if high and z - zone.floor_z > 4 and any(e.elevation > zone.floor_z + 1 or e.eq_type == "LP storage tank" for e in E):
+            for (x, y) in perim:                          # the shadow under a sphere or a raised drum is seen from below only
+                look(x, y, zone.floor_z + 2.5, (0, -15))
         # columns: a detector near the floor never sees their upper part, so levels go up as far as something tall stands
         up = z + LEVEL_M
         while levels and up < zone.ceiling_z - 2:
             tall = [e for e in project.zone_equipment(zone.id) if e.elevation + e.height >= up - 2]
             if not tall:
                 break
+            ok = _support(project, zone, up)
             for (x, y) in perim:
-                look(x, y, up, (0, -20, -40))
+                if levels == "mast" or ok(x, y):
+                    look(x, y, up, (0, -20, -40))
             for e in tall if len(tall) > 1 else ():       # on the platform of one column, looking at the others
                 w, d = e.length / 2 + .8, e.width / 2 + .8
                 for x, y in ((e.x - .8, e.y + d - .8), (e.x + 2 * w - .8, e.y + d - .8), (e.x + w - .8, e.y - .8), (e.x + w - .8, e.y + 2 * d - .8)):
@@ -301,12 +323,12 @@ class _Search:
 def optimise(project: Project, zone: Zone, hazard: str, template: Detector, target: float,
              voting_k: int = 2, max_new: int = 20, spacing: float = 3.0, res: float | None = None,
              progress=None, beams: bool | str = False, quality: str = "normal", leaks: bool = False, price: float | None = None,
-             exact: bool = False, levels: bool = True) -> tuple[list, list]:
+             exact: bool = False, levels: bool | str = True) -> tuple[list, list]:
     """Return (new_detectors, history[(n_added, coverage)]); what stands in the project already stays and counts.
 
     ``beams``: open-path pairs next to the points (True) or "only". ``price``: cost of a pair in point detectors.
     ``leaks``: every confirmed leak source of the zone must be seen by one detector. ``exact``: use max_new detectors for the
-    most coverage, whatever the target. ``quality``: fast (greedy only) | normal | best. ``levels``: False = only the height of the template."""
+    most coverage, whatever the target. ``quality``: fast (greedy only) | normal | best. ``levels``: see _candidates."""
     grid = build_grid(project, zone, res)
     pts = grid.pts[grid.graded]
     n = len(pts)
@@ -355,7 +377,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
             if progress and i % 25 == 0:
                 progress(int(60 * i / len(new)))
 
-    def solve(goal, starts=(), share=.5):
+    def solve(goal, starts=(), share=.5, ground=True):
         """Search over the pool; ``starts``: layouts found so far."""
         cs, masks = [c for c, _m in pool], np.array([m for _c, m in pool], bool)
         at, far = np.array([(c.x, c.y, c.z) for c in cs], float), np.array([(c.x2, c.y2) for c in cs], float)
@@ -388,7 +410,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         if cold:
             low[:len(pick)] = some[:len(pick), 2] <= zone.floor_z + LOW_LAYER
         low_c = at[:, 2] <= zone.floor_z + LOW_LAYER
-        if tall and goal <= 1:  # high up there is much volume and little that leaks: the first metres have to reach the target by themselves
+        if tall and ground and goal <= 1:  # high up there is much volume and little that leaks: the first metres have to reach the target by themselves
             low[:len(pick)] = some[:len(pick), 2] <= zone.floor_z + GROUND_M
             low_c = np.ones(len(cs), bool)
         s = _Search(masks, cost, base, voting_k, goal, max_new, clash, low, low_c, extra)
@@ -420,6 +442,11 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         chosen, val = solve(goal, [chosen])
         if val[0] and val[:2] == was[:2] and (quality != "best" or now() > until):
             break
+    if tall and not exact and chosen and ground_cover(base_all + np.sum([see(c, pts) for c in chosen], axis=0, dtype=np.int16), pts, zone, voting_k) < target - .005:
+        # the first metres stay below the target whatever is tried: no detector is spent on that (auto_layout says it)
+        few, v2 = solve(goal, [], ground=False)
+        if v2[0] and len(few) < len(chosen):
+            chosen, val, tall = few, v2, False
     full, cn = [], base_all
     for _ in range(4):
         full = [see(c, pts) for c in chosen]

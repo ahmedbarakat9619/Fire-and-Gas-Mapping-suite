@@ -93,7 +93,7 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
         out.append(Decision(
             "Design-basis fire", f"{b.fire_rho_kw:g} kW RHO",
             f"Fire grade {fg}: {src} Detector ranges are scaled from the vendor 1 ft² n-heptane baseline "
-            f"({R.BASELINE_FIRE_KW:g} kW) by sqrt(RHO/50) = x{b.fire_range_factor:.2f} (inverse-square law, EGPC §8.3.1).",
+            f"({R.BASELINE_FIRE_KW:g} kW) by sqrt(RHO/50) = x{b.fire_range_factor:.2f} (calculated from the baseline as EGPC §8.3.1 asks; the square root is the inverse-square law).",
             f"درجة الحريق {fg}: حجم الحريق التصميمي {b.fire_rho_kw:g} kW (ISA Table 5). مدى الكاشف يُحسب من مدى "
             f"المصنّع لحريق n-Heptane مساحة 1 قدم² (≈{R.BASELINE_FIRE_KW:g} kW) مضروباً في √(RHO/50) = {b.fire_range_factor:.2f} "
             "طبقاً لقانون التربيع العكسي للإشعاع (EGPC §8.3.1).",

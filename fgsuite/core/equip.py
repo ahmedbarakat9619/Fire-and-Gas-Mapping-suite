@@ -92,6 +92,7 @@ _NOT = re.compile(r"\b(FROM|TO|SEE|REFER|FOR|DETAIL|SECTION|NOTE|LINE(?! ?HEATER
 _PART = re.compile(r"^(XV|HV|SV|SDV|ESDV|ESD|BDV|MOV|FCV|PCV|LCV|TCV|FV|LV|TV|PV|PSV|PRV|TSV|RV|GOV|BV|CV|NRV|PT|TT|LT|FT|PG|TG|LG|PI|TI|LI|FI|PIT|TIT|LIT|FIT|GD|FD|MCP|HS|IJ|RO|MS|PS|SP|TP)$")
 
 
+_OIL = re.compile(r"\b(LUBE|SEAL|CONTROL|HYDRAULIC) ?OIL ?(SKID|CONSOLE|SYSTEM|UNIT|PACKAGE|RESERVOIR|MODULE)\b", re.I)
 _BUILDING = re.compile(r"CONTROL ?ROOM|SUB-?STATION|TRANSFORMER|SWITCH ?(GEAR|ROOM|BOARD)|\bMCC\b|GUARD ?(HOUSE|ROOM)|GATE ?HOUSE|\bOFFICES?\b|WORK ?SHOP|WARE ?HOUSE|\bADMIN|"
                        r"MOSQUE|PARKING|BATTERY ?ROOM|غرفة (ال)?(تحكم|كهرباء|حراسة|بطاريات)|محول|مكاتب|مسجد|ورشة", re.I)
 
@@ -107,6 +108,8 @@ def read_words(text: str) -> list:
         return []
     if len(u) > 60 or _NOT.search(u):
         return []
+    if _OIL.search(u):                                    # the oil console of a machine is not the machine
+        return [(BY["skid"], .75, _OIL.search(u).group(0))]
     got = [(m.end(), m.start(), i, k, m.group(0).strip()) for i, (k, rx) in enumerate(_WORDS) for m in rx.finditer(u)]
     got = [q for q in got if q[3].key not in _LOOSE] or got    # a skid, a package: only when nothing else is said
     if not got:

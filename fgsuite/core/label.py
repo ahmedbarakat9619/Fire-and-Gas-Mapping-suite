@@ -42,7 +42,7 @@ def tags(text: str):
 # ---------------------------------------------------------------------------- what is in it
 # utilities: nothing that burns or poisons
 UTILITY = re.compile(r"\b(FIRE|COOLING|CHILLED|POTABLE|DRINKING|DEMIN\w*|SERVICE|PLANT|UTILITY|SEA|RAW|WELL|IRRIGATION|DOMESTIC|TREATED|HOT|FRESH|BOILER ?FEED)[ -]?WATER\b|\b[CF]W ?(PUMPS?|TANK)\b|"
-                     r"\bINST(RUMENT|\.)? ?AIR|\b(PLANT|UTILITY|SERVICE|COMPRESSED|STARTING|COMBUSTION) ?AIR\b|\bAIR ?(RECEIVER|COMPRESSOR|DR[YI]ER|BLOWER|FILTER|VESSEL|TANK|INTAKE)|\bNITROGEN\b|\bN2 |FIRE ?PUMP|"
+                     r"\bINST(RUMENT|\.)? ?AIR|\b(PLANT|UTILITY|SERVICE|COMPRESSED|STARTING|COMBUSTION) ?AIR\b|\bAIR ?(RECEIVER|COMPRESSOR|DR[YI]ER|BLOWER|FILTER|VESSEL|TANK|INTAKE)|\bNITROGEN\b(?! ?REJECT)|\bN2 |FIRE ?PUMP|\bSTEAM ?(CONDENSATE|TRAP|HEADER)|\bCOOLING ?(WATER ?)?TOWER|"
                      r"\bJOCKEY\b|\bSEPTIC\b|\bSEWAGE\b|\bSTEAM ?DRUM\b|مطافي|(مياه|ماء) ?(ال)?(حريق|تبريد|شرب|خدمات|ري)|نيتروجين|هواء ?(ال)?(أجهزة|اجهزة|تشغيل|مضغوط)|ضاغط هواء|(مستقبل|خزان) هواء", re.I)
 _WATER = re.compile(r"\bWATER\b(?! ?BATH)|مياه|ماء", re.I)
 # water that comes out of the process, or a word of the process beside it
@@ -58,9 +58,16 @@ _FLUIDS = [(re.compile(rx, re.I), f) for rx, f in (
     (r"RICH ?(AMINE|MDEA|DEA|MEA)", "Rich amine"), (r"\bAMINE|\bM?DEA\b|\bMEA\b|أمين", "Lean amine"), (r"\bMEG\b|MONO ?-?ETHYLENE", "Glycol (MEG)"), (r"GLYCOL|\bTEG\b|جليكول", "Glycol (TEG)"),
     (r"METHANOL|ميثانول", "Methanol"), (r"HYDROGEN|\bH2\b|هيدروجين", "Hydrogen"), (r"AMMONIA|\bNH3\b|أمونيا|امونيا|نشادر", "NH3"), (r"CHLORINE|\bCL2\b|كلور", "Cl2"),
     (r"NATURAL ?GAS|FUEL ?GAS|SALES ?GAS|غاز طبيعي|غاز وقود", "Natural gas"))]
+# never the process, whatever the item is called: "AIR COMPRESSOR", "COOLING TOWER"
+_NEVER = re.compile(r"AIR ?(COMPRESSOR|FILTER|BLOWER|DR[YI]ER)|INST\w*\.? ?AIR|ضاغط هواء|COOLING ?(WATER ?)?TOWER|STEAM ?(CONDENSATE|TRAP|HEADER)", re.I)
+_DRIVE = re.compile(r"FIRE[ -]?(WATER)? ?PUMP|\bJOCKEY\b|\bFW\b|مطافي|حريق", re.I)          # a diesel fire pump is a fire pump
+# the word gas beside a liquid: both are in the item, and the gas is the worse of the two
+_GAS = re.compile(r"\bGAS(ES)?\b(?! ?(OIL|ENGINE|TURBINE|FIRED|DRIVEN|LINE))|\bغاز\b(?! ?(مسال|حمضي))", re.I)
+_LIQUID = {"Condensate", "Crude oil"}
+_HOLDS_LIQUID = {"pump", "tank", "sump"}
 _TREATS = {"Lean amine", "Rich amine", "Glycol (MEG)", "Glycol (TEG)"}
 # where a treating liquid meets the gas, the gas is what can get out; what holds or heats the liquid alone keeps it
-_CONTACT = re.compile(r"CONTACTOR|ABSORBER|DEHYDRAT|SCRUBBER|\bK\.?O\.?\b|KNOCK|SWEETEN|TREATER|\bUNIT\b|REGENERAT|\bSTILL\b|STRIPPER|\bFLASH\b", re.I)
+_CONTACT = re.compile(r"CONTACTOR|ABSORBER|DEHYDRAT|SCRUBBER|\bK\.?O\.?\b|KNOCK|SWEETEN|TREATER|\bUNIT\b|REGENERAT|OVERHEAD|REFLUX(?! ?PUMP)|\bSTILL\b|STRIPPER|\bFLASH\b", re.I)
 
 
 def service(text: str, key: str = "") -> str | None:
@@ -68,15 +75,20 @@ def service(text: str, key: str = "") -> str | None:
     does not say, so the fluid of the process is in it."""
     t = plain(text)
     if UTILITY.search(t):
-        # "GAS COOLER (COOLING WATER)": the process is on the other side. An air compressor is one all the same
-        air = re.search(r"AIR ?(COMPRESSOR|FILTER|BLOWER|DR[YI]ER)|INST\w*\.? ?AIR|ضاغط هواء", t, re.I)
-        return "" if air or key not in PROCESS else None
+        # "N2 BLANKETED METHANOL TANK", "CHLORINE DRUM - POTABLE WATER": what burns or poisons counts, not the utility beside it
+        t2 = UTILITY.sub(" ", t)
+        if _DRIVE.search(t) or not any(rx.search(t2) for rx, _f in _FLUIDS):
+            # "GAS COOLER (COOLING WATER)": the process is on the other side. An air compressor is one all the same
+            return "" if _NEVER.search(t) or key not in PROCESS else None
+        t = t2
     if _WATER.search(t):
         if not _DIRTY.search(t) and key not in PROCESS:
             return ""
         t = _WATER.sub(" ", t)
     for rx, f in _FLUIDS:
         if rx.search(t):
+            if (f in _TREATS or f in _LIQUID) and key not in _HOLDS_LIQUID and _GAS.search(t):
+                return None
             if f in _TREATS and _CONTACT.search(t) or f == "Molten sulphur" and key not in ("sump", "tank", "pump"):
                 return None
             return f

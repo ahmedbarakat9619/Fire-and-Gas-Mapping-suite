@@ -28,6 +28,9 @@ STEPS = [  # id = workspace, title, sub-title, reference
 WEIGHT = {"plant": 2, "layout": 3, "d3d": 2}  # share of the work in the progress bar
 
 
+READ_WITH = "7.5"          # version of the recognition of equipment; a study read by an older one is offered a comparison
+
+
 def _basis(p: Project, add):
     i, ph, tox_on = p.info, p.philosophy, p.toxic_on()
     add("ok" if i.name and i.name != "New F&G Mapping Study" else "todo", "Study name", "اسم الدراسة", "name")
@@ -133,6 +136,9 @@ def _model(p: Project, add):
     if wait:
         add("warn", f"{wait} proposed leak sources wait for your confirmation", f"{wait} مصدر تسريب مقترح مستني تأكيدك", "leak_sources")
     ask = p.d3d_settings.get("eq_review") or []
+    if p.d3d_settings.get("read_with", "") != READ_WITH and any(e.id.startswith("drw-") or e.notes.startswith("auto from CAD") for e in p.equipment):
+        add("warn", "The equipment was read from the drawing by an older version of the program: compare it with the reading of today",
+            "المعدات اتقرت من الرسمة بإصدار أقدم من البرنامج: قارنها بقراية النهارده", "recheck")
     if ask:
         add("warn", f"{len(ask)} shapes of the drawing may be equipment: say yes or no", f"{len(ask)} شكل في الرسمة ممكن يكون معدة: قول أيوه أو لأ", "review")
     for x in ZR.null_zone_issues(p):
@@ -198,6 +204,8 @@ def _coverage(p: Project, add, ranks, cov):
             add("ok", f"{nm_e}: {len(ds)} detectors by rule", f"{nm_a}: {len(ds)} كاشف بالقاعدة", ref)
         elif c is None:
             add("todo", f"{nm_e}: coverage not calculated", f"{nm_a}: التغطية لسه ما اتحسبتش", ref)
+        elif c.get("error"):
+            add("todo", f"{nm_e}: not calculated. {c['error']}", f"{nm_a}: ما اتحسبتش. المنطقة أكبر من اللي ينفع يتحسب: راجع لو المقاسات اتكتبت بالمللي بدل المتر، أو قسّمها", ref)
         elif c.get("achieved") is None:
             add("warn", f"{nm_e}: the graded volume is empty", f"{nm_a}: الحجم المصنّف فاضي", ref)
         elif c.get("source") == "Detect3D" and c["verdict"] == "FAIL":
@@ -367,5 +375,5 @@ def guide(p: Project, cov: dict | None = None, stale: bool = False) -> dict:
                 break
     part = [(s["done"], WEIGHT.get(s["id"], 1)) for s in steps if s["done"] is not None]
     left = [{"ws": s["id"], **i} for s in steps for i in s["items"] if i["lv"] in ("todo", "warn")]
-    return {"steps": steps, "next": nxt, "open": left, "status": "preliminary" if left else "complete", "deliverables": deliverables(p, cov),
+    return {"read_with": READ_WITH, "steps": steps, "next": nxt, "open": left, "status": "preliminary" if left else "complete", "deliverables": deliverables(p, cov),
             "progress": 0.0 if not (p.zones or p.equipment) else round(sum(d * w for d, w in part) / max(sum(w for _d, w in part), 1), 3)}
