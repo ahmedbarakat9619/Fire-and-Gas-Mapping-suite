@@ -53,7 +53,7 @@ async function init(){ if(EMBED){ const x=document.querySelector('header button.
   $('newnps').innerHTML=Object.keys(NPS).map(k=>`<option ${k=='2"'?'selected':''}>${k}</option>`).join(''); setMode('pan')}
 async function afterOpen(j){ undoReset(); invalidateGraph(); setState(j); await loadGeo(true); openStep(S.items.length||frameDone()?4:2); setGuide(); toast('Opened '+j.name+(S.items.length?' - previous work restored':''))}
 async function browseDxf(){ try{ const r=await fetch('/study/pick',{method:'POST',body:JSON.stringify({kind:'open',title:'Open drawing (DXF or DWG)',filters:[['Drawings','*.dxf;*.dwg'],['AutoCAD DXF','*.dxf'],['AutoCAD DWG','*.dwg']]})}); const j=await r.json();
-  if(!j.native){ toast('Type or paste the full path of the DXF, or use "or upload" below.'); $('path').focus(); return} if(j.path){ $('path').value=j.path; openPath()} }catch(e){} }
+  if(!j.native){ if(document.body.classList.contains('nodrw')) return $('upl').click(); toast('Type or paste the full path of the DXF, or use "or upload" below.'); $('path').focus(); return} if(j.path){ $('path').value=j.path; openPath()} }catch(e){} }
 async function openPath(){ afterOpen(await api('/api/open',{path:$('path').value}))}
 async function upload(inp){ const f=inp.files[0]; if(!f) return; const buf=await f.arrayBuffer(); toast('Uploading '+f.name+' ...');
   afterOpen(await api('/api/upload?name='+encodeURIComponent(f.name),buf,true))}

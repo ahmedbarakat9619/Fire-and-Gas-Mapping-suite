@@ -59,8 +59,10 @@ function commit(opts){ opts=opts||{}; DIRTY=true; rehome(); header(); clearTimeo
 // one at a time and in order: an older project must never arrive after a newer one
 let PUSHING=null; async function push(){ clearTimeout(saveT); saveT=null; while(PUSHING) await PUSHING; clearTimeout(saveT); saveT=null; PUSHING=pushNow(); try{ await PUSHING}finally{ PUSHING=null} }
 let UNDONE=false; async function pushNow(){ const body={project:P,undone:UNDONE}, sent=JSON.stringify(P); UNDONE=false; try{ const j=await api('/study/project',body,true); D=j.derived; if(j.patched&&!PRESSED&&JSON.stringify(P)===sent) P=j.project; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
-function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); UNDONE=true; P=JSON.parse(UNDO.pop()); ZSIG=zoneSig(); commit({now:true}); render()}
-function redo(){ if(!REDO.length) return; UNDO.push(snap()); UNDONE=true; P=JSON.parse(REDO.pop()); ZSIG=zoneSig(); commit({now:true}); render()}
+// in the step "Drawing" the buttons above belong to the drawing
+function drwUndo(k){ if(WS!=='draw') return false; try{ const w=drwWin(); if(w&&w.eval('S&&S.open')){ w[k](); return true} }catch(e){} return false}
+function undo(){ if(drwUndo('undo')) return; if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); UNDONE=true; P=JSON.parse(UNDO.pop()); ZSIG=zoneSig(); commit({now:true}); render()}
+function redo(){ if(drwUndo('redo')) return; if(!REDO.length) return; UNDO.push(snap()); UNDONE=true; P=JSON.parse(REDO.pop()); ZSIG=zoneSig(); commit({now:true}); render()}
 
 // ---------------------------------------------------------------- questions: a card in the corner, the page stays usable
 let ASK=null; function ask(text,yes,no,input){ if(ASK) ASK(null); return new Promise(res=>{ const e=document.createElement('div'); e.className='toast ask'; e.setAttribute('role','alertdialog'); const t=document.createElement('div'); t.textContent=text; e.appendChild(t); let i=null; if(input!==undefined){ i=document.createElement('input'); i.type='text'; i.dir='ltr'; i.value=input; e.appendChild(i)}

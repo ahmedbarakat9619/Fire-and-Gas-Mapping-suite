@@ -71,7 +71,13 @@ Look at them=بص عليهم
 Taken from the drawing:=اتاخد من الرسمة:
 Let the program find them, or click them one by one with the buttons above the plan.=خلي البرنامج يطلّعهم، أو اضغط عليهم واحدة واحدة بالأزرار اللي فوق المسقط.
 Go on to the study=كمّل للدراسة
-Everything you drew goes with you: pipes, equipment, leak sources and zones.=كل اللي رسمته بيروح معاك: مواسير ومعدات ومصادر تسريب ومناطق.
+Everything you drew goes with you.=كل اللي رسمته بيروح معاك.
+More settings=إعدادات أكتر
+Draw a shape=ارسم شكل
+As drawn=زي الرسمة
+Next ▸=اللي بعده
+Leak sources to confirm:=مصادر تسريب محتاجة تأكيد:
+Draw a rectangle, a circle or a valve by hand=ارسم مستطيل أو دايرة أو محبس بإيدك
 Go on=كمّل
 One click on a pipe of the drawing takes its whole path with the elbows and valves=ضغطة واحدة على ماسورة بتاخد المسار كله بالأكواع والمحابس
 Click inside the outline of a vessel, a skid or a building=اضغط جوه حدود وعاء أو Skid أو مبنى
@@ -670,7 +676,7 @@ connected run=الخط المتصل
 + Null zone=+ منطقة مستبعدة
 + Add=+ ضيف
 + level +=+ منسوب +
-No zones. Draw them here and "Send to study" copies them.=مفيش مناطق. ارسمها هنا و"ابعت للدراسة" ينقلها.
+No zones. Draw them here; they go into the study when you go on.=مفيش مناطق. ارسمها هنا، وبتدخل الدراسة لما تكمّل.
 No leak sources yet. Select equipment or a valve and press "Suggest leak points", trace pipes, or use the Leak tool.=مفيش مصادر تسريب لسه. حدد معدة أو محبس ودوس "اقترح نقط تسريب"، أو استخدم أداة التسريب.
 Occlusion, zones, null zones, leak sources=حجب الرؤية، المناطق، المستبعد، مصادر التسريب
 Search: tank, valve, wall, DN100, سقف, محبس…=ابحث: خزان، محبس، سقف، DN100…
@@ -940,6 +946,7 @@ as typed=زي ما كتبت
 # guide of each tool (HTML)
 AR_G = {
     "pan": "اسحب عشان تتحرك، والعجلة للتكبير. اختار أداة وبعدين اضغط على الرسمة.",
+    "select_s": "دوس على أي عنصر عشان تعدّله، أو اسحب حوالين كذا عنصر. كليك يمين لباقي الأوامر.",
     "select": "دوس على عنصر (<kbd>Alt</kbd> = عنصر واحد من المجموعة). اسحب <b>شمال ← يمين</b> = اللي جوه بالكامل، و<b>يمين ← شمال</b> = أي حاجة بتلمس. <kbd>Shift</kbd>/<kbd>Ctrl</kbd> تضيف أو تشيل · <kbd>Tab</kbd> العنصر اللي بعده · <kbd>M</kbd> نقل · <kbd>Delete</kbd> مسح · كليك يمين = القايمة.",
     "tpipe": "<b>دوس على أي خط في الماسورة</b>: بيتبعها كلها مع الأكواع والمحابس والفلانشات لحد آخرها. المقاس بيتقري من الرسمة.",
     "cline": "دوس على ماسورة مرسومة بخط واحد: بيتبعها لحد التفريعة اللي بعدها. المقاس من خانة \"المقاس\".",
@@ -962,7 +969,7 @@ AR_G = {
     "drum": "دوس على طرفي المحور. المنسوب = أسفل الوعاء، والقطر في الشريط.",
     "stairs": "دوس على أسفل السلم وبعدين أعلاه. الارتفاع = الصعود الكلي. للمنحدر استخدم ارتفاع درجة صغير (0.05 م).",
     "rack": "دوس على خط محور الحامل؛ كليك يمين = إنهاء. الارتفاع = أعلى الحديد.",
-    "zone": "دوس على ركنين لمنطقة الكشف. بتروح للدراسة بـ \"ابعت للدراسة\".",
+    "zone": "دوس على ركنين لمنطقة الكشف. بتروح للدراسة لوحدها لما تكمّل.",
     "null": "دوس على ركنين للحجم اللي مش محتاج تغطية. بيتبع المنطقة اللي حواليه.",
     "pline": "دوس على نقط الخط. كليك يمين = إنهاء، ودوس على أول نقطة = مقفول. <kbd>A</kbd> = قوس، <kbd>L</kbd> = خط.",
     "cons": "دوس على النقط. مرجع بس: بيتمسك عليه ومش بيتصدّر.",
@@ -1019,6 +1026,9 @@ AR_P = [
     [r"^([✓✕]) the two lines of the pipes are a standard outside diameter apart \((\d+%) of (\d+)\)$", "$1 المسافة بين خطين المواسير قطر خارجي قياسي ($2 من $3)"],
     [r"^([✓✕]) the size of (\d+) items with a tag$", "$1 مقاس $2 معدات عليها Tag"], [r"^([✓✕]) (\d+) texts are written in feet and inches$", "$1 $2 نصوص مكتوبة بالقدم والبوصة"],
     [r"^([✓✕]) (\d+) dimension\(s\) of the drawing say so$", "$1 $2 من أبعاد الرسمة بتقول كده"], [r"^([✓✕]) the note (.+)$", "$1 الملاحظة $2"],
+    [r"^Matched two parallel lines (\d+) mm apart = no standard size.*$", "خطين متوازيين بينهم $1 مم، مش مقاس قياسي"], [r"^Matched two parallel lines (\d+) mm apart = (.+?) (?:->|→) .*$", "خطين متوازيين بينهم $1 مم = $2"],
+    [r"^Matched ([\d.]+) m gap in both pipe edges.*?(?:->|→) (.+?)(?: candidate)?$", "فتحة $1 م في خطين الماسورة: {2}"], [r"^Matched circular closed line Ø([\d.]+)m.*?(?:->|→) (.+?)(?: candidate)?$", "دايرة قطرها $1 م: {2}"],
+    [r"^Matched (?:rectangular |long thin )?closed outline ([\d.]+ x [\d.]+) m.*?(?:->|→) (.+?)(?: candidate)?$", "شكل مقفول $1 م: {2}"], [r"^recognised: (.+)$", "اتعرّف عليه: {1}"],
     [r"^The file says: (.+)$", "الملف نفسه مكتوب فيه: $1"],
     [r"^(.+?): (\d+) points are needed$", "{1}: محتاج $2 نقط"], [r"^Uploading (.+)$", "بيرفع $1"], [r"^Distance (.+)$", "المسافة $1"],
     [r"^No closed area here: the lines are open\. The nearest gap is (.+?) - click its mark to bridge it\.$",
@@ -1053,12 +1063,17 @@ if(AR){ document.documentElement.classList.add('ar-ui'); const st=document.creat
    att=e=>{ for(const a of ['title','placeholder']){ const o=e.getAttribute(a); if(o){ const t=tr(o); if(t!==o) e.setAttribute(a,t)} } },
    walk=r=>{ if(r.nodeType===3) return txt(r); if(r.nodeType!==1) return; const w=document.createTreeWalker(r,NodeFilter.SHOW_TEXT); let n; const l=[]; while(n=w.nextNode()) l.push(n); l.forEach(txt); att(r); r.querySelectorAll('[title],[placeholder]').forEach(att)};
   walk(document.body); new MutationObserver(l=>{ for(const m of l){ if(m.type==='characterData') txt(m.target); else if(m.type==='attributes') att(m.target); else m.addedNodes.forEach(walk)} }).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','placeholder']});
-  const g0=guide; guide=h=>{ const k=view==='3d'&&['select','pan'].includes(mode)?'3d':MK.on?'make':mode; g0(S&&S.open&&!(xform&&xform.base)&&!(mode==='split'&&splitT)&&!(mode==='pipe2e'&&pipeP1)&&AR_G[k]||tr(h))}; setGuide() }
+  const g0=guide; guide=h=>{ const k=view==='3d'&&['select','pan'].includes(mode)?'3d':MK.on?'make':mode==='select'&&document.body.classList.contains('simple')?'select_s':mode; g0(S&&S.open&&!(xform&&xform.base)&&!(mode==='split'&&splitT)&&!(mode==='pipe2e'&&pipeP1)&&AR_G[k]||tr(h))}; setGuide() }
 window.addEventListener('storage',async e=>{ if(e.key==='fg_lang'){ try{ await flushSave()}catch(x){} location.reload()} });
 """
 
 
 def build() -> str:
     import json
+    from ..core.type_registry import REGISTRY
+    for t in list(REGISTRY._t.values()):                      # the names in the library carry their Arabic
+        for en, ar in [(t.label, t.ar)] + [(p["label"], p.get("ar")) for p in t.params]:
+            if ar:
+                _T.setdefault(en, ar)
     d = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
     return JS_AR.replace("%T%", d(_T)).replace("%G%", d(AR_G)).replace("%P%", d(AR_P))
