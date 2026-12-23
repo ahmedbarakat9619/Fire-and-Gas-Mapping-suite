@@ -381,7 +381,9 @@ def _flat(e, rel: float = 0.01, cap: float | None = None, z: bool = False) -> li
         h, pts = float(e.dxf.get("elevation", 0) or 0), [tuple(q) for q in v[:, :2].tolist()]
         if e.closed and len(pts) > 1:
             pts.append(pts[0])
+        one = pts[:2]
         pts = [p for i, p in enumerate(pts) if not i or abs(p[0] - pts[i - 1][0]) + abs(p[1] - pts[i - 1][1]) > 1e-12]
+        pts = pts if len(pts) > 1 else one                       # all its points in one place: counted as zero length
         return [(x, y, h) for x, y in pts] if z else pts
     tol = rel * _size(e)
     if cap:

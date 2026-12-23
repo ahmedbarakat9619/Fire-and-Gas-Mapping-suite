@@ -288,7 +288,7 @@ def pipe_body(g, x, y, max_od=1.25) -> dict:
         for ta in A:
             for tb in B:
                 w = ta + tb
-                if std_od(w, .012):
+                if std_od(w, .012) and PD.dn_of_od(std_od(w, .012)) != 90:                 # 3 1/2" is not used in plants
                     e = _at((x, y), t, 0, ta)
                     C.setdefault((round(w, 3), round(e[0], 2), round(e[1], 2)), (_miss(w) > .0025, w, e, t))
     for _bad, w, e, t in sorted(C.values())[:7]:
@@ -297,7 +297,7 @@ def pipe_body(g, x, y, max_od=1.25) -> dict:
             p = next((q for k in (.6, -.6) if "od" in (q := SH.trace_pipe(g, *_at(e, t, k * w), .003, od=w))), p)
         if "od" in p and min(_seg_d((x, y), a, b) for a, b in zip(p["path"], p["path"][1:])) <= .55 * p["od"]:
             p = _without_valves(g, stop_at_reducer(g, p, x, y))
-            if _is_pipe(p, x, y) and FT.looks_real(g, *max(zip(p["path"], p["path"][1:]), key=lambda e: math.dist(*e)), p["od"]):
+            if _is_pipe(p, x, y) and _one_width(R, p) and (p["od"] < .1 or FT.paired(g, p["path"], p["od"])) and FT.looks_real(g, *max(zip(p["path"], p["path"][1:]), key=lambda e: math.dist(*e)), p["od"]):
                 return p
     return {}
 
@@ -564,6 +564,20 @@ def stop_at_reducer(g, p, x, y):
         n["branches"] = [b for b in p["branches"] if min(_seg_d((b["x"], b["y"]), a, c) for a, c in zip(P, P[1:])) < p["od"]]
         return stop_at_reducer(g, n, x, y)
     return p
+
+
+def _one_width(R, p) -> bool:
+    """A wide pipe keeps its width: straight legs that differ by half a percent are pairs of unrelated lines."""
+    w = []
+    for a, b in zip(p["path"], p["path"][1:]):
+        L = math.dist(a, b)
+        if p["od"] < .3 or L < p["od"]:
+            continue
+        m = [SH._measure(R, _at(a, _u(a, b), L * (k + .5) / 7), _u(a, b), p["od"], max_deg=3) for k in range(7)]
+        m = sorted(q[0] + q[1] for q in m if q is not None)
+        if len(m) > 4:
+            w.append(m[len(m) // 2])
+    return not w or max(w) - min(w) < .006 * p["od"]
 
 
 def _without_valves(g, p):
@@ -1012,13 +1026,29 @@ def same_pipe(items, path, od):
 
 
 # ============================================================================ one click
+def _of_structure(s, p) -> bool:
+    """Both edges of the longest leg lie on a layer of the building or the structure: two beams or a wall, no pipe."""
+    a, b = max(zip(p["path"], p["path"][1:]), key=lambda e: math.dist(e[0][:2], e[1][:2]))
+    t, h = _u(a, b), p["od"] / 2
+    for k in (h, -h):
+        q = [(v[0] - t[1] * k, v[1] + t[0] * k) for v in (_at(a, t, .4 * math.dist(a[:2], b[:2])), _at(a, t, .6 * math.dist(a[:2], b[:2])))]
+        lay = layer_of(s, q)
+        if generic_layer(s, lay) or s.roles.get(lay) not in ("building", "structure"):
+            return False
+    return True
+
+
 def read(s, g, face, x, y, r) -> dict:
     """What the automatic pick finds at a point. ``g`` = graph of all visible lines, ``face`` = the area under the cursor."""
     layer = layer_of(s, face["pts"]) if face else ""
     from . import recognise_map as RM
     word, _w = RM._word(layer, False)
     solid = not generic_layer(s, layer) and (word or s.roles.get(layer, "auto") in ("building", "structure", "equipment"))
-    if not solid:
+    if solid:                                                    # a line of the structure crosses it: only what is a flange by its size too
+        f = fitting_at(g, x, y, "", s.items)
+        if f and f["params"].get("ODf") and FT._flange_of(PD.od(f["params"]["dn"]), f["params"]["ODf"]):
+            return {"kind": "part", "layer": layer, **f}
+    else:
         f = fitting_at(g, x, y, "", s.items)
         circ = circle_of(face["pts"]) if face else None
         if circ and not (f and f["type"].startswith("v_")):
@@ -1033,7 +1063,7 @@ def read(s, g, face, x, y, r) -> dict:
         if f:
             return {"kind": "part", "layer": layer, **f}
         p = pipe_body(g, x, y) or _from_face(g, x, y) or FT.piece(g, x, y, dirs_near(SH._Rays(g), x, y, .4))
-        if p:
+        if p and not _of_structure(s, p):
             return {"kind": "pipe", "layer": layer, **p}
         if circ:
             return {"kind": "area", "circle": circ, "pts": face["pts"], "layer": layer}

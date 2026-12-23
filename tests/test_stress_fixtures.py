@@ -139,6 +139,10 @@ def test_every_drawing_goes_through_the_whole_program(sheet, name, tmp_path):
     g = within(20, K.build_trace_graph, s)
     within(20, D.check, s, g)
     within(30, K.recognise, s)
+    if name.startswith("05_"):                                                       # nothing says that the bow-tie is equipment: only the engineer takes it
+        bow = next(i for i in s.items if i.layer == "BOWTIE")
+        assert not bow.include and not K.all_issues(s)
+        bow.include = True
     K.resolve_relations(s)
     bad = K.all_issues(s)                                                            # the bow-tie of drawing 05 and nothing else
     assert [q["code"] for v in bad.values() for q in v] == (["crossing"] if name.startswith("05_") else [])

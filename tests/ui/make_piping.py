@@ -112,5 +112,77 @@ def make_flanged(path, deg=0.0):
     doc.saveas(path)
 
 
+def make_station(path, deg=0.0):
+    """A 16" line with heavy flanged fittings that stand close together (class 300, 0.686 wide), turned by ``deg``.
+    Along x, y = 0, everything on layer 0:
+
+      pipe 0 - 4; flange pair with an insulating ring between its plates 4.00 - 4.42; a short spool to 5.20; check valve
+      between flange pairs 5.20 - 6.53, its last weld neck sits right on a short-radius elbow of 8 chords (centre 6.53, R 0.6096);
+      up x = 7.14 to y = 6 with a flange pair on a wide drum at the end. A steel beam (layer STEEL) crosses the first joint,
+      two beams a pipe width apart cross behind the check valve; a 2" line passes beside the spool."""
+    doc = ezdxf.new("R2018", units=4)
+    m = doc.modelspace()
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+
+    def ln(*pts, close=False, lay="0"):
+        q = [((x * c - y * s + OX) * 1000, (x * s + y * c + OY) * 1000) for x, y in pts]
+        for a, b in zip(q, q[1:] + (q[:1] if close else [])):
+            m.add_line(a, b, dxfattribs={"layer": lay})
+    r, R, W, tk, nk = D16 / 2, 1.5 * D16, .686, .0508, .1165
+
+    def fr(o, t):                                                # a frame: along the pipe, across the pipe
+        return lambda u, v: (o[0] + t[0] * u - t[1] * v, o[1] + t[1] * u + t[0] * v)
+
+    def both(F, *pts):
+        ln(*[F(*p) for p in pts]), ln(*[F(u, -v) for u, v in pts])
+
+    def box(F, u0, u1, w):
+        ln(F(u0, -w / 2), F(u1, -w / 2), F(u1, w / 2), F(u0, w / 2), close=True)
+
+    def pipe(F, u0, u1, d=D16):
+        both(F, (u0, d / 2), (u1, d / 2))
+        for u in (u0, u1):
+            ln(F(u, -d / 2), F(u, d / 2))
+
+    def pair(F, u, ring=.0, necks=(1, 1)):
+        """A flange pair from u on; returns where it ends."""
+        if necks[0]:
+            both(F, (u, r), (u + nk, .2305))
+            u += nk
+        box(F, u, u + tk, W)
+        if ring:
+            box(F, u + tk, u + tk + ring, .5)
+        box(F, u + tk + ring, u + 2 * tk + ring, W)
+        u += 2 * tk + ring
+        if necks[1]:
+            both(F, (u, .2305), (u + nk, r))
+            u += nk
+        return u
+    X = fr((0, 0), (1, 0))
+    pipe(X, 0, 4)
+    e = pair(X, 4.0, ring=.03)
+    pipe(X, e, 5.2)
+    a = pair(X, 5.2, ring=.004, necks=(1, 0))
+    b = 6.53 - nk - 2 * tk - .004
+    both(X, (a, W / 2), (a + .12, .25)), both(X, (b - .12, .25), (b, W / 2)), both(X, (a + .12, .25), (b - .12, .25))
+    ln((a + .12, -.25), (b - .12, .25))                          # the flap
+    e = pair(X, b, ring=.004, necks=(0, 1))
+    for k in (-1, 1):
+        q = R + k * r
+        ln(*[(e + q * math.sin(g), R - q * math.cos(g)) for g in (i * math.pi / 16 for i in range(9))])
+    ln((e, -r), (e, r)), ln((e + R - r, R), (e + R + r, R))
+    Y = fr((e + R, 0), (0, 1))
+    pipe(Y, R, 6)
+    z = pair(Y, 6.0, ring=.004, necks=(1, 0))
+    ln(Y(z, -1.1), Y(z, 1.1), Y(z + 3, 1.1), Y(z + 3, -1.1), close=True)            # the drum: its side is the last face
+    for x in (4.13, 4.33):
+        ln((x, -3), (x, 3), lay="STEEL")
+    for x in (e + .15, e + .15 + D16):
+        ln((x, -4), (x, 4), lay="STEEL")
+    both(fr((0, -.6), (1, 0)), (3.5, .03015), (6.2, .03015))
+    doc.saveas(path)
+    return {"joint": 4.21, "valve": (5.2 + e) / 2, "Lv": e - 5.2, "elbow": (e, R), "up": e + R, "top": z}
+
+
 if __name__ == "__main__":
     make(sys.argv[1])

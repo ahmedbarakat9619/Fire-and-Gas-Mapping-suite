@@ -339,6 +339,7 @@ class _Rays:
     """Ray casting against the segments of a PlanarGraph (uses its segment grid)."""
 
     def __init__(self, g):
+        self.g = g
         self.S = g.segs
         self.grid = g._seg_grid
         self.keep = set()                                        # ends of the straight pieces a walk went along
@@ -452,6 +453,18 @@ def _bend_step(R: _Rays, p, t, od, step):
     return (p[0] + t[0] * step, p[1] + t[1] * step), None, t
 
 
+def _square(R, p, t, od, step):
+    """A fitting right behind an elbow: the last direction of the walk is still that of the bend. The weld line there is
+    square to the pipe that goes on: [(its middle, the direction)]."""
+    for _s, k in R.hits(p[0] - t[0] * step, p[1] - t[1] * step, t[0], t[1], 3 * step, n=4):
+        a, b = R.S[k, :2].tolist(), R.S[k, 2:].tolist()
+        n = _u2(-(b[1] - a[1]), b[0] - a[0])
+        n = _orient(n, t)
+        if abs(math.hypot(b[0] - a[0], b[1] - a[1]) - od) <= .03 * od + .002 and .003 < abs(n[0] * t[1] - n[1] * t[0]) < .27:
+            return [(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), n)]
+    return []
+
+
 def _walk(R: _Rays, start, t, od, max_len=600.0, jump_max=None, start_pt=None):
     """March along the pipe from start in direction t. Returns (points, gaps)."""
     step = min(max(od * 0.4, 0.01), 0.25)
@@ -527,7 +540,12 @@ def _walk(R: _Rays, start, t, od, max_len=600.0, jump_max=None, start_pt=None):
             t3 = (t[0] * math.cos(a) - t[1] * math.sin(a), t[0] * math.sin(a) + t[1] * math.cos(a))
             c0 = best[0]
             pr3 = (c0[0] + t3[0] * od * 0.9, c0[1] + t3[1] * od * 0.9)
-            if _measure(R, pr3, t3, od, max_deg=12.0) is not None:
+            tee = _measure(R, pr3, t3, od, max_deg=12.0) is not None
+            if tee:
+                from .fittings import in_joint
+                if in_joint(R.g, p, t):                          # lines behind a flange joint, not a header: the pipe goes on
+                    tee, best = False, None
+            if tee:
                 m2 = best[2]
                 nx, ny = -best[1][1], best[1][0]
                 pr = (c0[0] + best[1][0] * od * 0.9 + nx * (m2[0] - m2[1]) / 2, c0[1] + best[1][1] * od * 0.9 + ny * (m2[0] - m2[1]) / 2)
@@ -540,17 +558,25 @@ def _walk(R: _Rays, start, t, od, max_len=600.0, jump_max=None, start_pt=None):
                 tees.append({"x": round(float(pts[-1][0]), 4), "y": round(float(pts[-1][1]), 4)})
                 break
         lim = min(jump_max, max(1.0, 4 * od)) if best else jump_max
-        k = step * 2
         found = None
-        while k <= lim:
-            q = (p[0] + t[0] * k, p[1] + t[1] * k)
-            m = _measure(R, q, t, od, max_deg=8.0)
-            if m is not None and abs(m[0] - m[1]) / 2 < 0.15 * od:
-                q2 = (q[0] + t[0] * step, q[1] + t[1] * step)
-                if _measure(R, q2, t, od, max_deg=8.0) is not None:
-                    found = (q, m)
-                    break
-            k += max(od * 0.25, 0.02)
+        for p0, t0, fine in [(p, t, 0.25)] + [(*q, 0.25) for q in _square(R, p, t, od, step)] + [(p, t, 0.08)]:   # last: a short straight behind it
+            k = step * 2
+            while k <= lim and not found:
+                q = (p0[0] + t0[0] * k, p0[1] + t0[1] * k)
+                m = _measure(R, q, t0, od, max_deg=8.0)
+                if m is not None and abs(m[0] - m[1]) / 2 < 0.15 * od:
+                    q2 = (q[0] + t0[0] * step, q[1] + t0[1] * step)
+                    # behind the fitting the pipe goes straight on, or turns at once (then its edges must be exactly there)
+                    if _measure(R, q2, t0, od, max_deg=8.0) is not None or abs(m[0] + m[1] - od) < 0.015 * od + 5e-4 and abs(m[0] - m[1]) < 0.06 * od \
+                            and _bend_step(R, q, t0, od, step)[1] is not None:
+                        found = (q, m)
+                k += max(od * fine, 0.02)
+            if found:
+                if t0 is not t:
+                    pts[-1:] = [p0] if len(pts) > 1 else [p, p0]
+                    R.keep.add(p0)
+                p, t = p0, t0
+                break
         if found:  # straight on through the fitting (a tee's branch is reported)
             if best:
                 branches.append({"x": round(float(best[0][0]), 4), "y": round(float(best[0][1]), 4),

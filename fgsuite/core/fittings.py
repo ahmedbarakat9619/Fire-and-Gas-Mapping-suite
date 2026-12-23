@@ -32,6 +32,11 @@ def _flange_dn(W, tol=.015):
     return v[1] if v[0] <= tol * W + .001 else 0
 
 
+def _flange_of(od, W, tol=.015):
+    """Is a flange of width W made for this pipe?"""
+    return any(abs(w / 1000 - W) <= tol * W + .001 for w in PD._FLANGE.get(PD.dn_of_od(od) or 0) or ())
+
+
 def _longest(od):
     """No valve of this pipe size is longer (m)."""
     return max(.25, 2.2 * PD.valve_l(PD.dn_of_od(od) or PD.near(od * 1000)))
@@ -89,7 +94,10 @@ class Axis:
         self.lo, self.hi, self.p, self.t = lo, hi, (p[0] - t[1] * k0, p[1] + t[0] * k0), t
         # lines across: (s, width, drawn right through); the middle may be hidden behind something
         self.faces = []
-        for s, iv in L.cross_lines():
+        self.wide = L.cross_lines()
+        self.k0 = k0
+        self.slant = L.slope - [0, k0, 0, k0]                    # sloping lines of one side too
+        for s, iv in self.wide:
             left, right = [(b - k0, a < k0) for a, b in iv if b > k0], [(k0 - a, b > k0) for a, b in iv if a < k0]
             for w, full in left:
                 m = [v for v in right if abs(v[0] - w) <= .012 * w + .0012]
@@ -143,14 +151,14 @@ class Axis:
             for a0, wa, a1, wb in self.slopes:
                 if sg < 0:
                     a0, wa, a1, wb = a1, wb, a0, wa
-                if abs(a0 - c) <= tol and wb < wa and wa <= (.97 * W if w is None else w + .004) and abs(a1 - a0) > .003:
+                if abs(a0 - c) <= tol and (a1 - c) * sg > .002 and wb < wa and wa <= (.97 * W if w is None else w + .004) and abs(a1 - a0) > .003:
                     if w is None or abs(wa - w) <= .004:
                         if best is None or wa > best[1]:
                             best = (a1, wa, wb)
             if best is None:
                 break
             c, w = best[0], best[2]
-            if _std(w, .035) and any(abs(f[0] - c) <= tol and abs(f[1] - w) <= .02 * w + .002 for f in self.faces):
+            if _std(w, .035) and abs(c - s) > .03 * W and any(abs(f[0] - c) <= tol and abs(f[1] - w) <= .02 * w + .002 for f in self.faces):
                 break                                            # the weld to the pipe (or to a reducer)
         if w is not None and _std(w, .035) and abs(c - s) <= .75 * W:
             return c, _std(w, .035)
@@ -174,12 +182,24 @@ class Axis:
                         if not any(w < .9 * W and _std(w, .02) and u < a - .02 * W and v > b + .02 * W for w, u, v in self.strips) or fa and fb and _flange_dn(W):
                             out.append((a, b, W, fa and fb))
                     break
-        return out
+        # the other flange of a pair may touch something wider (a drum, a casing): its last face is then part of a longer line
+        for a, b, W, full in list(out):
+            for w, u, v in self.strips:
+                if abs(w - W) > .015 * W + .001 or not .045 * W <= v - u <= .4 * W or not (-.003 <= u - b <= .03 * W + .003 or -.003 <= a - v <= .03 * W + .003):
+                    continue
+                e = v if u > a else u
+                if not any(u - .003 < q[1] and q[0] < v + .003 and q[:2] != (a, b) for q in out) and any(
+                        abs(s - e) <= .003 and i <= self.k0 - W / 2 + .003 and j >= self.k0 + W / 2 - .003 for s, iv in self.wide for i, j in iv):
+                    out.append((u, v, W, full))
+        return sorted(out)
 
     def joints(self):
         """Plates that belong together, with their necks: dicts in rising order."""
-        J = []
-        for a, b, W, full in self.plates():
+        J, pl = [], self.plates()
+        # a ring, a gasket or an insulating set between two equal flanges is part of the joint, whatever its own width is
+        eq = lambda u, v: abs(u[2] - v[2]) <= .06 * u[2] and v[0] - u[1] <= .12 * u[2] + .003  # noqa: E731
+        pl = [m for m in pl if not any(eq(u, v) and u[1] - NEAR <= m[0] and m[1] <= v[0] + NEAR and m[2] < .94 * u[2] for u in pl for v in pl if u[0] < v[0])]
+        for a, b, W, full in pl:
             if J and a - J[-1]["b"] <= .12 * W + .003 and (abs(W - J[-1]["W"]) <= .06 * W or a - J[-1]["b"] <= .03 * W and abs(W - J[-1]["W"]) <= .15 * W) and len(J[-1]["pl"]) < 3:
                 J[-1].update(b=b, W=max(W, J[-1]["W"]), full=full or J[-1]["full"])
                 J[-1]["pl"].append((a, b))
@@ -234,6 +254,13 @@ class Axis:
                 n = [q["nb"] if q is A else q["na"] for q in (A, B)]
                 if all(k and abs(k[1] - w) < .05 * w for k in n):
                     return ""                                    # a flanged pipe spool
+        for n, s, sg in ((A["nb"], a, 1), (B["na"], b, -1)):     # a weld neck and the pipe behind it: no valve starts like that
+            if n and abs(n[0] - s) > .002 and any(abs(q[0] - n[1]) <= .02 * n[1] + .001 and abs((q[1] if sg > 0 else q[2]) - n[0]) <= .004 and q[2] - q[1] >= .3 * n[1] for q in self.strips):
+                return ""
+        flap = [q for q in self.slant if q[0] > a - .003 and q[2] < b + .003 and q[2] - q[0] > .5 * L and q[1] * q[3] < 0
+                and abs(abs(q[1]) - abs(q[3])) < .1 * W and abs(q[1] - q[3]) > .4 * W]
+        if flap and all(q[1] * flap[0][1] > 0 for q in flap):    # one line from corner to corner (two of them: a gate valve)
+            return "v_check"
         half = [q for q in self.strips if q[2] > a and q[1] < b] + [q for q in self.slopes if q[2] > a + .002 and q[0] < b - .002]
         if not half:
             return ""
@@ -257,6 +284,7 @@ class Axis:
             od = [n[1] for n in (None if pre else na, None if post else nb) if n]
             if not od and _flange_dn(A["W"]) and _flange_dn(B["W"]):
                 od = [PD.od(_flange_dn(A["W"]))]                 # the pipe is hidden: the size its flanges are for
+            od = [d for d in od if _flange_of(d, A["W"]) or _flange_of(d, B["W"])] or od
             if not od:
                 continue
             if B["a"] - A["b"] > _longest(max(od)):
@@ -271,7 +299,11 @@ class Axis:
             if i in used:
                 continue
             od = [n[1] for n in (j["na"], j["nb"]) if n]
+            fit = [d for d in od if _flange_of(d, j["W"])]       # lines behind it may look like another pipe: the size the flange is made for
+            od = fit or od
             if not od or not 1.12 * max(od) <= j["W"] <= 4 * max(od):
+                continue
+            if not fit and _std(j["W"], .012) and max(od) > .08:      # as wide as a pipe and no flange of this size: a weld ring or a reducer end
                 continue
             top = max(PD._FLANGE.get(PD.dn_of_od(max(od)) or 0) or (4000 * max(od),)) / 1000
             if j["W"] > 1.45 * top or len(j["pl"]) == 1 and (j["b"] - j["a"] > .2 * j["W"] and not (j["full"] and any(abs(w / 1000 - j["W"]) < .03 * j["W"] for w in PD._FLANGE.get(PD.dn_of_od(max(od)) or 0) or ()))):
@@ -349,6 +381,11 @@ def on_axis(g, a, b, od, reach=1.5) -> list:
     return [ax.part(q) for q in ax.groups()]
 
 
+def in_joint(g, p, t) -> bool:
+    """Does a point on the axis of a pipe lie in a flange joint (or a flanged valve)?"""
+    return any(q["s0"] - .002 <= 0 <= q["s1"] + .002 for q in Axis(g, p, t, -1.5, 1.5).groups())
+
+
 def body_in(g, a, b, od) -> bool:
     """Something wider than the pipe is drawn round the axis in the gap a - b."""
     L = math.dist(a, b)
@@ -356,6 +393,25 @@ def body_in(g, a, b, od) -> bool:
     e = .02 * L
     return len([1 for s, w, _f in ax.faces if e < s < L - e and w > 1.05 * od]) + len([1 for q in ax.strips + [(max(q[1], q[3]), q[0], q[2]) for q in ax.slopes]
                                                                                        if q[0] > 1.05 * od and q[2] > e and q[1] < L - e]) >= 2
+
+
+def paired(g, path, od) -> bool:
+    """The two edges of a pipe belong together: on one leg at least they begin or end side by side, or a line (a weld, an
+    end) goes exactly from the one to the other. Two unrelated lines that are a pipe size apart do neither."""
+    P = [p[:2] for p in path]
+    for a, b in sorted(zip(P, P[1:]), key=lambda e: -math.dist(*e))[:6]:
+        L = math.dist(a, b)
+        if L < .3 * od:
+            continue
+        loc = _Local(g, a, ((b[0] - a[0]) / L, (b[1] - a[1]) / L), -.6 * od, L + .6 * od, .7 * od)
+        A = loc.along[loc.along[:, 2] - loc.along[:, 0] > min(.5 * od, .3 * L)]
+        k, tol = (A[:, 1] + A[:, 3]) / 2, .025 * od + .002
+        E = [np.unique(A[np.abs(k - s * od / 2) <= tol][:, [0, 2]]) for s in (1, -1)]
+        if all(len(e) for e in E) and float(np.abs(E[0][:, None] - E[1][None, :]).min()) <= .01 * od + .002:
+            return True
+        if any(abs(v - u - od) <= .02 * od + .002 and abs(u + v) < .05 * od + .004 for _s, iv in loc.cross_lines() for u, v in iv):
+            return True
+    return False
 
 
 def looks_real(g, a, b, od) -> bool:
@@ -367,9 +423,11 @@ def looks_real(g, a, b, od) -> bool:
     loc = _Local(g, a, ((b[0] - a[0]) / L, (b[1] - a[1]) / L), -.1, L + .1, .6 * od)
     A = loc.along
     k = (A[:, 1] + A[:, 3]) / 2
-    ins = [float(k[q].mean()) for q in _groups(k, .004) if .06 * od < abs(k[q].mean()) < .44 * od
+    ins = [float(k[q].mean()) for q in _groups(k, .004) if .01 * od + .0008 < abs(k[q].mean()) < .44 * od
            and sum(v - u for u, v in _union([(max(A[i, 0], 0), min(A[i, 2], L)) for i in q])) > .5 * L]
     odd = [v for v in ins if not any(abs(v + w) < .03 * od for w in ins)]
+    if any(_std(od / 2 - s * v, .01) for v in odd for s in (1, -1)):
+        return False                                             # that line and one of the edges are a pipe of their own
     return len(odd) < 1 or any(abs(b - a - od) < .02 * od + .002 and abs(a + b) < .05 * od + .004 for _s, iv in loc.cross_lines() for a, b in iv)
 
 
@@ -438,7 +496,10 @@ def piece(g, x, y, dirs) -> dict | None:
                         if abs(e - s) <= .004 and abs(we - w) <= .02 * w + .002:
                             return True
                     return any(abs((q[1] if sg > 0 else q[2]) - s) <= .004 and q[0] > 1.1 * w and q[2] - q[1] <= .4 * q[0] for q in ax.strips)
-                if goes_on(a, -1) or goes_on(b, 1):
+                e = goes_on(a, -1), goes_on(b, 1)
+                if all(e) or any(e) and w < .5:                   # wide "pipes" are nearly always something else
+                    if w >= .5 and b - a < w:
+                        continue
                     P = [(ax.p[0] + t[0] * s, ax.p[1] + t[1] * s) for s in (a, b)]
                     return {"path": [[round(float(v), 4) for v in p] for p in P], "od": round(float(w), 4), "length": round(float(b - a), 3), "gaps": [], "branches": [],
                             "quality": 1.0, "standard_od": True}
