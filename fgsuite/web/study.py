@@ -19,7 +19,7 @@ from dataclasses import asdict, replace
 import numpy as np
 
 from ..core import refdata as R
-from ..core.isa_check import stamp_scenarios
+from ..core.isa_check import confirm_scenarios, scenario_state, scenarios_of, stamp_scenarios
 from ..core.model import (Detector, Fitting, LeakSource, Obstacle, PipeRun, Project, UserDecision)
 from . import native
 
@@ -32,6 +32,7 @@ def _shape_sig(o) -> int:
     return zlib.crc32(repr([round(float(getattr(o, f)), 3) for f in SHAPE_F if hasattr(o, f)]).encode())
 
 
+OVER = 1e-4                # grade A* asks for more than its target
 MOST = 250                 # detectors one automatic run may add in one zone, unless the engineer gives a number
 
 
@@ -250,7 +251,7 @@ class Study:
                 if r.grade == "N/A":
                     continue
                 n = len(zone_detectors_for(p, z, hz))
-                row = {"zone": z.id, "hazard": hz, "grade": r.grade, "target": r.target, "min_acc": r.min_acceptable, "n": n,
+                row = {"zone": z.id, "hazard": hz, "grade": r.grade, "target": r.target, "strict": r.strict, "min_acc": r.min_acceptable, "n": n,
                        "own": sum(1 for q in p.detectors if q.zone_id == z.id and q.kind in KINDS_FOR[hz]),
                        "achieved": None, "cov1": None, "cov2": None, "verdict": "-", "gap": None}
                 try:
@@ -288,6 +289,10 @@ class Study:
         gov, todo = governing(p, None), []
         for k, r in cov.items():
             g = gov.get(k)
+            if r["strict"]:
+                r = {**r, "target": r["target"] + OVER}
+            if g and g["source"] != "Detect3D":
+                g = None
             if d.get("only") and k not in d["only"]:
                 continue
             if goal:
@@ -508,7 +513,11 @@ class Study:
 
         def prog(v):
             self.progress[key] = v
-        new, hist = optimise(p, z, hz, tmpl, float(d.get("target", 0.9)), int(d.get("k", 2)), int(d.get("n", 10)),
+        from ..core.ranking import rank_zone
+        goal, rk = float(d.get("target", 0.9)), rank_zone(p, z)[hz]
+        if rk.strict and abs(goal - rk.target) < OVER:
+            goal = rk.target + OVER
+        new, hist = optimise(p, z, hz, tmpl, goal, int(d.get("k", 2)), int(d.get("n", 10)),
                              float(d.get("spacing") or self._spacing(z, hz)), progress=prog, beams=d.get("beams") or False)
         self.progress[key] = 100
         return {"new": [asdict(x) for x in new], "history": [[n, _r(c)] for n, c in hist]}
@@ -1208,6 +1217,10 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
         if path == "/study/effectiveness":
             from ..core.effectiveness import case_coverage, evaluate, study_arch
             out = []
+            if d.get("confirm"):
+                confirm_scenarios(p, d["confirm"])
+                st.dirty = True
+                st.autosave()
             for c in p.effectiveness:
                 cov = case_coverage(p, c)
                 er = evaluate(c, cov, d.get("arch") or study_arch(p))
@@ -1216,9 +1229,8 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             from ..core.coverage import scenario_coverage
             sc = {}
             for z in p.zones:
-                ss = [s for s in p.scenarios if s.zone_id == z.id]
-                if ss:
-                    sc[z.id] = [scenario_coverage(ss, "1ooN"), scenario_coverage(ss, "2ooN")]
+                sc[z.id] = {h: {"one": scenario_coverage(ss, "1ooN"), "two": scenario_coverage(ss, "2ooN"), "state": scenario_state(p, z, h)}
+                            for h in ("gas", "toxic") for ss in [scenarios_of(p, z, h)] if ss}
             return {"cases": out, "scenarios": sc}
         # ---------------------------------------------------------------- Detect3D
         if path == "/study/d3d/export":

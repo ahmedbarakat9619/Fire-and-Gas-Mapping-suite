@@ -1277,14 +1277,41 @@ def _next_id(used, pre):
     return f"{pre}{n}"
 
 
+def _flat(it) -> tuple:
+    q = it.footprint() or [(0, 0)]
+    return min(p[0] for p in q), min(p[1] for p in q), max(p[0] for p in q), max(p[1] for p in q)
+
+
+def _same_place(it, others) -> bool:
+    """The same part read twice: most of its outline lies inside another one of its kind."""
+    def inside(x, y, P):
+        hit = False
+        for (x0, y0), (x1, y1) in zip(P, P[1:] + P[:1]):
+            if (y0 > y) != (y1 > y) and x < x0 + (y - y0) / (y1 - y0) * (x1 - x0):
+                hit = not hit
+        return hit
+    line, q = ("pipe", "run"), [tuple(v[:2]) for v in it.footprint()]
+    if not q:
+        return False
+    c = sum(v[0] for v in q) / len(q), sum(v[1] for v in q) / len(q)
+    q = [(v[0] + .02 * (c[0] - v[0]), v[1] + .02 * (c[1] - v[1])) for v in q]          # a little in: outlines that coincide count
+    for o in others:
+        if o.kind == it.kind or o.kind in line and it.kind in line:
+            P = [tuple(v[:2]) for v in o.footprint()]
+            if sum(inside(*v, P) for v in q) >= .6 * len(q):
+                return True
+    return False
+
+
 def suggest(s: Session, area=None, graph=None) -> dict:
     """What the program recognises, as CANDIDATES: the user's own items and confirmed leaks are kept.
     ``area`` (x0, y0, x1, y1 in local metres): only what lies in it; the candidates outside it stay."""
     was = s.items, s.leaks, s.settings.get("window"), getattr(s, "found", [])
     out = lambda x, y: area is not None and not (area[0] <= x <= area[2] and area[1] <= y <= area[3])  # noqa: E731
-    mid = lambda it: (lambda P: (sum(q[0] for q in P) / len(P), sum(q[1] for q in P) / len(P)) if P else (0, 0))(it.footprint())  # noqa: E731
-    keep = [it for it in s.items if not it.candidate or out(*mid(it))]
-    keep_leaks = [l for l in s.leaks if l.confirmed or l.kind == "user" or l.parent or leak_state(l) == "rejected" or out(l.x, l.y)]
+    keep = [it for it in s.items if not it.candidate or any(out(*q[:2]) for q in it.footprint())]      # one that is cut by the edge is not read again: it stays
+    cut = [it for it in keep if it.candidate and not all(out(*q[:2]) for q in it.footprint())]
+    near = lambda x, y, b: b[0] - .3 <= x <= b[2] + .3 and b[1] - .3 <= y <= b[3] + .3  # noqa: E731
+    keep_leaks = [l for l in s.leaks if l.confirmed or l.kind == "user" or l.parent or leak_state(l) == "rejected" or out(l.x, l.y) or any(near(l.x, l.y, _flat(it)) for it in cut)]
     try:
         if area is not None:
             tf, w = s.cad_settings().transform(), was[2]
@@ -1300,6 +1327,8 @@ def suggest(s: Session, area=None, graph=None) -> dict:
     used = {it.id for it in keep}
     new = []
     for it in s.items:
+        if cut and _same_place(it, cut):
+            continue
         it.candidate, it.src = True, "suggest"
         base, k = it.id, 1
         while it.id in used:

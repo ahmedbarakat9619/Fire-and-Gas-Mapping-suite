@@ -16,6 +16,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 from .. import APP_NAME, __version__
 from .integrity import results_for, stale
+from .isa_check import scenario_result, scenario_state, scenarios_of
 from . import refdata as R
 from .coverage import achieved, graded_buffer, result
 from .design_basis import all_decisions, range_cap, zone_basis
@@ -128,7 +129,7 @@ def verdict(value, target, min_acc, strict=False):
         return "-"
     if value >= target - 1e-9 and not (strict and value <= target + 1e-9):
         return "PASS"
-    if min_acc is not None and value >= min_acc - 1e-9:
+    if min_acc is not None and value >= min_acc - 1e-9 and not (strict and min_acc >= target - 1e-9):
         return "MARGINAL"
     return "FAIL"
 
@@ -458,12 +459,18 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
             d3 = results_for(project, z.id, hz, False)
             if include_builtin_maps:
                 cr = result(project, z, hz)
-                val = achieved(project, cr)
+                val, for_info = achieved(project, cr), bool(scenario_state(project, z, hz))
                 rows.append((z.name, HAZARD_EN[hz], "Suite (preliminary)", _pct(cr.f0), _pct(cr.f1), _pct(cr.f2),
-                             _pct(cr.cov_1oon), _pct(cr.cov_2oon), r.target_text, verdict(val, r.target, r.min_acceptable, r.strict)))
+                             _pct(cr.cov_1oon), _pct(cr.cov_2oon), r.target_text,
+                             "for information" if for_info else verdict(val, r.target, r.min_acceptable, r.strict)))
                 img = save_zone_map(os.path.join(tmp, f"{z.id}_{hz}.png"), project, z, cr, hz,
                                     f"{z.name} - {HAZARD_EN[hz]} coverage (worst level, graded volume)")
                 maps.append((img, f"{z.name} - {HAZARD_EN[hz]}: 1ooN {cr.cov_1oon:.0%}, 2ooN {cr.cov_2oon:.0%}"))
+            if scenario_state(project, z, hz):
+                sr = scenario_result(project, z, hz)
+                val = None if sr is None else sr[1] if ph.two_oo_n() else sr[0]
+                rows.append((z.name, HAZARD_EN[hz], "Scenarios (entered)" if sr else "Scenarios (missing or out of date)", _pct(sr and 1 - sr[0]), "-", _pct(sr and sr[1]), _pct(sr and sr[0]),
+                             _pct(sr and sr[1]), r.target_text, verdict(val, r.target, r.min_acceptable, r.strict)))
             for x in d3:
                 one = x.one_oo_n()
                 two = x.cov_2plus
@@ -472,7 +479,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                        + (f", grade {x.grade} row" if x.grade else ""))
                 rows.append((z.name, HAZARD_EN[hz], src, _pct(x.cov_0), _pct(x.cov_1),
                              _pct(x.cov_2plus), _pct(one), _pct(two), r.target_text,
-                             "OUT OF DATE" if stale(project, x) else verdict(val, r.target, r.min_acceptable, r.strict)))
+                             "OUT OF DATE" if stale(project, x) else "for information" if scenario_result(project, z, hz) else verdict(val, r.target, r.min_acceptable, r.strict)))
     _table(doc, ["Zone", "Hazard", "Source", "0 det.", "1 det.", "2+ det.", "1ooN", "2ooN", "Target", "Result"],
            rows, font=7)
     doc.add_paragraph("PASS = target achieved; MARGINAL = below target but >= EGPC §8.5 minimum acceptable 80 % "
@@ -516,13 +523,14 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         from .coverage import scenario_coverage
         H2("Scenario coverage (ISA B.4)")
         for z in project.zones:
-            sc = [s for s in project.scenarios if s.zone_id == z.id]
+          for hz in ("gas", "toxic"):
+            sc = scenarios_of(project, z, hz)
             if not sc:
                 continue
             _table(doc, ["Scenario", "Frequency (/yr)", "Conditional prob.", "1ooN", "2ooN"],
                    [(s.name, f"{s.frequency:.2e}", f"{s.weight:.3g}", "Yes" if s.detected_1oon else "No",
                      "Yes" if s.detected_2oon else "No") for s in sc], font=7)
-            doc.add_paragraph(f"{z.name}: frequency-weighted scenario coverage 1ooN = "
+            doc.add_paragraph(f"{z.name}, {HAZARD_EN[hz].lower()}: frequency-weighted scenario coverage 1ooN = "
                               f"{_pct(scenario_coverage(sc, '1ooN'))}, 2ooN = {_pct(scenario_coverage(sc, '2ooN'))}.")
 
     # ------------------------------------------------------------------ 10 effectiveness
@@ -543,7 +551,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                 ("Required RRF / effectiveness", f"{er.required_rrf:.1f} / {er.required_eff:.1%}"),
                 ("Detector coverage", "not known" if not known else f"{er.coverage:.1%} - " + (
                     f"typed, source: {c.coverage_ref.strip() or 'not stated'}; the mapping gives {_pct(case_coverage(project, replace(c, use_mapping_coverage=True)))}"
-                    if er.coverage_from == "typed" else "from the mapping of this study")),
+                    if er.coverage_from == "typed" else "from the scenarios of this study" if scenario_state(project, z, c.hazard) else "from the mapping of this study")),
                 ("Coverage this risk needs", "-" if er.needed_cov is None else "more than 100 %: not reachable" if er.needed_cov > 1 else f"{er.needed_cov:.1%}"),
                 ("PFDavg sensor / logic / final", f"{er.pfd_sensor:.2e} / {er.pfd_logic:.2e} / {er.pfd_final:.2e}"),
                 ("FGS safety availability", f"{er.availability:.2%} - confirmed by: {c.availability_ref.strip() or 'not stated'}"),
@@ -552,7 +560,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                 ("FGS effectiveness", f"{er.effectiveness:.1%}" if known else "not known"),
                 ("Achieved RRF", f"{er.rrf:.1f}" if known else "not known"),
                 ("Mitigated frequency", f"{er.mitigated_freq:.2e} /yr" if known else "not known"),
-                ("Response time", "not stated" if er.response_s is None else f"{er.response_s:g} s" + (f", allowed {c.t_allowed:g} s" if c.t_allowed else ", allowed time not stated")),
+                ("Response time", "not stated" if er.response_s is None else f"{er.response_s:g} s" + ("" if c.response_known() or not c.t_allowed else " so far, not all parts are given") + (f", allowed {c.t_allowed:g} s" if c.t_allowed else ", allowed time not stated")),
                 ("Result", {"PASS": "PASS", "FAIL": "FAIL"}.get(er.result) or f"OPEN - no verdict: {er.todo[0][0]}"),
             ], widths=[6, 10])
             if known:

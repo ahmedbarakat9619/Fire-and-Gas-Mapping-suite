@@ -179,12 +179,103 @@ def test_b4_scenario_method_decides_the_verdict_and_goes_out_of_date():
     p.detectors = [Detector(tag="GD-1", kind="point_gas", zone_id=z.id, x=10, y=10, z=3)]
     assert item(p, "scenario")["state"] == "open"
     old = dataclasses.replace(p, scenarios=[])
+    assert governing(p, None)[f"{z.id}|gas"]["verdict"] == "-", "the coverage of the volume does not stand in for scenarios that are missing"
     p.scenarios = [Scenario(zone_id=z.id, name="a", frequency=1e-3, weight=1, detected_1oon=True), Scenario(zone_id=z.id, name="b", frequency=3e-3, weight=1)]
     IC.stamp_scenarios(old, p)
     g = governing(p, None)[f"{z.id}|gas"]
     assert g["achieved"] == pytest.approx(.25) and g["verdict"] == "FAIL" and g["source"] == "Scenarios"
     p.detectors[0].x = 15
-    assert IC.scenarios_stale(p, z) and IC.scenario_result(p, z, "gas") is None and "changed" in item(p, "scenario")["note"]
+    assert IC.scenarios_stale(p, z) and IC.scenario_result(p, z, "gas") is None and "not confirmed" in item(p, "scenario")["note"]
+    assert governing(p, None)[f"{z.id}|gas"]["achieved"] is None
+    IC.confirm_scenarios(p, z.id)
+    assert IC.scenario_result(p, z, "gas")[0] == pytest.approx(.25)
+
+
+def test_b4_the_page_cannot_lose_the_layout_an_answer_belongs_to(tmp_path):
+    """The page sends the study without the stamps the server made."""
+    p, z = plant("A", gas_method="scenario", action_mode="alarm_only")
+    p.detectors = [Detector(tag="GD-1", kind="point_gas", zone_id=z.id, x=10, y=10, z=3)]
+    p.scenarios = [Scenario(zone_id=z.id, name="a")]
+    page = p.to_dict()
+    one = Project.from_dict(page)
+    IC.stamp_scenarios(p, one)
+    page["scenarios"][0]["detected_1oon"] = True
+    two = Project.from_dict(page)
+    IC.stamp_scenarios(one, two)
+    assert IC.scenario_state(two, two.zones[0], "gas") == "ok"
+    page["detectors"] = []
+    three = Project.from_dict(page)
+    IC.stamp_scenarios(two, three)
+    assert IC.scenario_state(three, three.zones[0], "gas") == "old"
+    assert IC.scenario_state(Project.from_dict(page), Project.from_dict(page).zones[0], "gas") == "old", "a file without stamps is not confirmed"
+
+
+def test_b4_gas_and_toxic_scenarios_of_one_zone_are_kept_apart():
+    p, z = plant(hazards="all", gas_method="scenario", action_mode="alarm_only")
+    p.equipment[0].h2s_ppm = 5000
+    p.scenarios = [Scenario(zone_id=z.id, detected_1oon=True), Scenario(zone_id=z.id, hazard="toxic")]
+    IC.confirm_scenarios(p, z.id)
+    assert IC.scenario_result(p, z, "gas")[0] == 1 and IC.scenario_result(p, z, "toxic")[0] == 0
+
+
+def test_words_never_hide_a_calculated_failure():
+    p, z = plant("A", "toxic", toxic_philosophy="perimeter")
+    p.equipment[0].h2s_ppm = 5000
+    p.isa = {"perimeter": "north side only", "response": "see data sheet"}
+    p.detectors = [Detector(tag="TD-1", kind="toxic", zone_id=z.id, x=10, y=10, z=1.5)]
+    assert item(p, "perimeter")["state"] == "open"
+    p.detectors[0].y = 20
+    assert item(p, "perimeter")["state"] == "part", "one side is enough when the engineer says which"
+    p.effectiveness = [case(zone_id=z.id, hazard="toxic", t_detect=500, t_logic=0, t_final=0, t_action=0, t_allowed=60)]
+    assert item(p, "response")["state"] == "open" and "500 s of 60 s" in item(p, "response")["note"]
+
+
+def test_a1_a_cold_liquid_that_is_set_to_liquid_by_hand_is_found():
+    p, _z = plant()
+    p.equipment[0].phase = "volatile_liquid"
+    assert item(p, "cold")["state"] == "open" and "by hand" in item(p, "cold")["note"]
+
+
+def test_4_4_a_leak_outside_every_zone_is_not_forgotten():
+    p, z = plant(gas_philosophy="release")
+    p.leak_sources = [LeakSource(tag="L1", x=5, y=5, z=1, confirmed=True), LeakSource(tag="L9", x=90, y=5, z=1, confirmed=True)]
+    assert "L9" in item(p, "release")["note"] and item(p, "release")["state"] == "open"
+
+
+def test_a8_the_automatic_layout_goes_beyond_90_percent_for_a_star(tmp_path):
+    from fgsuite.web.study import Study
+    p, z = plant("A*", action_mode="alarm_only", apply_egpc_relaxation=False)
+    z.x1, z.y1, z.ceiling_z = 5, 5, 4
+    s = Study(str(tmp_path))
+    s.p = p
+    r = s.auto_layout({"fresh": True, "types": "point"})["rows"][0]
+    assert r["after"] > .9 and r["after"] >= r["target"] > .9
+
+
+def test_what_changes_the_coverage_puts_a_result_out_of_date():
+    from fgsuite.core.integrity import fingerprint
+    p, z = plant("A")
+    p.detectors = [Detector(tag="GD-1", kind="point_gas", zone_id=z.id, x=10, y=10, z=3, alarm_high=.9, alarm_unit="%LEL")]
+    a = fingerprint(p, z, "gas")
+    p.detectors[0].alarm_unit = "LEL"
+    p.d3d_settings["cloud_conc_lel"] = .8
+    b = fingerprint(p, z, "gas")
+    p.d3d_settings["cloud_conc_lel"] = 1
+    c = fingerprint(p, z, "gas")
+    p.philosophy.point_action_pct, p.detectors[0].alarm_high = 120, None
+    assert len({a, b, c, fingerprint(p, z, "gas")}) >= 3 and a != b
+
+
+def test_the_company_report_tells_accepted_from_achieved():
+    from fgsuite.core.report_content import blocks
+    p, z = plant("A*", action_mode="alarm_only")
+    p.detectors = [Detector(tag="GD-1", kind="point_gas", zone_id=z.id, x=10, y=10, z=3)]
+    store(p, [Detect3DResult(zone_id=z.id, hazard="gas", cov_0=.18, cov_1=.82, cov_2plus=0)])
+    t = " ".join(str(b[1]) for b in blocks(p))
+    assert "achieves the coverage targets" not in t and "Accepted with the minimum of EGPC" in t
+    p.d3d_results = []
+    p.philosophy.gas_method = "scenario"
+    assert "not known yet for: Z1" in " ".join(str(b[1]) for b in blocks(p))
 
 
 # ------------------------------------------------------------------------------------------------ 4.6.6 - 4.6.11, Annex C and D: effectiveness
@@ -218,6 +309,8 @@ def test_table_4_nothing_is_called_confirmed_before_it_is():
 def test_annex_a_above_rrf_10_the_coverage_follows_from_the_effectiveness():
     r = evaluate(case(tolerable_freq=2e-5), .9)
     assert r.required_rrf == pytest.approx(50) and r.needed_cov == pytest.approx(.98 / r.availability / .95) and any("factor up to 10" in n for n in r.notes)
+    r = evaluate(case(tolerable_freq=8e-5, mitigation_cat="2", mitigation_eff=1), .95)
+    assert r.result == "OPEN" and r.meets, "Table 4: above 10 the other two factors are calculated as well"
 
 
 @pytest.mark.parametrize("cat,eff,want", [("1", 1.0, "OPEN"), ("3", 1.0, "OPEN"), ("2", 1.0, "PASS"), ("1", .95, "PASS")])
@@ -231,12 +324,15 @@ def test_d2_frequency_is_built_from_its_parts():
 
 
 def test_4_6_11_a_function_that_comes_too_late_fails():
+    part = evaluate(case(t_detect=5, t_allowed=60), .95)
+    assert any("not all parts" in x[0] for x in part.todo) and evaluate(case(t_detect=70, t_allowed=60), .95).result == "FAIL"
     c = case(t_detect=10, t_logic=2, t_final=30, t_action=60, t_allowed=60)
     assert evaluate(c, .95).result == "FAIL" and evaluate(dataclasses.replace(c, t_allowed=120), .95).result == "PASS"
 
 
 def test_4_6_9_utilities_count_when_the_function_is_energised_to_trip():
     a, b = evaluate(case(), .95), evaluate(case(trip_mode="energise", support_pfd=.05), .95)
+    assert evaluate(case(trip_mode="energise"), .95).result == "OPEN"
     assert b.pfd_total == pytest.approx(a.pfd_total + .05) and any("utilities" in t[0] for t in evaluate(case(trip_mode="energise"), .95).todo)
 
 
@@ -257,7 +353,7 @@ def test_4_6_7_performance_requirements_are_one_row_per_function():
     p, z = plant("A")
     p.effectiveness = [case(zone_id=z.id, hazard="gas", shared_with="none", t_detect=5, t_allowed=60)]
     r = requirement_rows(p)[0]
-    assert r[0].startswith("Z1") and "2.0e-06 /h, 12 months" in r[3] and r[5] == "5 / 60" and r[6] == "de-energise to trip" and r[7] == "none"
+    assert r[0].startswith("Z1") and "2.0e-06 /h, 12 months" in r[3] and r[5] == "5 so far / 60" and r[6] == "de-energise to trip" and r[7] == "none"
 
 
 # ------------------------------------------------------------------------------------------------ clause 5: life cycle

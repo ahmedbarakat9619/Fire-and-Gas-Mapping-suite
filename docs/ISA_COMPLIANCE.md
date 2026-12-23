@@ -2,7 +2,7 @@
 
 The requirements are paraphrased in the words of this project; the text of the document is copyright of ISA and is not reproduced. ISA-TR84.00.07 is a technical report (guidance), so "met" means that the program does, or asks the engineer for, what the clause describes. It is not a certificate, and the engineer stays responsible for the study.
 
-**182 points: 144 met, 29 partly, 0 not met, 9 outside the program** (installation, maintenance, tools of others). Tests: `tests/test_isa_compliance.py`. In a study: step Justification, "ISA-TR84.00.07 check"; in the report: section of the same name.
+**182 points: 143 met, 30 partly, 0 not met, 9 outside the program** (installation, maintenance, tools of others). Tests: `tests/test_isa_compliance.py`. In a study: step Justification, "ISA-TR84.00.07 check"; in the report: section of the same name.
 
 ## What is only partly met
 
@@ -17,6 +17,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | 4.6 | Hazard assessment takes account of flammability/toxicity, temperature, pressure, frequency, leak size, ignition, accumulation and environment. | Leak size is not modelled; the design cloud stands for it |
 | 4.6.6 Table 5 | Leak-size, flame-size, jet and pool fires as other design bases. | Own radiant heat per zone; jet and pool fires are not modelled geometrically |
 | 4.6.6 | When a fire scenario is modelled, consider the damage/injury heat levels and the level the detector can see. | Own radiant heat per zone; jet and pool fires are not modelled geometrically |
+| 4.6.6 Table 6 | Release-based gas design basis by leak size and rate. | By the size of the design cloud at every confirmed leak; leak size and rate are not modelled |
 | 4.6.6 Table 6 | A dense cloud for action and a dilute cloud for alarm may be analysed. | One cloud concentration and one set point (alarm or action) per calculation |
 | 4.6.9 | Only detectors that see the same cloud count as redundant in the voting used for availability. | Coverage by three detectors is not counted separately; said beside the choice of 2oo3 |
 | 4.6.9 | Compare the availability with its target. | The availability is part of the effectiveness target; no target of its own |
@@ -58,7 +59,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | 4.1 | Design, coverage check, availability check and comparison are repeated until the target is met. | met | core/workflow.py:guide; core/integrity.py |
 | 4.2 | The philosophy is written first and agrees with the risk criteria of the company. | met | ISA check, point "calibration": asks which company document accepts the table |
 | 4.2 | The philosophy says which magnitude of hazard is to be found and which action follows. | met | core/design_basis.py:zone_basis; core/report.py:build_report |
-| 4.3 | The actions chosen have to be effective against the hazard. | met | Kind of action (Annex C), its basis and what confirms it; nothing is filled in beforehand |
+| 4.3 | The actions chosen have to be effective against the hazard. | met | Kind of action (Annex C), its basis and what confirms it are asked for; a new case starts with typical figures and no reference |
 | 4.3 Table 1 | Fire philosophies: early fire or developed fire, each with typical technology and use. | met | ISA check "developed": asks for an own design fire or a written reason |
 | 4.3 Table 1 | Smoke detection at the air intake of buildings. | partly | ISA check "intake": asked for in every indoor zone; smoke detectors are placed by rule and are not mapped |
 | 4.3 | Optical detectors may lose performance in a large smoky fire. | outside | core/coverage.py |
@@ -103,7 +104,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | 4.6.6 Table 5 | Typical design fires 10, 50, 100, 250+ kW by hazard level and purpose. | met | core/refdata.py:FIRE_RHO_BY_GRADE |
 | 4.6.6 Table 5 | Leak-size, flame-size, jet and pool fires as other design bases. | partly | Own radiant heat per zone; jet and pool fires are not modelled geometrically |
 | 4.6.6 | When a fire scenario is modelled, consider the damage/injury heat levels and the level the detector can see. | partly | Own radiant heat per zone; jet and pool fires are not modelled geometrically |
-| 4.6.6 Table 6 | Release-based gas design basis by leak size and rate. | met | `coverage.leak_gas_reach`: the design cloud at every confirmed leak has to be noticed |
+| 4.6.6 Table 6 | Release-based gas design basis by leak size and rate. | partly | By the size of the design cloud at every confirmed leak; leak size and rate are not modelled |
 | 4.6.6 Table 6 | A dense cloud for action and a dilute cloud for alarm may be analysed. | partly | One cloud concentration and one set point (alarm or action) per calculation |
 | 4.6.6 Table 6 | Accumulated cloud 5 m, 7-8 m and 10 m for high, medium and low congestion. | met | core/refdata.py:GAS_CLOUD_BY_CONGESTION |
 | 4.6.6 Table 6 | Intermediate cloud size with blast modelling to the threshold of severe damage. | met | Zone.gas_cloud_m |
@@ -113,7 +114,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | 4.6.7 | The first layout uses the factors of Annex B.5. | met | core/placement.py; optimizer.py |
 | 4.6.7 | Fix the total response time from release to completed action. | met | Response time of detector, logic, final element and action against the time allowed: too late = FAIL |
 | 4.6.8 | Calculate coverage with a computer model of the area and detector capability. | met | core/coverage.py:compute; core/occlusion.py |
-| 4.6.8 | The model uses the actual performance of the detector, including its set point. | met | `coverage.set_point`: the own set point of the detector, with its unit, decides what it sees |
+| 4.6.8 | The model uses the actual performance of the detector, including its set point. | met | `coverage.set_point`: the own set point of a flammable gas detector, with its unit, decides what it sees; a toxic one set higher than the study is an open point |
 | 4.6.8 | Look at common cause and dependency in the coverage step too. | met | Case: "shared with" field and PFD of utilities; empty = listed as still to be stated |
 | 4.6.8 | Compare the coverage with the target and repeat the design. | met | core/report_content.py:summary_rows; report.py:verdict |
 | 4.6.8 / B.4 | The scenario result is compared with a target; rare worst cases are not left out silently. | met | Scenario method: the scenario coverage decides the verdict; no scenario or an outdated one is an open point |
@@ -125,7 +126,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | 4.6.9 | Motive power, support systems and equipment shared with other layers are part of the calculation. | met | Case: "shared with" field and PFD of utilities; empty = listed as still to be stated |
 | 4.6.9 | Compare the availability with its target. | partly | The availability is part of the effectiveness target; no target of its own |
 | 4.6.10 | Consider delay of the action and hazards larger than the design basis. | met | Response time of detector, logic, final element and action against the time allowed: too late = FAIL |
-| 4.6.10 | As a minimum, examine whether the action can be credited at all. | met | Kind of action (Annex C), its basis and what confirms it; nothing is filled in beforehand |
+| 4.6.10 | As a minimum, examine whether the action can be credited at all. | met | Kind of action (Annex C), its basis and what confirms it are asked for; a new case starts with typical figures and no reference |
 | 4.6.11 | Compare the total effectiveness with the requirement and iterate. | met | Unknown coverage gives no verdict anywhere: screen, guide, report |
 | 4.6.11 | Check that the response time of the full loop is fast enough, also for a slow evacuation. | met | Response time of detector, logic, final element and action against the time allowed: too late = FAIL |
 | 4.6.11 | Bring the results together in a requirements specification of the FGS. | met | Report: "Performance requirements of the functions", one row per function |
@@ -152,8 +153,8 @@ The requirements are paraphrased in the words of this project; the text of the d
 | A.2 NOTE | Occupancy and ease of escape are judged separately and the worse one is used. | met | `Zone.escape`: the worse of occupancy and escape counts |
 | A.3 | Ignition adjustment. | met | core/refdata.py:IGNITION |
 | A.4 | Pressure adjustment bands. | met | core/refdata.py:PRESSURE_BANDS |
-| A.5 | H2S concentration bands. | met | core/refdata.py:H2S_BANDS |
-| A.6 | Congestion/confinement adjustment for gas. | met | core/refdata.py:CONGESTION |
+| A.6 | H2S concentration bands. | met | core/refdata.py:H2S_BANDS |
+| A.5 | Congestion/confinement adjustment for gas. | met | core/refdata.py:CONGESTION |
 | A.7 | Rank is adjusted likelihood plus adjusted consequence. | met | core/ranking.py |
 | A.8 | Grade gives the coverage target. | met | core/ranking.py:grade_for |
 | A.8.1 Fig A.10 | Fire: A 0.90, B 0.80, C 0.60. | met | core/refdata.py:FIRE_GRADES |
@@ -207,7 +208,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | B.5.2-10 | Ultrasonic leak detection as a technology. | met | applications.py G_UGLD |
 | B.5.2-12 | Mounting height by gas density, cold vapour included. | met | zone_rules.py; placement.py |
 | B.5.2-14 | Toxic: detection at entry and exit points. | partly | `coverage.perimeter_cover`: share of the edge of a toxic zone that is watched at breathing height; which sides, entrances and ways out matter is for the engineer to name |
-| B.5.2-15 | Set points chosen with the detector and the purpose. | met | `coverage.set_point`: the own set point of the detector, with its unit, decides what it sees |
+| B.5.2-15 | Set points chosen with the detector and the purpose. | met | `coverage.set_point`: the own set point of a flammable gas detector, with its unit, decides what it sees; a toxic one set higher than the study is an open point |
 | B.5.2-16 | Poisons, dirt and humidity by technology. | partly | Left to the engineer (fire geometry, wind rose, spill area, poisons) |
 | C | Reasons why an action can fail to mitigate: late, too large, wrong place, damaged. | partly | Asked for as basis and confirmation of the value, not reason by reason |
 | C cat. 1 | Direct process actions (isolation, blowdown): value above 0 and below 1.0, judged by how well the action limits the harm. | met | 100 % only for suppression designed for the fire; otherwise no verdict |

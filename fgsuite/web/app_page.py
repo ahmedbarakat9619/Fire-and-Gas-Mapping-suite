@@ -183,7 +183,8 @@ details.adv>summary{cursor:pointer;color:var(--mute);padding:6px 0;user-select:n
 kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font:11px Consolas,monospace;background:var(--panel2);color:var(--mute)}
 canvas{direction:ltr}iframe#drawframe{border:0;width:100%;height:100%;display:block;background:#fff}
 .empty{padding:40px;text-align:center;color:var(--mute)}
-.busy{position:fixed;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,transparent,var(--acc),transparent);background-size:40% 100%;animation:bz 1s linear infinite;z-index:70;display:none}
+.card.fold{color:var(--ink)}
+#busy{position:fixed;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,transparent,var(--acc),transparent);background-size:40% 100%;animation:bz 1s linear infinite;z-index:70;display:none}
 @keyframes bz{from{background-position:-40% 0}to{background-position:140% 0}}
 .dec{border-inline-start:3px solid var(--pri);padding:8px 12px;margin:8px 0;background:var(--panel2);border-radius:0 8px 8px 0}
 .dec b{display:block}.dec .ref{font-size:11.5px;color:var(--mute)}

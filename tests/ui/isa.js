@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
   const shot = async n => { if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '/isa_' + n + '.png' }) };
   p.setDefaultTimeout(9000); await p.goto(process.argv[2]); await p.waitForFunction(() => P !== null && REF.applications);
   await ev(() => otherStudy('/study/demo')); await p.waitForFunction(() => P.zones.length && (D.isa || []).length); await wait(800);
-  await ev(() => go('just')); await p.waitForSelector('#ju_isa .isar'); await shot('just');
+  await ev(() => jump('just', 'isa')); await p.waitForSelector('#ju_isa[open] .isar'); await wait(500); await shot('just');
   const n = await ev(() => document.querySelectorAll('#ju_isa .isar').length); ok('the check lists its points', n > 8, n);
   const st = k => ev(k => (D.isa.find(r => r.key === k) || {}).state, k);
   ok('the risk criteria are asked for', await st('calibration') === 'open');
@@ -29,5 +29,18 @@ const { chromium } = require('playwright');
   await ev(() => go('project')); await wait(400); ok('ambient temperature is on the first page', await ev(() => !!document.querySelector('[data-f="i.ambient_c"]'))); await shot('basis');
   const old = await st('cold'); await ev(() => { mark(); { const q = P.equipment[0]; Object.assign(q, { fluid: 'LNG', temp_c: -165, nbp_c: -161.5, flash_point_c: -188 }); ['fluid', 'temp_c', 'nbp_c', 'flash_point_c'].forEach(k => ownOf(q, k)) } commit({ render: false }) }); await wait(1500);
   ok('a cold liquid is named', old === 'na' && await st('cold') === 'ok');
+  // scenarios: an answer belongs to the layout it was given for
+  await ev(() => { mark(); P.philosophy.gas_method = 'scenario'; P.philosophy.action_mode = 'alarm_only'; commit({ render: false }) }); await ev(() => go('eff')); await wait(1200);
+  const z = await ev(() => P.scenarios[0].zone_id), sc = () => ev(z => Object.values(WSX.eff.sc[z] || {}).map(x => x.state).join(), z);
+  ok('answers of a file without a layout are not confirmed', (await sc()).includes('old'), await sc());
+  await p.click(`[data-act=shold][data-z="${z}"]`); await p.waitForFunction(z => Object.values(WSX.eff.sc[z] || {}).every(x => x.state === 'ok'), z); ok('they still hold: confirmed', true);
+  await shot('scen'); await ev(() => { mark(); P.detectors.push({ ...P.detectors.find(d => d.kind !== 'flame') || { kind: 'toxic', model: '', pan_deg: 0, tilt_deg: 0 }, id: uid(), tag: 'XX-9', zone_id: P.scenarios[0].zone_id, kind: 'toxic', x: P.zones.find(q => q.id === P.scenarios[0].zone_id).x0 + 1, y: P.zones.find(q => q.id === P.scenarios[0].zone_id).y0 + 1, z: 1.5 }); commit({ render: false }); WSX.eff.calc() }); await wait(1500);
+  ok('a new detector puts them out of date', (await sc()).includes('old'), await sc());
+  // auto study: Cancel can be seen, and brings everything back
+  await p.route('**/api/state', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"open":true,"items":[],"info":{}}' }));
+  await p.route('**/study/auto_cad', async r => { await wait(1500); await r.fulfill({ status: 200, contentType: 'application/json', body: '{"cancelled":true}' }) });
+  const all = () => ev(() => JSON.stringify([P.philosophy, P.zones, UNDO.length])), was = await all(); ev(() => { autoCadDlg() }); await p.waitForSelector('.modal .btn.pri');
+  await p.click('.modal [data-f=toxic]').catch(() => {}); await p.click('.modal .btn.pri'); await p.waitForSelector('.toast.busy'); await wait(700);
+  ok('a long step is visible', await ev(() => { const r = document.querySelector('.toast.busy').getBoundingClientRect(); return r.width > 100 && r.height > 20 })); await wait(2500); ok('cancel brings everything back', await all() === was);
   ok('no page errors', !errs.length, errs.join(' | ')); console.log(bad.length ? 'FAILED: ' + bad.join('; ') : 'ALL OK'); await b.close(); process.exit(bad.length ? 1 : 0);
 })().catch(e => { console.log('CRASH', e); process.exit(2) });

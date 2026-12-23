@@ -125,6 +125,10 @@ def _model(p: Project, add):
     if liq:
         t = _few([e.tag for e in liq])
         add("warn", f"No flash / boiling point, taken as gas: {t} (MSDS, §9.1-7)", f"من غير نقطة وميض/غليان، فاتحسبت غاز: {t} (MSDS)", f"equipment:{liq[0].id}")
+    cold = [e for e in p.equipment if e.phase == "auto" and e.nbp_c is None and e.flash_point_c is not None and e.temp_c < 0]
+    if cold:
+        t = _few([e.tag for e in cold])
+        add("warn", f"Cold liquid without a boiling point: {t}. When it boils at ambient temperature it has to be ranked as gas", f"سايل بارد من غير نقطة غليان: {t}. لو بيغلي في حرارة الجو لازم يتصنف غاز", f"equipment:{cold[0].id}")
     for e in p.equipment:
         fp = F.get(p, e.fluid)
         if fp and fp.toxic and e.h2s_ppm <= 0 and p.philosophy.toxic_gas is not False:
@@ -185,6 +189,7 @@ def _coverage(p: Project, add, ranks, cov):
                    "مفيش خطر متصنف، فمفيش هدف تغطية" if ready else "محتاج مناطق ومعدات الأول", "@ranking" if ready else "@plant:" + ("equipment" if p.zones else "zones"))
     from . import zone_rules as ZR
     from .coverage import zone_detectors_for
+    from .isa_check import scenario_state
     from .occlusion import project_solids
     k2 = p.philosophy.two_oo_n()
     for z in p.zones:                                      # one height for every hazard: the gas is graded where it never goes
@@ -213,6 +218,10 @@ def _coverage(p: Project, add, ranks, cov):
         c = (cov or {}).get(ref)
         if h != "fire" and p.philosophy.gas_method == "prescriptive":
             add("ok", f"{nm_e}: {len(ds)} detectors by rule", f"{nm_a}: {len(ds)} كاشف بالقاعدة", ref)
+        elif scenario_state(p, z, h) in ("none", "old") and (c or {}).get("source") != "Detect3D":
+            old = scenario_state(p, z, h) == "old"
+            add("todo", f"{nm_e}: " + ("the scenario answers are not confirmed for the layout as it is now: look at them again (step Effectiveness)" if old else "the scenario method is chosen but no scenario is entered (step Effectiveness)"),
+                f"{nm_a}: " + ("إجابات السيناريوهات مش متأكدة على التوزيع الحالي: راجعها (خطوة الفعالية)" if old else "الطريقة سيناريوهات ومفيش سيناريو مكتوب (خطوة الفعالية)"), "@eff")
         elif c is None:
             add("todo", f"{nm_e}: coverage not calculated", f"{nm_a}: التغطية لسه ما اتحسبتش", ref)
         elif c.get("error"):
@@ -227,11 +236,12 @@ def _coverage(p: Project, add, ranks, cov):
             part = c["verdict"] == "MARGINAL"
             add("ok" if part or c["verdict"] == "PASS" else "todo", f"{nm_e}: {c['achieved']:.0%} of {c['target']:.0%}" + (" - accepted, EGPC §8.5" if part else "") + (" (Detect3D)" if c.get("source") == "Detect3D" else ""),
                 f"{nm_a}: ‏{c['achieved']:.0%} من {c['target']:.0%}" + (" — مقبول، EGPC §8.5" if part else ""), ref)
-        if h != "fire" and p.philosophy.gas_method == "scenario" and c is not None and c.get("source") != "Scenarios" and h == ("gas" if z.covers("gas") else "toxic"):
-            from .isa_check import scenarios_stale
-            old = scenarios_stale(p, z)
-            add("todo", f"{nm_e}: " + ("the layout changed after the scenarios were answered: answer them again" if old else "the scenario method is chosen but no scenario is entered (step Effectiveness)"),
-                f"{nm_a}: " + ("التوزيع اتغير بعد إجابات السيناريوهات: جاوبها تاني" if old else "الطريقة سيناريوهات ومفيش سيناريو مكتوب (خطوة الفعالية)"), "@eff")
+        if h == "toxic" and p.philosophy.toxic_philosophy == "perimeter" and not (p.isa.get("perimeter") or "").strip():
+            from .coverage import perimeter_cover
+            edge = perimeter_cover(p, z, h)
+            if edge < .9:
+                add("warn", f"{nm_e}: only {edge:.0%} of the edge of the zone is watched, and the philosophy is the perimeter. The automatic layout fills the volume: place detectors along the edge, or write in the ISA check which sides matter",
+                    f"{nm_a}: متغطي {edge:.0%} بس من حدود المنطقة، والفلسفة هي الحدود. التوزيع التلقائي بيملى الحجم: حط كواشف على الحد، أو اكتب في مراجعة ISA أنهي ناحية مهمة", ref)
         for t in (c or {}).get("blocked") or []:
             add("todo", f"{t}: something solid stands in the beam - move it or raise it", f"{t}: فيه جسم صلب في مسار الشعاع — حرّكه أو ارفعه", ref)
         if k2 and len(ds) == 1:
@@ -310,9 +320,10 @@ def _eff(p: Project, add, cov=None):
         if more:
             add("warn", f"{en}: {len(more)} entries still empty, e.g. {more[0][0]}", f"{ar}: {len(more)} خانة لسه فاضية، زي {more[0][1]}", c.id)
         if rrf > 10:
-            need = "" if not r.needed_cov else f" The coverage it needs is {r.needed_cov:.1%}, whatever the grade says"
+            much = bool(r.needed_cov and r.needed_cov > 1)
+            need = "" if not r.needed_cov else " No coverage reaches it with this availability and action" if much else f" The coverage it needs is {r.needed_cov:.1%}, whatever the grade says"
             add("warn", f"{en}: needed RRF above 10 - IEC 61511 applies, and the grades of Annex A are not meant for it.{need}",
-                f"{ar}: ‏RRF المطلوب أعلى من 10 — يطبق IEC 61511، ودرجات Annex A مش معمولة له." + ("" if not r.needed_cov else f" التغطية المطلوبة {r.needed_cov:.1%} مهما كانت الدرجة"), c.id)
+                f"{ar}: ‏RRF المطلوب أعلى من 10 — يطبق IEC 61511، ودرجات Annex A مش معمولة له." + ("" if not r.needed_cov else " مفيش تغطية توصّله بالإتاحة والإجراء دول" if much else f" التغطية المطلوبة {r.needed_cov:.1%} مهما كانت الدرجة"), c.id)
 
 
 def _just(p: Project, add, cov=None):
@@ -366,13 +377,13 @@ def governing(p: Project, cov: dict | None) -> dict:
     """The coverage that decides, for every graded hazard: the valid Detect3D result where there is one (it comes from the full
     3D model), else the calculation of the suite. Screen, report, register and drawing all read this."""
     from .report import verdict
-    from .isa_check import scenario_result
+    from .isa_check import scenario_state
     from .report_content import _result_for
     out = dict(cov or {})
     k2 = p.philosophy.two_oo_n()
     for z in p.zones:
         for h, r in rank_zone(p, z).items():
-            if r.grade == "N/A" or not (results_for(p, z.id, h) or scenario_result(p, z, h)):
+            if r.grade == "N/A" or not (results_for(p, z.id, h) or scenario_state(p, z, h)):
                 continue
             src, one, two, _c0 = _result_for(p, z, h)
             v = two if k2 else one

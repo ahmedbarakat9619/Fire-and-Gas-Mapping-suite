@@ -360,7 +360,8 @@ class Scenario:
     weight: float = 1.0  # conditional probability (e.g. wind direction)
     detected_1oon: bool = False
     detected_2oon: bool = False
-    sig: str = ""  # the layout the two answers belong to (integrity.fingerprint)
+    hazard: str = ""  # gas | toxic; "" = flammable gas where the zone grades it, else toxic
+    sig: str = ""  # the layout the two answers belong to (integrity.fingerprint), written by isa_check.stamp_scenarios
 
 
 @dataclass
@@ -410,7 +411,11 @@ class EffectivenessCase:
             f *= 1.0 if v is None else v
         return f
 
+    def response_known(self) -> bool:
+        return None not in (self.t_detect, self.t_logic, self.t_final, self.t_action) and bool(self.t_allowed)
+
     def response_s(self) -> Optional[float]:
+        """Sum of the parts that are given."""
         t = [v for v in (self.t_detect, self.t_logic, self.t_final, self.t_action) if v is not None]
         return sum(t) if t else None
 

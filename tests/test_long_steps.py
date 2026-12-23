@@ -78,6 +78,14 @@ def test_only_one_area_is_read_and_the_rest_stays(st):
     assert len(s.items) == n
 
 
+def test_a_part_cut_by_the_edge_of_the_area_stays_once(st):
+    s = st.s
+    K.suggest(s)
+    n = len(s.items)
+    K.suggest(s, [3, -2, 70, 20])                                # its lines are not wholly inside, so it would not be read again
+    assert len(s.items) == n
+
+
 def test_an_area_never_goes_beyond_the_window_of_the_study(st):
     K.set_window_local(st.s, -2, -2, 30, 20)
     w = list(st.s.settings["window"])

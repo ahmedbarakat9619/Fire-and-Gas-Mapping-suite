@@ -33,7 +33,7 @@ def determine_phase(eq: Equipment, ambient_c: float = 25.0) -> tuple[str, str]:
     if nbp is not None and T > nbp:
         return "gas", f"T={T:g}°C > NBP={nbp:g}°C -> Gas (ISA Fig A.3)."
     if nbp is not None and ambient_c > nbp:
-        return "gas", f"T={T:g}°C < NBP={nbp:g}°C, but ambient {ambient_c:g}°C is above it: a cold liquid that boils when released -> Gas (ISA Fig A.3)."
+        return "gas", f"T={T:g}°C is not above NBP={nbp:g}°C, but ambient {ambient_c:g}°C is above it: a cold liquid that boils when released -> Gas (ISA Fig A.3)."
     if fp is not None and T < fp:
         return "stable_liquid", f"T={T:g}°C < FP={fp:g}°C -> Stable liquid (ISA Fig A.3)."
     if fp is not None and nbp is not None and fp <= T <= nbp:
@@ -59,7 +59,7 @@ def h2s_adjustment(ppm: float) -> tuple[Optional[float], str]:
 
 
 def h2s_equivalent(ppm: float, gas: str = "H2S") -> tuple[float, str]:
-    """EGPC step 6 / ISA Fig A.6 give bands for H2S only. Another toxic gas is read in the same bands at the H2S
+    """EGPC step 6 / ISA Fig A.8 give bands for H2S only. Another toxic gas is read in the same bands at the H2S
     concentration with the same ratio to its IDLH (engineering extension, recorded as a design decision)."""
     idlh = (R.TOXIC_GASES.get(gas) or R.TOXIC_GASES["H2S"])[0]
     if gas in ("H2S", "", None) or gas not in R.TOXIC_GASES:
@@ -191,7 +191,7 @@ class ZoneRank:
 
     @property
     def strict(self) -> bool:
-        """A* asks for more than 90 %, A for 90 % (ISA Fig. A.10, A.12, A.14)."""
+        """A* asks for more than 90 %, A for 90 % (ISA Fig. A.10-A.12)."""
         return self.grade == "A*"
 
     @property

@@ -2,7 +2,8 @@
 engineer can know it asks for once (``project.isa``: key -> reference or answer). The requirements are given in our own words; the
 document is guidance and its text is not part of this program.
 
-States: ok, part (accepted with a remark), open (something is missing), later (belongs to a later phase), na (does not apply)."""
+States: ok, part (accepted with a remark), open (something is missing), later (belongs to a later phase), na (does not apply). An item may
+also answer "fail": calculated and not met, shown as open whatever is written beside it."""
 from __future__ import annotations
 
 from .model import Project
@@ -42,10 +43,16 @@ def _names(zs, n=4):
 
 
 @item("philosophy", "4.1, 4.3-4.5, 5", "The detection philosophy is fixed first: which hazard, at which size, by how many detectors, with which action.",
-      "فلسفة الكشف تتحدد الأول: أنهي خطر، بأنهي حجم، بكام كاشف، وإيه الإجراء.")
+      "فلسفة الكشف تتحدد الأول: أنهي خطر، بأنهي حجم، بكام كاشف، وإيه الإجراء.",
+      ("Document or meeting that fixed the philosophy", "المستند أو الاجتماع اللي حدد الفلسفة"))
 def _philosophy(s):
     ph = s.ph
     mode = {"auto_action": "automatic action", "alarm_only": "alarm only", "mixed": "mixed"}.get(ph.action_mode, ph.action_mode)
+    from .model import Philosophy
+    d = Philosophy()
+    own = any(getattr(ph, k) != getattr(d, k) for k in ("action_mode", "alarm_voting", "action_voting", "fire_philosophy", "gas_philosophy", "toxic_philosophy", "coverage_basis"))
+    if not own:
+        return "part", "as the program sets it: automatic action by two detectors, incipient fire, gas accumulation. Say who confirmed it", "زي ما البرنامج حاططها: إجراء تلقائي بكاشفين، حريق مبكر، تراكم غاز. اكتب مين أكّدها", "@project:philosophy"
     return "ok", f"{mode}; alarm {ph.alarm_voting}, action {ph.action_voting}; coverage measured at {ph.target_voting()}", f"تغطية متقاسة على {ph.target_voting()}", "@project:philosophy"
 
 
@@ -80,11 +87,14 @@ def _calibration(s):
 @item("cold", "Annex A, Fig. A.3", "A liquid kept cold that boils at ambient temperature is ranked as a gas.", "السايل المبرّد اللي بيغلي في حرارة الجو بيتصنف غاز.")
 def _cold(s):
     a = s.p.info.ambient_c
-    c = [e.tag for e in s.p.equipment if e.phase == "auto" and e.nbp_c is not None and e.temp_c <= e.nbp_c < a]
+    c = [e.tag for e in s.p.equipment if e.nbp_c is not None and e.temp_c <= e.nbp_c < a]
+    hand = [e.tag for e in s.p.equipment if e.tag in c and e.phase not in ("auto", "gas")]
+    if hand:
+        return "fail", f"set to liquid by hand, but it boils at {a:g} °C ambient: {_names(hand)}", f"متحددة سايل باليد، لكنها بتغلي عند {a:g} °م: {_names(hand)}", "@plant:equipment"
     return ("ok", f"ranked as gas at {a:g} °C ambient: {_names(c)}", f"محسوبة غاز عند {a:g} °م: {_names(c)}", "@plant:equipment") if c else ("na", "no cold liquid", "مفيش سايل مبرّد", "")
 
 
-@item("astar", "Annex A.8, Fig. A.10-A.14", "Grade A* asks for more than 90 %, for a further risk study (QRA) and for a stated availability and mitigation.",
+@item("astar", "Annex A.8, Fig. A.10-A.12", "Grade A* asks for more than 90 %, for a further risk study (QRA) and for a stated availability and mitigation.",
       "درجة A* محتاجة أكتر من 90%، ودراسة خطورة إضافية (QRA)، وإتاحة وتخفيف محددين.", ("Number of the QRA or risk study", "رقم دراسة الـ QRA"))
 def _astar(s):
     z = [q for q, _h, r in s.graded if r.grade == "A*"]
@@ -122,12 +132,15 @@ def _release(s):
     if not use:
         return "na", "not the philosophy of this study", "مش فلسفة الدراسة دي", ""
     from .coverage import leak_gas_reach
+    lost = [q.tag for q in s.p.leak_sources if q.confirmed and not any(z.x0 <= q.x <= z.x1 and z.y0 <= q.y <= z.y1 for z in s.p.zones)]
+    if lost:
+        return "open", f"confirmed leak sources outside every zone: {_names(lost)}", f"مصادر تسريب مؤكدة برّه كل المناطق: {_names(lost)}", "@plant:leak_sources"
     v = [q for q in leak_gas_reach(s.p) if q[1] in use]
     if not v:
         return "part", "no confirmed leak source to check it with", "مفيش مصدر تسريب مؤكد نراجع عليه", "@plant:leak_sources"
     bad = [q[0].tag for q in v if not q[2]]
     return ("open", f"no detector notices the design cloud at {_names(bad)}", f"مفيش كاشف بيلاحظ السحابة عند {_names(bad)}", "@layout") if bad else \
-        ("ok", f"the design cloud is noticed at all {len(v)} sources", f"السحابة بتتلاحظ عند كل الـ {len(v)} مصدر", "@layout")
+        ("ok", f"the design cloud is noticed at every confirmed source ({len(v)})", f"السحابة بتتلاحظ عند كل الـ {len(v)} مصدر", "@layout")
 
 
 @item("perimeter", "4.4, 4.5, B.5.2", "Perimeter philosophy: gas that leaves the area towards people or intakes is noticed at its edge.",
@@ -139,7 +152,7 @@ def _perimeter(s):
     from .coverage import perimeter_cover
     v = [(q.name, perimeter_cover(s.p, q, "toxic")) for q in z]
     t, low = "; ".join(f"{n}: {c:.0%}" for n, c in v), min(c for _n, c in v)
-    return "ok" if low >= .9 else "open", f"share of the edge of the zone that is watched at 1.5 m height: {t}", f"نسبة حدود المنطقة المتغطية على ارتفاع 1.5 م: {t}", "@layout"
+    return "ok" if low >= .9 else "open" if low > 0 else "fail", f"share of the edge of the zone that is watched at 1.5 m height: {t}", f"نسبة حدود المنطقة المتغطية على ارتفاع 1.5 م: {t}", "@layout"
 
 
 @item("developed", "4.3, Tables 1 and 5", "Developed-fire philosophy: the design fire is the larger one, and the plant and people can stand it until then.",
@@ -180,13 +193,18 @@ def _setpoints(s):
     if not g:
         return "na", "no gas detector", "مفيش كاشف غاز", ""
     w = {d.tag: set_point(s.p, d) for d in g}
-    unit, own = [t for t, v in w.items() if v[1] == "unit"], [t for t, v in w.items() if v[1] == "own"]
+    unit, own = [t for t, v in w.items() if v[1] == "unit"], [d.tag for d in g if w[d.tag][1] == "own" and d.kind != "toxic"]
+    act = s.ph.basis() == "action"
+    high = [d.tag for d in g if d.kind == "toxic" and w[d.tag][0] > (s.ph.toxic_action_ppm if act else s.ph.toxic_alarm_ppm) + 1e-9]
+    if high:
+        return "open", f"set higher than the study, whose toxic cloud is the one that is mapped, so they would notice less than shown: {_names(high)}", \
+            f"نقطة ضبطها أعلى من الدراسة، والسحابة السامة المحسوبة بتاعة الدراسة، يعني هتلاحظ أقل من المكتوب: {_names(high)}", "@layout"
     blind = [d.tag for d in g if d.kind == "point_gas" and w[d.tag][0] > 100 * cloud_conc(s.p)]
     if unit or blind:
         return "open", (f"unit of the set point not understood, the one of the study is used: {_names(unit)}" if unit else "") + ("; " if unit and blind else "") \
             + (f"the design cloud ({cloud_conc(s.p):g} LEL) never reaches the set point of {_names(blind)}" if blind else ""), \
             (f"وحدة نقطة الضبط مش مفهومة: {_names(unit)}" if unit else "") + (f" السحابة ({cloud_conc(s.p):g} LEL) مش بتوصل لنقطة ضبط {_names(blind)}" if blind else ""), "@layout"
-    return "ok", f"{len(own)} detectors have a set point of their own, which is used: {_names(own)}" if own else "the set points of the study are used for every detector", \
+    return "ok", f"own set points are used for {_names(own)}" if own else "the set points of the study are used for every detector", \
         f"{len(own)} كاشف بنقطة ضبط خاصة بيه ومحسوبة: {_names(own)}" if own else "نقط ضبط الدراسة لكل الكواشف", "@project:setpoints"
 
 
@@ -209,13 +227,13 @@ def _mapping(s):
 def _scenario(s):
     if s.ph.gas_method != "scenario" or not (s.has("gas") or s.has("toxic")):
         return "na", "volumetric method", "الطريقة الحجمية", ""
-    zs = {z.id: z for z in s.has("gas") + s.has("toxic")}
-    none = [z for z in zs.values() if not any(q.zone_id == z.id for q in s.p.scenarios)]
-    old = [z for z in zs.values() if scenarios_stale(s.p, z)]
+    zs = [(z, h) for z, h, _r in s.graded if h != "fire"]
+    none = [f"{z.name} ({h})" for z, h in zs if scenario_state(s.p, z, h) == "none"]
+    old = [f"{z.name} ({h})" for z, h in zs if scenario_state(s.p, z, h) == "old"]
     if none or old:
-        return "open", (f"no scenario for {_names(none)}" if none else "") + ("; " if none and old else "") + (f"the layout changed after the answers of {_names(old)}" if old else ""), \
-            (f"مفيش سيناريو لـ {_names(none)}" if none else "") + (f" التوزيع اتغير بعد إجابات {_names(old)}" if old else ""), "@eff"
-    return "ok", f"{sum(1 for q in s.p.scenarios if q.zone_id in zs)} scenarios decide the verdict", "السيناريوهات هي اللي بتحكم", "@eff"
+        return "open", (f"no scenario for {_names(none)}" if none else "") + ("; " if none and old else "") + (f"not confirmed for the layout as it is now: {_names(old)}" if old else ""), \
+            (f"مفيش سيناريو لـ {_names(none)}" if none else "") + (f" إجابات محتاجة تأكيد على التوزيع الحالي: {_names(old)}" if old else ""), "@eff"
+    return "ok", "the scenarios decide the verdict of gas and toxic gas", "السيناريوهات هي اللي بتحكم", "@eff"
 
 
 @item("cfd", "B.4, Annex E", "Dispersion results can be trusted: validated tool, able people, stated assumptions, enough leaks and winds, ventilation on and off.",
@@ -280,9 +298,13 @@ def _response(s):
     if not s.graded:
         return "na", "", "", ""
     v = _cases(s)
-    if v and all(r.response_s is not None and c.t_allowed and r.response_s <= c.t_allowed for c, r in v):
+    late = [(c, r) for c, r in v if r.response_s is not None and c.t_allowed and r.response_s > c.t_allowed]
+    if late:
+        t = "; ".join(f"{r.response_s:g} s of {c.t_allowed:g} s" for c, r in late[:3])
+        return "fail", f"too slow: {t}", f"أبطأ من المسموح: \u2066{t}\u2069", "@eff"
+    if v and all(c.response_known() for c, r in v):
         return "ok", "; ".join(f"{r.response_s:g} s of {c.t_allowed:g} s" for c, r in v[:3]), "الأزمنة مكتوبة في الحالات", "@eff"
-    return "later" if s.p.info.phase == "feed" else "open", "no response time stated", "زمن الاستجابة مش مكتوب", "@eff"
+    return "later" if s.p.info.phase == "feed" else "open", "response time not stated, or only in part", "زمن الاستجابة مش مكتوب أو ناقص", "@eff"
 
 
 @item("asbuilt", "5.3", "After installation: kind, position, height and aim are checked on site and the coverage is calculated again with what was built.",
@@ -299,34 +321,58 @@ def _review(s):
     return ("na", "", "", "") if not s.p.detectors else ("later" if s.p.info.phase == "feed" else "open", "no interval stated", "الفترة مش مكتوبة", "")
 
 
+def scenarios_of(p: Project, z, hazard: str) -> list:
+    main = "gas" if z.covers("gas") else "toxic"
+    return [q for q in p.scenarios if q.zone_id == z.id and (q.hazard or main) == hazard]
+
+
+def scenario_state(p: Project, z, hazard: str) -> str:
+    """How far the scenarios can judge a hazard of a zone: "" (the study does not use them) | none | old | ok."""
+    from .integrity import fingerprint
+    if p.philosophy.gas_method != "scenario" or hazard == "fire":
+        return ""
+    v = scenarios_of(p, z, hazard)
+    if not v or sum(q.frequency * q.weight for q in v) <= 0:
+        return "none"
+    now = fingerprint(p, z, hazard)
+    return "old" if any(q.sig != now for q in v) else "ok"         # without a stamp nobody said which layout was looked at
+
+
 def scenarios_stale(p: Project, z) -> bool:
     """The detectors or the zone changed after the scenarios of this zone were answered."""
-    from .integrity import fingerprint
-    v = [q for q in p.scenarios if q.zone_id == z.id and q.sig]
-    if not v:
-        return False
-    now = fingerprint(p, z, "gas" if z.covers("gas") else "toxic")
-    return any(q.sig != now for q in v)
+    return any(scenario_state(p, z, h) == "old" for h in ("gas", "toxic") if z.covers(h))
 
 
 def scenario_result(p: Project, z, hazard: str) -> tuple | None:
-    """(>= 1 detector, >= 2 detectors) of the scenarios of a zone, when the study is judged on them; None: judged on the volume."""
-    if p.philosophy.gas_method != "scenario" or hazard != ("gas" if z.covers("gas") else "toxic") or scenarios_stale(p, z):
+    """(>= 1 detector, >= 2 detectors) of the scenarios of a zone, when the study is judged on them; None: nothing valid."""
+    if scenario_state(p, z, hazard) != "ok":
         return None
     from .coverage import scenario_coverage
-    v = [q for q in p.scenarios if q.zone_id == z.id]
-    one = scenario_coverage(v, "1ooN") if v else None
-    return None if one is None else (one, scenario_coverage(v, "2ooN"))
+    v = scenarios_of(p, z, hazard)
+    return scenario_coverage(v, "1ooN"), scenario_coverage(v, "2ooN")
+
+
+def confirm_scenarios(p: Project, zone_id: str) -> None:
+    """The engineer looked at the answers of a zone again and they hold for the layout as it is now."""
+    from .integrity import fingerprint
+    z = p.zone(zone_id)
+    for q in p.scenarios if z else []:
+        if q.zone_id == zone_id:
+            q.sig = fingerprint(p, z, q.hazard or ("gas" if z.covers("gas") else "toxic"))
 
 
 def stamp_scenarios(old: Project, new: Project) -> None:
-    """Remembers the layout an answer about a scenario was given for: at the moment the answer changes."""
+    """Remembers the layout an answer about a scenario was given for, at the moment the answer changes. The page does not hold the
+    stamps: those of ``old`` stay."""
     from .integrity import fingerprint
-    was = {q.id: (q.detected_1oon, q.detected_2oon, q.sig) for q in old.scenarios}
+    was = {q.id: q for q in old.scenarios}
     for q in new.scenarios:
         w, z = was.get(q.id), new.zone(q.zone_id)
-        if z is not None and (w is None and not q.sig or w is not None and w[:2] != (q.detected_1oon, q.detected_2oon)):
-            q.sig = fingerprint(new, z, "gas" if z.covers("gas") else "toxic")
+        same = w is not None and (w.detected_1oon, w.detected_2oon, w.zone_id, w.hazard) == (q.detected_1oon, q.detected_2oon, q.zone_id, q.hazard)
+        if same:
+            q.sig = w.sig
+        elif z is not None and (w is not None or not q.sig):
+            q.sig = fingerprint(new, z, q.hazard or ("gas" if z.covers("gas") else "toxic"))
 
 
 def check(p: Project, cov: dict | None = None) -> list[dict]:
@@ -335,8 +381,10 @@ def check(p: Project, cov: dict | None = None) -> list[dict]:
     for i in ITEMS:
         st, note, note_ar, at = i["fn"](s)
         ans = (p.isa.get(i["key"]) or "").strip() if i["ask"][0] else ""
-        if ans and st in ("open", "later", "part"):
-            st = "ok"
+        if st == "fail":                           # calculated, and not met: words do not change that
+            st = "open"
+        elif ans and st in ("open", "later", "part"):
+            st = "part" if i["key"] == "perimeter" else "ok"
         out.append({"key": i["key"], "clause": i["clause"], "en": i["en"], "ar": i["ar"], "state": st, "note": note, "note_ar": note_ar, "at": at,
                     "ask": i["ask"][0], "ask_ar": i["ask"][1], "answer": ans})
     return out

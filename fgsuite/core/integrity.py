@@ -15,19 +15,28 @@ def _r(v):
 
 
 def fingerprint(p: Project, z: Zone, hazard: str) -> str:
-    from .coverage import project_solids, zone_detectors_for
+    from .coverage import cloud_conc, project_solids, set_point, zone_detectors_for
     b, ph = zone_basis(p, z), p.philosophy
     size = {"fire": b.fire_range_factor, "gas": b.gas_cloud_m, "toxic": b.toxic_cloud_m}[hazard]
     dets = []
     for d in zone_detectors_for(p, z, hazard):
         aim = (d.pan_deg % 360, d.tilt_deg, d.range_m, d.hfov, d.vfov) if d.kind == "flame" else (d.x2, d.y2, d.z2) if d.kind == "opgd" else ()
         dets.append([d.kind, *[_r(v) for v in (d.x, d.y, d.z, *aim, d.alarm_low, d.alarm_high)]])
+        if d.kind in ("point_gas", "opgd"):            # said only where it differs, so that the results of older studies stay valid
+            act, sp = ph.basis() == "action", set_point(p, d)[0]
+            raw = d.alarm_high if act else d.alarm_low
+            if d.kind == "opgd" and raw is not None and abs(sp - raw) > 1e-9:
+                dets[-1].append(_r(sp))
+            if d.kind == "point_gas" and sp > 100 * cloud_conc(p) + 1e-9:
+                dets[-1].append("blind")
     box = [_r(v) for v in (z.x0, z.y0, z.x1, z.y1, z.floor_z, z.ceiling_z)]
     nulls = sorted([_r(v) for v in (n.x0, n.y0, n.z0, n.x1, n.y1, n.z1)] for n in p.zone_null_zones(z.id))
     eqs = [] if z.graded_mode == "zone" else sorted([_r(v) for v in (e.x, e.y, e.elevation, e.length, e.width, e.height)] for e in p.zone_equipment(z.id))
     limits = {"fire": [], "gas": [_r(ph.opgd_alarm_lelm), _r(ph.opgd_action_lelm)], "toxic": []}[hazard]
     solids = [[type(s).__name__, *[_r(v) for v in (*s.lo, *s.hi)]] for s in project_solids(p).items]
     blob = [box, nulls, z.graded_mode, eqs, _r(ph.graded_buffer_m if z.buffer_m is None else z.buffer_m), _r(size), limits, sorted(dets, key=str), sorted(solids, key=str)]
+    if hazard == "gas" and cloud_conc(p) != 1:
+        blob.append(_r(cloud_conc(p)))
     return hashlib.sha1(json.dumps(blob).encode()).hexdigest()[:16]
 
 

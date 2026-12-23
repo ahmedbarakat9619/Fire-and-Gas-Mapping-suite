@@ -26,7 +26,7 @@ def _pct(v):
 def _result_for(project, z, hz):
     """(source, >=1ooN, >=2ooN, cov0) preferring Detect3D results over the screening engine."""
     from .integrity import results_for
-    from .isa_check import scenario_result
+    from .isa_check import scenario_result, scenario_state
     sc = scenario_result(project, z, hz)
     if sc:
         return "scenarios", sc[0], sc[1], 1 - sc[0]
@@ -34,6 +34,8 @@ def _result_for(project, z, hz):
     if d3:
         x = d3[-1]
         return "Detect3D", x.one_oo_n(), x.cov_2plus, x.cov_0
+    if scenario_state(project, z, hz):
+        return "scenarios", None, None, None
     c = result(project, z, hz)
     return "screening", c.cov_1oon, c.cov_2oon, c.f0
 
@@ -73,7 +75,7 @@ def summary_rows(project) -> list:
                 continue
             src, one, two, _c0 = _result_for(project, z, hz)
             val = two if ph.two_oo_n() else one
-            out.append((z.name, hz, r.grade, r.target, {"Detect3D": "Detect3D", "scenarios": "Scenarios (entered)"}.get(src, "Suite (preliminary)"), val, r.min_acceptable,
+            out.append((z.name, hz, r.grade, r.target, {"Detect3D": "Detect3D", "scenarios": ("Scenarios (entered)" if val is not None else "Scenarios (missing or out of date)")}.get(src, "Suite (preliminary)"), val, r.min_acceptable,
                         verdict(val, r.target, r.min_acceptable, r.strict)))
     return out
 
@@ -112,7 +114,7 @@ def requirement_rows(project) -> list:
                     f"{'not known' if r.meets is None else format(r.coverage, '.0%')}, needed {need}",
                     f"{r.pfd_sensor:.1e} ({arch}, {c.sensor_ldu:.1e} /h, {c.sensor_ti_h / 730:.0f} months) / {r.pfd_logic:.1e} / {r.pfd_final:.1e} ({c.final_ldu:.1e} /h, {c.final_ti_h / 730:.0f} months)",
                     {"fire": ph.fire_actions, "gas": ph.gas_actions, "toxic": ph.toxic_actions}.get(c.hazard, "-"),
-                    f"{'not stated' if r.response_s is None else format(r.response_s, 'g')} / {'not stated' if not c.t_allowed else format(c.t_allowed, 'g')}",
+                    f"{'not stated' if r.response_s is None else format(r.response_s, 'g') + ('' if None not in (c.t_detect, c.t_logic, c.t_final, c.t_action) else ' so far')} / {'not stated' if not c.t_allowed else format(c.t_allowed, 'g')}",
                     "energise to trip" if c.trip_mode == "energise" else "de-energise to trip", c.shared_with.strip() or "not stated"))
     return out
 
@@ -136,7 +138,8 @@ def recommendations(project, rows) -> list[str]:
     if project.detectors:
         done, per = (project.isa.get("asbuilt") or "").strip(), (project.isa.get("review") or "").strip()
         out.append("After installation, check the kind, position, height and aim of every detector on site and calculate the coverage again with what was built (ISA §5.3)." + (f" Record: {done}." if done else ""))
-        out.append("Repeat the mapping after every change of the plant, and review it at a fixed interval (ISA §5.4, §5.5)" + (f": {per}." if per else "; the interval is not stated yet."))
+        out.append("Repeat the mapping when equipment, enclosures, process conditions or occupancy change (management of change), and review it at a fixed interval (ISA §5.4, §5.5)"
+                   + (f": {per}." if per else "; the interval is not stated yet."))
     if any(r[4] != "Detect3D" for r in rows):
         out.append("Verify the layout in Detect3D on the 60 % / 90 % 3D model before the detectors are purchased (ISA §5.2); the coverage in this revision is a preliminary calculation"
                    + ("." if all(r[4] != "Detect3D" for r in rows) else " for the zones without a Detect3D result."))
@@ -155,13 +158,15 @@ def recommendations(project, rows) -> list[str]:
     if any(d.existing for d in project.detectors):
         out.append("Re-aimed or moved existing detectors: check the cable slack, the hazardous-area certificate and repeat the functional test after the change.")
     out.append("Confirm detector positions on site: access for testing, vibration, water deluge, sun and hot surfaces in the field of view.")
-    out.append("Repeat the mapping when equipment, enclosures, process conditions or occupancy change (management of change).")
+    if not project.detectors:
+        out.append("Repeat the mapping when equipment, enclosures, process conditions or occupancy change (management of change).")
     if any(not s.confirmed for s in project.leak_sources):
         out.append("Confirm or remove the leak sources that are still proposed.")
     return out
 
 
 def interpretation(project) -> list[str]:
+    from .report import verdict
     ph = project.philosophy
     out = []
     n_flame = sum(1 for d in project.detectors if d.kind == "flame")
@@ -181,11 +186,12 @@ def interpretation(project) -> list[str]:
             margin = (val - r.target) * 100
             what = {"fire": "flame detection", "gas": "flammable gas detection", "toxic": "toxic gas detection"}[hz]
             s = (f"The {what} coverage of {z.name} is {_pct(val)} at >= {vot} against a grade {r.grade} target of "
-                 f"{r.target:.0%}")
-            if val >= r.target:
+                 f"{'more than ' if r.strict else ''}{r.target:.0%}")
+            vd = verdict(val, r.target, r.min_acceptable, r.strict)
+            if vd == "PASS":
                 s += f"; the target is met with a margin of {margin:.1f} percentage points."
-            elif r.min_acceptable is not None and val >= r.min_acceptable:
-                s += f"; this is below the target but above the {r.min_acceptable:.0%} minimum accepted for grade {r.grade}."
+            elif vd == "MARGINAL":
+                s += f"; this does not reach the target of ISA-TR84.00.07 but the {r.min_acceptable:.0%} that EGPC §8.5 accepts for grade {r.grade}."
             else:
                 s += f"; the target is not met (shortfall {abs(margin):.1f} percentage points)."
             out.append(s)
@@ -376,16 +382,17 @@ def blocks(project, images: list | None = None, include_screening_maps: bool = F
             src, one, two, c0 = _result_for(project, z, hz)
             val = two if ph.two_oo_n() else one
             if val is not None:
-                allz.append((z.name, hz, val, r.target, r.min_acceptable))
-    ok = bool(allz) and not any(x[7] == "FAIL" for x in summary_rows(project))
+                allz.append((z.name, hz, val, r))
+    res = {k: [f"{x[0]} ({HAZARD_EN[x[1]].lower()})" for x in summary_rows(project) if x[7] == k] for k in ("PASS", "MARGINAL", "FAIL", "-")}
     n = {k: sum(1 for d in project.detectors if d.kind == k) for k in ("flame", "opgd", "point_gas", "toxic")}
     parts = [f"{v} {R.DETECTOR_KINDS[k].lower()}{'s' if v > 1 else ''}" for k, v in n.items() if v]
     B.append(("p", f"The proposed layout comprises {', '.join(parts) if parts else 'no detectors'}."))
-    B.append(("p", "The layout achieves the coverage targets of all graded zones." if ok else
-                   "The layout does not achieve all coverage targets; the zones concerned are identified in the "
-                   "results table."))
-    for name, hz, v, t, m in allz:
-        B.append(("bul", f"{name} - {HAZARD_EN[hz]}: {_pct(v)} (target {t:.0%})."))
+    said = [("The layout does not achieve all coverage targets. Not sufficient yet: " + ", ".join(res["FAIL"]) + ".") if res["FAIL"] else "",
+            ("Accepted with the minimum of EGPC §8.5, which is below the target of ISA-TR84.00.07: " + ", ".join(res["MARGINAL"]) + ".") if res["MARGINAL"] else "",
+            ("The coverage is not known yet for: " + ", ".join(res["-"]) + ".") if res["-"] else ""]
+    B.append(("p", " ".join(t for t in said if t) or ("The layout achieves the coverage targets of all graded zones." if allz else "No zone hazard is graded, so there is no coverage target.")))
+    for name, hz, v, r in allz:
+        B.append(("bul", f"{name} - {HAZARD_EN[hz]}: {_pct(v)} (target {'> ' if r.strict else ''}{r.target:.0%})."))
     for a in project.assumptions:
         B.append(("bul", a))
 

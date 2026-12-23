@@ -63,13 +63,15 @@ def case_coverage(project, case, known: dict | None = None) -> float | None:
     if z is None or not case.use_mapping_coverage:
         return None
     from .integrity import results_for
-    from .isa_check import scenario_result
-    sc = scenario_result(project, z, case.hazard)
+    from .isa_check import scenario_result, scenario_state
+    sc, two = scenario_result(project, z, case.hazard), project.philosophy.two_oo_n()
     if sc:
-        return sc[1] if project.philosophy.two_oo_n() else sc[0]
+        return sc[1] if two else sc[0]
     d3 = results_for(project, z.id, case.hazard)
     if d3:
         return d3[-1].cov_2plus if project.philosophy.two_oo_n() else d3[-1].one_oo_n()
+    if scenario_state(project, z, case.hazard):              # judged on scenarios, and there are none that hold
+        return None
     if known is not None:
         return (known.get(f"{z.id}|{case.hazard}") or {}).get("achieved")
     from .coverage import achieved, result
@@ -90,19 +92,23 @@ def _todo(case, req_rrf: float, came: str) -> tuple[list, list]:
                          "إجراء كفاية في 100% من الحالات ينفع بس لنظام إطفاء متصمم للحريق ده (ISA Annex C)"))
         if case.mitigation_cat not in MITIGATION:
             more.append(("kind of the action (isolation, suppression, evacuation)", "نوع الإجراء (عزل، إطفاء، إخلاء)"))
-        if not case.mitigation_ref.strip():
+        if not case.mitigation_ref.strip() and req_rrf <= 10:
             more.append(("what confirms that the action is enough", "إيه اللي بيأكد إن الإجراء كفاية"))
+    if case.function_type == "mitigative" and req_rrf > 10 and not case.mitigation_ref.strip():
+        stop.append(("above RRF 10 the share in which the action is enough has to be calculated: name the study (ISA Table 4)", "فوق RRF 10 كفاية الإجراء لازم تتحسب بالأرقام: اكتب الدراسة (ISA Table 4)"))
     if not case.availability_ref.strip():
-        more.append(("what confirms the availability" + (" (a SIL calculation is needed above RRF 10)" if req_rrf > 10 else " (prior use, standard)"),
+        (stop if req_rrf > 10 else more).append(("what confirms the availability" + (" (a SIL calculation is needed above RRF 10)" if req_rrf > 10 else " (prior use, standard)"),
                      "إيه اللي بيأكد الإتاحة" + (" (فوق RRF 10 محتاج حساب SIL)" if req_rrf > 10 else " (استخدام سابق، كود)")))
     if not case.consequence.strip():
         more.append(("the consequence that is reduced", "النتيجة اللي بنقللها"))
     if not case.freq_basis.strip():
         more.append(("source of the frequencies", "مصدر التكرارات"))
-    if case.response_s() is None or not case.t_allowed:
-        more.append(("response time and the time allowed", "زمن الاستجابة والزمن المسموح"))
+    if not case.response_known():
+        some = case.response_s() is not None
+        more.append(("response time: not all parts and the time allowed are given" if some else "response time and the time allowed",
+                     "زمن الاستجابة: لسه فيه أجزاء ناقصة أو الزمن المسموح" if some else "زمن الاستجابة والزمن المسموح"))
     if case.trip_mode == "energise" and case.support_pfd <= 0:
-        more.append(("PFD of the power and utilities (energise to trip)", "PFD للكهربا والمرافق (Energise to trip)"))
+        stop.append(("PFD of the power and utilities (energise to trip)", "PFD للكهربا والمرافق (Energise to trip)"))
     if not case.shared_with.strip():
         more.append(("equipment shared with the control system or a SIF (common cause)", "المعدات المشتركة مع نظام التحكم أو SIF ‏(Common cause)"))
     return stop, more
