@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter
 
 from . import fluids as F
-from .model import Equipment, Project, Stream
+from .model import Equipment, NullZone, Project, Stream, Zone
 
 FIELDS = ("fluid", "pressure_psig", "temp_c", "flash_point_c", "nbp_c", "h2s_ppm", "tox_gas")
 PIPING = "auto: pipes of the zone"        # notes of the equipment rows made here
@@ -205,6 +205,83 @@ def piping(p: Project) -> bool:
     return ch
 
 
+def pipe_boxes(p: Project, e: Equipment, z) -> list | None:
+    """[(x0, y0, z0, x1, y1, z1)] of what a row of ``piping`` stands for in this zone: every leg, every valve and flange, and the
+    confirmed leak sources between them. The row itself is only the rectangle round all of it, mostly empty ground. None: an item
+    of its own, or a rectangle that the engineer changed (then it is what they want)."""
+    size, st = [e.x, e.y, e.length, e.width, e.elevation, e.height], p.d3d_settings
+    if e.notes == PIPING:
+        k, was = next(((k, v) for k, v in (st.get("piping") or {}).items() if v.get("id") == e.id), (None, None))
+        if was is None or size != list(was.get("box") or ()):
+            return None
+        s0, sid = main(p), k.split("|", 1)[1]
+        mine = lambda q: (lambda s: "" if s is s0 or s is None else s.id)(get(p, q)) == sid  # noqa: E731
+    elif e.notes.startswith("auto from CAD: piping footprint") and size == st.get("cad_piping"):
+        mine = lambda q: True  # noqa: E731
+    else:
+        return None
+    out, near = [], Zone(x0=e.x - .5, y0=e.y - .5, x1=e.x + e.length + .5, y1=e.y + e.width + .5)
+    for r in p.pipe_runs:
+        c = _clip(r, z) if r.include and mine(r.stream) and _clip(r, near) else None
+        if c is None:
+            continue
+        o, L = r.od / 2, ((r.x2 - r.x1) ** 2 + (r.y2 - r.y1) ** 2) ** .5
+        at = lambda x, y: r.z1 + (r.z2 - r.z1) * (((x - r.x1) ** 2 + (y - r.y1) ** 2) ** .5 / L if L > 1e-6 else 0)  # noqa: B023, E731
+        a, b = (c[0], c[1], at(c[0], c[1])), (c[2], c[3], at(c[2], c[3]) if L > 1e-6 else r.z2)
+        d = sorted(abs(b[i] - a[i]) for i in range(3))
+        n = 1 if d[1] < .3 else min(int(d[2]) + 1, 200)      # a leg that runs askew is followed in steps of a metre
+        for i in range(n):
+            q = [[a[j] + (b[j] - a[j]) * (i + t) / n for j in range(3)] for t in (0, 1)]
+            out.append((*(min(u, v) - o for u, v in zip(*q)), *(max(u, v) + o for u, v in zip(*q))))
+    x0, y0, x1, y1 = e.x - .2, e.y - .2, e.x + e.length + .2, e.y + e.width + .2
+    for f in p.fittings:
+        if f.include and mine(f.stream) and x0 <= f.x <= x1 and y0 <= f.y <= y1:
+            out.append((f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2, f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2))
+    for q in p.leak_sources:
+        if q.confirmed and x0 <= q.x <= x1 and y0 <= q.y <= y1:
+            out.append((q.x, q.y, q.z, q.x, q.y, q.z))
+    return out or None
+
+
+EMPTY = "nze-"                            # ids of the null zones made here
+WHY = "No equipment, pipe or leak source within {:g} m: no credible release or fire there"
+
+
+def empty_places(p: Project) -> bool:
+    """Null zones over the empty places of the zones that ask for it (``Zone.cut_empty``). They follow the size of the zone and what
+    stands in it; once the engineer changes or deletes one, all of that zone stay as they are. True when something changed."""
+    from .coverage import empty_boxes, graded_buffer
+    known, ch = dict(p.d3d_settings.get("empty") or {}), False
+    say = lambda n: [n.id, n.x0, n.y0, n.z0, n.x1, n.y1, n.z1, n.reason]  # noqa: E731
+    for z in p.zones:
+        here, had = [n for n in p.null_zones if n.parent_id == z.id and n.id.startswith(EMPTY)], known.get(z.id)
+        if not z.cut_empty:
+            known.pop(z.id, None)
+            continue
+        if had is not None and [say(n) for n in here] != had:
+            z.cut_empty, ch = False, True
+            known.pop(z.id)
+            continue
+        why = WHY.format(graded_buffer(p, z))
+        want = [(*b[:2], z.floor_z, *b[2:], z.ceiling_z) for b in empty_boxes(p, z)]
+        if had is None or [q[1:7] for q in had] != [list(b) for b in want]:
+            gone, no = {n.id for n in here}, 0
+            p.null_zones = [n for n in p.null_zones if n.id not in gone]
+            names = {n.name for n in p.null_zones}
+            for i, b in enumerate(want):
+                no += 1
+                while f"Null zone {no}" in names:
+                    no += 1
+                p.null_zones.append(NullZone(f"{EMPTY}{z.id}-{i}", f"Null zone {no}", z.id, *b, why))
+            ch = ch or bool(gone or want)
+        known[z.id] = [say(n) for n in p.null_zones if n.parent_id == z.id and n.id.startswith(EMPTY)]
+    ids = {z.id for z in p.zones}
+    known = {k: v for k, v in known.items() if k in ids}
+    if known != (p.d3d_settings.get("empty") or {}):
+        p.d3d_settings["empty"], ch = known, True
+    return ch
+
+
 def home(p: Project) -> bool:
     """Equipment without a zone belongs to the zone it stands in. True when something changed."""
     ch, ids = False, {z.id for z in p.zones}
@@ -226,4 +303,5 @@ def loose(p: Project) -> tuple:
 def update(p: Project) -> bool:
     a = apply(p)
     b = home(p)
-    return piping(p) or a or b
+    c = piping(p)
+    return empty_places(p) or a or b or c

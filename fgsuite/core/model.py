@@ -177,6 +177,7 @@ class Zone:
     escape: str = ""                       # how long people need to get out, when it is worse than the occupancy says (keys of OCCUPANCY; ISA A.2)
     optical: float = 1.0                   # share of the range of flame detectors left in the fog, dust or sun of this place (ISA B.2.2)
     optical_note: str = ""                 # why
+    cut_empty: bool = False                # the empty places of the zone are null zones that follow its size and what stands in it
 
     def covers(self, hazard: str) -> bool:
         return self.hazards in ("all", "", None) or self.hazards == hazard

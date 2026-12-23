@@ -14,6 +14,7 @@ from .design_basis import zone_basis
 from .labels import Labels
 from .model import Project, Zone
 from .occlusion import outline_rings
+from .streams import pipe_boxes
 
 # ISA Fig D.4 convention: red = not covered, yellow = 1 detector, green = >= 2 detectors
 COV_CMAP = ListedColormap(["#d7263d", "#f6c90e", "#2e933c"])
@@ -93,6 +94,12 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
     near = lambda x0, y0, x1, y1: not zone or not (x0 > zone.x1 + pad or x1 < zone.x0 - pad or y0 > zone.y1 + pad or y1 < zone.y0 - pad)  # noqa: E731
     for e in project.equipment:
         if not near(e.x, e.y, e.x + e.length, e.y + e.width):
+            continue
+        legs = pipe_boxes(project, e, zone or project.zone(e.zone_id) or Zone(x0=-1e6, y0=-1e6, x1=1e6, y1=1e6))
+        if legs:                              # pipes: the distance round every leg, not the rectangle round all of them
+            if cov is None and not zones_only:
+                q = [[(b[0] - buf, b[1] - buf), (b[3] + buf, b[1] - buf), (b[3] + buf, b[4] + buf), (b[0] - buf, b[4] + buf), (b[0] - buf, b[1] - buf)] for b in legs]
+                ax.add_patch(PathPatch(Path([v for r in q for v in r], ([Path.MOVETO] + [Path.LINETO] * 3 + [Path.CLOSEPOLY]) * len(q)), fc="#ffd8a8", ec="none", alpha=0.35, zorder=1))
             continue
         if cov is None and not zones_only:
             ax.add_patch(Rectangle((e.x - buf, e.y - buf), e.length + 2 * buf, e.width + 2 * buf, fill=True,

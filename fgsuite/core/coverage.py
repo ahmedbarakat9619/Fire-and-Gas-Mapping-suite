@@ -106,17 +106,14 @@ def build_grid(project: Project, zone: Zone, res: float | None = None, solids: S
         zs = np.array([zone.floor_z + 0.5])
     Z, Y, X = np.meshgrid(zs, ys, xs, indexing="ij")
     pts = np.stack([X.ravel(), Y.ravel(), Z.ravel()], axis=1)
-    buf = graded_buffer(project, zone)
     eqs = project.zone_equipment(zone.id)
     if zone.graded_mode == "zone":  # Detect3D-style: the whole zone box is graded
         graded = np.ones(len(pts), bool)
     elif eqs:
-        graded = np.zeros(len(pts), bool)
-        for e in eqs:
-            inside = ((pts[:, 0] >= e.x - buf) & (pts[:, 0] <= e.x + e.length + buf) &
-                      (pts[:, 1] >= e.y - buf) & (pts[:, 1] <= e.y + e.width + buf) &
-                      (pts[:, 2] >= e.elevation - buf) & (pts[:, 2] <= e.elevation + e.height + buf))
-            graded |= inside
+        g = np.zeros((len(zs), len(ys), len(xs)), bool)
+        for b in _reach(project, zone):               # the points are a raster (z, y, x): a box is a slice of it
+            g[tuple(slice(np.searchsorted(a, b[k] - 1e-9), np.searchsorted(a, b[k + 3] + 1e-9, "right")) for k, a in ((2, zs), (1, ys), (0, xs)))] = True
+        graded = g.ravel()
         if not graded.any():                          # the equipment stands wholly above or below: the zone itself is the volume
             graded[:] = True
     else:
@@ -134,16 +131,92 @@ def graded_buffer(project: Project, zone: Zone) -> float:
     return project.philosophy.graded_buffer_m if zone.buffer_m is None else max(float(zone.buffer_m), 0.0)
 
 
+def item_boxes(project: Project, zone: Zone) -> list:
+    """The box of each item of a zone; the pipes leg by leg, not the rectangle round all of them."""
+    from .streams import pipe_boxes
+    out = []
+    for e in project.zone_equipment(zone.id):
+        out += pipe_boxes(project, e, zone) or [(e.x, e.y, e.elevation, e.x + e.length, e.y + e.width, e.elevation + e.height)]
+    return out
+
+
+def _reach(project: Project, zone: Zone) -> list:
+    """The boxes of the items with the graded distance round them."""
+    buf = graded_buffer(project, zone)
+    return [(*(v - buf for v in b[:3]), *(v + buf for v in b[3:])) for b in item_boxes(project, zone)]
+
+
 def equipment_boxes(project: Project, zone: Zone) -> list:
     """Graded volume of a zone in the "equipment" mode: the box of each item and the buffer round it, cut at the zone."""
-    buf, out = graded_buffer(project, zone), []
-    lo, hi = np.array([zone.x0, zone.y0, zone.floor_z]), np.array([zone.x1, zone.y1, zone.ceiling_z])
-    for e in project.zone_equipment(zone.id) if zone.graded_mode != "zone" else ():
-        a = np.maximum(np.array([e.x, e.y, e.elevation]) - buf, lo)
-        b = np.minimum(np.array([e.x + e.length, e.y + e.width, e.elevation + e.height]) + buf, hi)
-        if (b > a).all():
-            out.append((*a.tolist(), *b.tolist()))
+    lo, hi = (zone.x0, zone.y0, zone.floor_z), (zone.x1, zone.y1, zone.ceiling_z)
+    out = []
+    for q in _reach(project, zone) if zone.graded_mode != "zone" else ():
+        a, b = [max(u, v) for u, v in zip(q[:3], lo)], [min(u, v) for u, v in zip(q[3:], hi)]
+        if all(v > u for u, v in zip(a, b)):
+            out.append((*map(float, a), *map(float, b)))
     return out
+
+
+def empty_boxes(project: Project, zone: Zone, most: int = 12) -> list:
+    """[(x0, y0, x1, y1)]: the largest rectangles of a zone, over its whole height, that hold no graded volume and no leak source.
+    An enclosed place has none for gas: it spreads through the whole room."""
+    if zone.indoor and zone.hazards != "fire":
+        return []
+    buf = graded_buffer(project, zone)
+    own = item_boxes(project, zone)
+    B = [(*(v - buf for v in b[:3]), *(v + buf for v in b[3:])) for b in own + [(q.x, q.y, q.z, q.x, q.y, q.z) for q in project.zone_leak_sources(zone.id)]]
+    B = np.array([b for b in B if b[5] > zone.floor_z and b[2] < zone.ceiling_z])
+    if not own or not len(B):
+        return []
+    X, Y = (np.unique(np.clip(np.concatenate([B[:, k], B[:, k + 3], [lo, hi]]), lo, hi).round(3)) for k, lo, hi in ((0, zone.x0, zone.x1), (1, zone.y0, zone.y1)))
+    if max(len(X), len(Y)) > 160:                     # hundreds of pipes: a raster is near enough, and never cuts into one
+        X, Y = np.linspace(zone.x0, zone.x1, 161), np.linspace(zone.y0, zone.y1, 161)
+    M = np.ones((len(X) - 1, len(Y) - 1), bool)
+    for b in B:
+        M[np.ix_((X[1:] > b[0] + 1e-3) & (X[:-1] < b[3] - 1e-3), (Y[1:] > b[1] + 1e-3) & (Y[:-1] < b[4] - 1e-3))] = False
+    dx, out, least = np.diff(X), [], max(6.0, .01 * (zone.x1 - zone.x0) * (zone.y1 - zone.y0))
+    while len(out) < most:
+        best = (least, None)
+        for j0 in range(len(Y) - 1):
+            R = np.logical_and.accumulate(M[:, j0:], axis=1)
+            w = np.where(R, dx[:, None], 0.0).cumsum(axis=0)
+            run = w - np.maximum.accumulate(np.where(R, 0.0, w), axis=0)
+            h = (Y[j0 + 1:] - Y[j0])[None, :]
+            v = np.where((run >= 1.5) & (h >= 1.5), run * h, 0.0)       # a strip nobody would draw is left alone
+            q = int(v.argmax())
+            if v.flat[q] > best[0]:
+                i, j = np.unravel_index(q, v.shape)
+                i0 = int(np.flatnonzero(~R[:i + 1, j])[-1]) + 1 if not R[:i + 1, j].all() else 0
+                best = (float(v.flat[q]), (i0, int(i) + 1, j0, j0 + int(j) + 1))
+        if best[1] is None:
+            break
+        i0, i1, j0, j1 = best[1]
+        M[i0:i1, j0:j1] = False
+        up, dn = (lambda v, e: float(e) if abs(v - e) < 1e-3 else float(np.ceil(v * 10 - 1e-6) / 10)), (lambda v, e: float(e) if abs(v - e) < 1e-3 else float(np.floor(v * 10 + 1e-6) / 10))
+        out.append((up(X[i0], zone.x0), up(Y[j0], zone.y0), dn(X[i1], zone.x1), dn(Y[j1], zone.y1)))     # to the 10 cm, never into what is graded
+    return out
+
+
+def _merged(E: list, waste: float = .04) -> list:
+    """Fewer boxes that hold the same volume and a little more: the short legs of an elbow, a valve on its pipe."""
+    E = [np.array(b, float) for b in sorted(set(E))]
+    if len(E) > 150:                                  # a pipe rack: to the half metre, outwards
+        E = [np.array(b) for b in sorted({(*(np.floor(q[:3] * 2) / 2), *(np.ceil(q[3:] * 2) / 2)) for q in E})]
+    vol = lambda b: float(np.prod(np.maximum(b[3:] - b[:3], 0)))  # noqa: E731
+    i = 0
+    while i < len(E):
+        for j in range(len(E)):
+            if j == i:
+                continue
+            a, b = E[i], E[j]
+            h = np.concatenate([np.minimum(a[:3], b[:3]), np.maximum(a[3:], b[3:])])
+            if vol(h) - vol(a) - vol(b) + vol(np.concatenate([np.maximum(a[:3], b[:3]), np.minimum(a[3:], b[3:])])) <= waste * vol(h):
+                E[min(i, j)] = h
+                del E[max(i, j)]
+                i = -1
+                break
+        i += 1
+    return [tuple(float(v) for v in b) for b in E]
 
 
 BOXES: dict = {}
@@ -168,22 +241,23 @@ def handover_parts(project: Project, zone: Zone, most: int = 20) -> list:
     E = equipment_boxes(project, zone)
     if not E:
         return [Part(zone.name, whole, (), 0.0, 0.0)]
-    key = (tuple(sorted(E)), whole, most)
+    cut = tuple(sorted((n.x0, n.y0, n.z0, n.x1, n.y1, n.z1) for n in project.zone_null_zones(zone.id)))
+    key = (tuple(sorted(E)), whole, most, cut)
     if key not in BOXES:
         while len(BOXES) > 200:
             BOXES.pop(next(iter(BOXES)))
-        BOXES[key] = _parts(np.array(sorted(E)), np.array(whole, float), most)
+        BOXES[key] = _parts(np.array(sorted(_merged(E))), np.array(whole, float), most, cut=np.array(cut, float).reshape(-1, 6))
     got = BOXES[key]
     return [Part(zone.name if len(got) == 1 else f"{zone.name} - part {i}", *q) for i, q in enumerate(got, 1)]
 
 
-def _parts(E, box, most, size=6.0, limit=12):
+def _parts(E, box, most, size=6.0, limit=12, cut=()):
     """[(box, null boxes, volume left in, graded volume)]: split where the boxes round both halves save the most."""
     vol = lambda b: float(np.prod(b[3:] - b[:3]))  # noqa: E731
     hull = lambda B: np.concatenate([B[:, :3].min(0), B[:, 3:].max(0)])  # noqa: E731
 
     def measured(B, b):
-        nulls, left, graded = _outside(B, b, most, 26 if len(B) <= 14 else 14)
+        nulls, left, graded = _outside(B, b, most, 26 if len(B) <= 14 else 14, cut)
         return [B, b, nulls, left, graded]
     got = [measured(E, box)]
     while len(got) < limit:
@@ -254,14 +328,20 @@ def part_points(grid: Grid, part: Part) -> np.ndarray:
     return m.ravel()
 
 
-def _outside(E, box, most, cuts=26):
+def _outside(E, box, most, cuts=26, cut=()):
+    """``cut``: the null zones that the study has already; what they hold needs no other one."""
     def empty(C):
         """Cells of the raster C that no item reaches."""
         M = np.ones([len(c) - 1 for c in C], bool)
         for b in E:
             M[np.ix_(*[(c[1:] > b[k] + 1e-3) & (c[:-1] < b[k + 3] - 1e-3) for k, c in enumerate(C)])] = False
         return M
-    full = [np.unique(np.concatenate([E[:, k], E[:, k + 3], box[[k, k + 3]]])) for k in range(3)]
+    def without(F, C):
+        for b in cut:
+            F[np.ix_(*[((c[1:] + c[:-1]) / 2 > b[k]) & ((c[1:] + c[:-1]) / 2 < b[k + 3]) & (c[:-1] > b[k] - .011) & (c[1:] < b[k + 3] + .011) for k, c in enumerate(C)])] = False
+        return F
+    N = np.array(cut, float).reshape(-1, 6)
+    full = [np.unique(np.clip(np.concatenate([E[:, k], E[:, k + 3], N[:, k], N[:, k + 3], box[[k, k + 3]]]), box[k], box[k + 3])) for k in range(3)]
     C = []
     for k, c in enumerate(full):                      # crowded: only the cuts that matter most, the others are too close to each other
         c, step = np.unique(np.round(c, 3)), 0.0
@@ -278,6 +358,7 @@ def _outside(E, box, most, cuts=26):
     cells = lambda m, c: float(np.einsum("ijk,i,j,k", m.astype(float), *(np.diff(q) for q in c)))  # noqa: E731
     F, tot, out = empty(full), float(np.prod(box[3:] - box[:3])), []
     graded = max(tot - cells(F, full), 1e-9)
+    M, F = without(M, C), without(F, full)
     while len(out) < most and cells(M, C) > .4 * LEFT * graded:
         best = (.0005 * tot, None)
         for k0 in range(len(dz)):

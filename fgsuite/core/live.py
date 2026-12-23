@@ -31,7 +31,7 @@ class Live:
             z.pop("name"), z.pop("description"), z.pop("grade_override")
         rows = [d, [[e.x, e.y, e.length, e.width, e.height, e.elevation, e.solid, e.zone_id, e.fluid, e.h2s_ppm, e.tox_gas, e.eq_type, e.pressure_psig,
                      e.temp_c, e.phase, e.nbp_c, e.flash_point_c] for e in p.equipment],
-                [asdict(o) for o in p.obstacles], [asdict(o) for o in p.pipe_runs], [asdict(o) for o in p.fittings], [asdict(o) for o in p.fluids],
+                [asdict(o) for o in p.obstacles], [asdict(o) for o in p.pipe_runs], [asdict(o) for o in p.fittings], [[q.x, q.y, q.z, q.confirmed] for q in p.leak_sources], p.d3d_settings.get("piping"), [asdict(o) for o in p.fluids],
                 asdict(p.philosophy), p.grid_res_m, p.d3d_settings.get("cloud_conc_lel"), p.d3d_settings.get("ignition_for_gas"), p.info.ambient_c,
                 [z.grade_override for z in p.zones if z.id == zid], [[z.id, z.hazards] for z in p.zones], hz]
         return hashlib.sha1(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()

@@ -10,10 +10,13 @@ import math
 import re
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from . import fluids as F
 from . import zone_rules as ZR
 from .cad import CadSettings, get_index
 from .model import Equipment, NullZone, PipeRun, Zone
+from .streams import empty_places
 
 SUSPECT_LAYERS = re.compile(r"FENCE|ROAD|WALL|BUILD|BLDG|SUPPORT|BOUNDARY|KERB|CURB|DRAIN_CH|DITCH|GRID|BORDER|FRAME",
                             re.I)
@@ -368,6 +371,8 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
             temp_c=proc.temp_c, h2s_ppm=proc.h2s_ppm, tox_gas=proc.tox_gas, x=min(xs), y=min(ys),
             length=max(xs) - min(xs) or 0.5, width=max(ys) - min(ys) or 0.5, height=round(top, 2), solid=False,
             notes="auto from CAD: piping footprint (for hazard ranking; the pipes themselves are the obstructions)"))
+        e = project.equipment[-1]
+        project.d3d_settings["cad_piping"] = [e.x, e.y, e.length, e.width, e.elevation, e.height]
     guess: list = []
     for e, it, v in drawn:
         if traced:
@@ -412,8 +417,8 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
                 boxes = [q for q in boxes if q not in held]
                 res.notes.append(f"Zone '{a['name']}' taken from layer '{a['layer']}'" + ("." if a["rect"] else ": its box, the outline is not a rectangle."))
         for k, (x0, y0, x1, y1) in enumerate(_clusters(boxes, 10.0)):
-            full = sum((b[2] - b[0] + 2 * buf) * (b[3] - b[1] + 2 * buf) for b in boxes if x0 <= b[0] and b[2] <= x1 and y0 <= b[1] and b[3] <= y1)
-            mode = "zone" if full >= 0.5 * (x1 - x0 + 2 * buf) * (y1 - y0 + 2 * buf) else "equipment"  # EGPC 8.2.2.1
+            solid = boxes[bool(inc_runs):] + _legs(inc_runs)      # leg by leg: the rectangle round all pipes is mostly empty ground
+            mode = "zone" if _filled(solid, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), buf) >= .5 else "equipment"  # EGPC 8.2.2.1
             _zones_around(project, proc, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), win, f" {k + 1}" if k else "", toxic, res, mode)
         for a in (a for a in areas if a["kind"] == "null"):
             b = a["box"]
@@ -423,6 +428,9 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
                     project.null_zones.append(NullZone(name=a["name"], parent_id=z.id, x0=x0, y0=y0, z0=z.floor_z, x1=x1, y1=y1, z1=z.ceiling_z,
                                                        reason=f"excluded on the drawing (layer '{a['layer']}')"))
                     guess.append(f"Null-zone '{a['name']}' in {z.name} comes from the drawing: confirm that no release can start in it.")
+        for z in project.zones:
+            z.cut_empty = z.cut_empty or z.description == "auto from CAD" and not any(n.parent_id == z.id for n in project.null_zones)
+        empty_places(project)
         res.zones = [z.name for z in project.zones if z.description == "auto from CAD"]
     elif project.zones and proc.create_zones:
         res.notes.append("Zones already exist and were kept (tick 'replace' to rebuild them from the drawing).")
@@ -441,19 +449,35 @@ def auto_from_cad(project, proc: ProcessData, items=(), roles: dict | None = Non
     return res
 
 
+def _legs(runs) -> list:
+    return [(min(r.x1, r.x2) - r.od / 2, min(r.y1, r.y2) - r.od / 2, max(r.x1, r.x2) + r.od / 2, max(r.y1, r.y2) + r.od / 2) for r in runs]
+
+
+def _filled(boxes, area, buf) -> float:
+    """Share of the area that the boxes and the distance round them take, on a raster of 1 m or less."""
+    x0, y0, x1, y1 = area
+    X, Y = (np.linspace(a, b, min(max(int(b - a) + 1, 20), 400) + 1) for a, b in ((x0, x1), (y0, y1)))
+    X, Y = (X[1:] + X[:-1]) / 2, (Y[1:] + Y[:-1]) / 2
+    M = np.zeros((len(X), len(Y)), bool)
+    for b in boxes:
+        M[np.searchsorted(X, b[0] - buf):np.searchsorted(X, b[2] + buf), np.searchsorted(Y, b[1] - buf):np.searchsorted(Y, b[3] + buf)] = True
+    return float(M.mean())
+
+
 def zones_round(project, proc: ProcessData) -> list:
     """Zones (one per hazard) round the equipment and pipes that no zone holds yet: one set per group that stands together."""
     from .streams import loose
     eq, runs = loose(project)
     boxes = [(e.x, e.y, e.x + e.length, e.y + e.width) for e in eq]
-    boxes += [(min(r.x1, r.x2) - r.od / 2, min(r.y1, r.y2) - r.od / 2, max(r.x1, r.x2) + r.od / 2, max(r.y1, r.y2) + r.od / 2) for r in runs]
+    boxes += _legs(runs)
     fp, buf, res, n = F.get(project, proc.fluid), project.philosophy.graded_buffer_m, AutoResult(), len(project.zones)
     toxic = bool(fp and fp.toxic or proc.h2s_ppm >= 100) and project.philosophy.toxic_gas is not False
     k0 = len({(z.x0, z.y0, z.x1, z.y1) for z in project.zones})
     for k, (x0, y0, x1, y1) in enumerate(_clusters(boxes, 10.0), k0 + 1):
-        full = sum((b[2] - b[0] + 2 * buf) * (b[3] - b[1] + 2 * buf) for b in boxes if x0 <= b[0] and b[2] <= x1 and y0 <= b[1] and b[3] <= y1)
-        mode = "zone" if full >= 0.5 * (x1 - x0 + 2 * buf) * (y1 - y0 + 2 * buf) else "equipment"
+        mode = "zone" if _filled(boxes, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), buf) >= .5 else "equipment"
         _zones_around(project, proc, (x0 - buf, y0 - buf, x1 + buf, y1 + buf), None, f" {k}" if k > 1 else "", toxic, res, mode)
+    for z in project.zones[n:]:
+        z.cut_empty = True                            # what is empty between them is not mapped
     return project.zones[n:]
 
 

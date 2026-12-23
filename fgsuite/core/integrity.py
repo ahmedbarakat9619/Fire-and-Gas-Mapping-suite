@@ -16,6 +16,7 @@ def _r(v):
 
 def fingerprint(p: Project, z: Zone, hazard: str) -> str:
     from .coverage import cloud_conc, project_solids, set_point, zone_detectors_for
+    from .streams import pipe_boxes
     b, ph = zone_basis(p, z), p.philosophy
     size = {"fire": b.fire_range_factor, "gas": b.gas_cloud_m, "toxic": b.toxic_cloud_m}[hazard]
     dets = []
@@ -31,7 +32,8 @@ def fingerprint(p: Project, z: Zone, hazard: str) -> str:
                 dets[-1].append("blind")
     box = [_r(v) for v in (z.x0, z.y0, z.x1, z.y1, z.floor_z, z.ceiling_z)]
     nulls = sorted([_r(v) for v in (n.x0, n.y0, n.z0, n.x1, n.y1, n.z1)] for n in p.zone_null_zones(z.id))
-    eqs = [] if z.graded_mode == "zone" else sorted([_r(v) for v in (e.x, e.y, e.elevation, e.length, e.width, e.height)] for e in p.zone_equipment(z.id))
+    eqs = [] if z.graded_mode == "zone" else sorted([_r(v) for v in (e.x, e.y, e.elevation, e.length, e.width, e.height)] for e in p.zone_equipment(z.id) if pipe_boxes(p, e, z) is None) + \
+        sorted([_r(v) for v in b] for e in p.zone_equipment(z.id) for b in pipe_boxes(p, e, z) or ())
     limits = {"fire": [], "gas": [_r(ph.opgd_alarm_lelm), _r(ph.opgd_action_lelm)], "toxic": []}[hazard]
     solids = [[type(s).__name__, *[_r(v) for v in (*s.lo, *s.hi)]] for s in project_solids(p).items]
     blob = [box, nulls, z.graded_mode, eqs, _r(ph.graded_buffer_m if z.buffer_m is None else z.buffer_m), _r(size), limits, sorted(dets, key=str), sorted(solids, key=str)]
