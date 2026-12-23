@@ -184,7 +184,7 @@ def main():
         args = ["--app"]
         if len(sys.argv) > 1 and sys.argv[1].lower().endswith((".fgs", ".json")):
             args += ["--project", sys.argv[1]]
-        elif len(sys.argv) > 1 and sys.argv[1].lower().endswith(".dxf"):
+        elif len(sys.argv) > 1 and sys.argv[1].lower().endswith((".dxf", ".dwg")):
             args += [sys.argv[1]]
         return web_main(args)
     if sys.argv[1] == "--classic":

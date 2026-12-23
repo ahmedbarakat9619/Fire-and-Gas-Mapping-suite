@@ -27,6 +27,7 @@ from .page import PAGE
 from .app_page import APP_PAGE
 from . import geo_api as GA
 from . import smart_api as SA
+from ..core import dwg as DW
 from ..core import smart as SM
 from ..core import walk as WK
 from .. import __version__
@@ -51,6 +52,9 @@ class State:
         self.last_ping = time.time()
         self.app_mode = False    # launched as the desktop app: exit when the window has been closed for a while
         self.url = ""
+        self.rev = 1             # goes up with every change of the drawing: the page then knows if its copy is still the one here
+        self._disk = threading.Condition()
+        self._todo, self._busy, self._disk_error = {}, False, None
 
     # ------------------------------------------------------------------ trace graphs (cached)
     def trace_graph(self, build=True, purpose="faces"):
@@ -104,7 +108,37 @@ class State:
                 "levels": s.levels, "scale": s.cad_settings().transform().scale, "locked": s.locked, "issues": K.all_issues(s),
                 "export_stale": bool(self.last_export) and self.export_sig != K.signature(s),
                 "mode_help": K.MODE_HELP, "cls_color": K.CLS_COLOR, "kinds": K.KINDS, "kind_help": K.KIND_HELP,
-                "zone_issues": K.zone_issues(s), "export": s.options(), "version": TOOL_VERSION}
+                "zone_issues": K.zone_issues(s), "export": s.options(), "version": TOOL_VERSION, "rev": self.rev}
+
+    def take_edits(self, d: dict) -> dict:
+        """Only what was edited in the page: ``items`` replace or extend what is here, ``order`` = the ids of all. The answer
+        holds only the items that are different now. A page that has not seen the latest state here is asked for all."""
+        s = self.s
+        have = {i.id: i for i in s.items}
+        new = {str(x.get("id", "")): K.Item.from_dict(x) for x in d.get("items", [])}
+        order = d.get("order") or []
+        if d.get("base") != self.rev or len(have) != len(s.items) or len(set(order)) != len(order) or any(i not in new and i not in have for i in order):
+            return {"resend": True}
+        s.items = [new[i] if i in new else have[i] for i in order]
+        old = {i.id: asdict(i) for i in s.items if i.id not in new and (i.parent or i.mode != "solid")}
+        self.take_rest(d)
+        warn = K.resolve_relations(s)
+        self.autosave()
+        return {"delta": True, "rev": self.rev, "items": [self.item_json(i) for i in s.items if i.id in new or i.id in old and asdict(i) != old[i.id]],
+                "leaks": [self.leak_json(k) for k in s.leaks], "zones": s.zones, "issues": K.all_issues(s), "zone_issues": K.zone_issues(s),
+                "export_stale": bool(self.last_export) and self.export_sig != K.signature(s), "warnings": warn}
+
+    def take_rest(self, d: dict):
+        """What travels with the items: one request = one saved state (undo restores everything together)."""
+        s = self.s
+        if "leaks" in d:
+            s.leaks = [K.Leak(**{k: v for k, v in x.items() if k in K.Leak.__dataclass_fields__}) for x in d["leaks"]]
+        if "zones" in d:
+            s.zones = d["zones"]
+        if "levels" in d:
+            s.levels = d["levels"]
+        if "bridges" in d:
+            s.bridges = [[float(v) for v in b] for b in d["bridges"]]
 
     def export_to(self):
         """Folder of the export files: the one the user chose for this drawing. The session file that brings the work back
@@ -115,12 +149,33 @@ class State:
             return d
         return self.out_dir
 
+    def readable(self, p: str) -> bool:
+        """A file that the suite wrote, or that lies in one of its folders."""
+        roots = [self.workdir, os.path.abspath(self.out_dir or self.workdir), *self.study.folders,
+                 os.path.dirname(os.path.abspath(self.study.out_path("x")))]
+        return any(p.startswith(r + os.sep) or p == r for r in roots) and os.path.isfile(p)
+
+    def make_dwg(self, files) -> dict:
+        """A DWG beside each of these DXF files. It takes some seconds, so nothing else waits for it."""
+        src = os.path.normcase(os.path.splitext(self.s.source)[0]) if self.s else None
+        r = DW.beside([p for p in (os.path.abspath(str(f)) for f in files)
+                       if self.readable(p) and os.path.normcase(os.path.splitext(p)[0]) != src])      # never over the user's own drawing
+        e = self.last_export
+        if e and set(files) & set((e.get("files") or {}).values()):
+            self.last_export = {**e, "dwg": r["files"]}
+            with self.lock:
+                if self.s and isinstance(self.s.info.get("last_export"), dict):      # shown again after a restart; not an edit, so no new revision
+                    self.s.info["last_export"]["dwg"] = r["files"]
+                    self.autosave(edit=False)
+        return r
+
     def default_out(self):
         return os.path.join(self.workdir, (self.s.name if self.s else "drawing") + "_Detect3D")
 
     # ------------------------------------------------------------------ actions
     def close_drawing(self, then: str = ""):
         """Put the drawing away (its session is saved on disk after every change); ``then`` opens when the tool is shown."""
+        self.flush()
         self.s, self.graphs, self.last_export, self.export_sig, self.pending = None, {}, None, "", then
 
     def ready(self):
@@ -134,7 +189,9 @@ class State:
         return self.s
 
     def open(self, path: str):
+        self.flush()
         self.pending = ""
+        self.rev += 1
         self.progress = {"pct": 1, "msg": "starting"}
         try:
             self.s = K.open_drawing(path, lambda pct, msg="": self.progress.update(pct=pct, msg=msg))
@@ -147,7 +204,9 @@ class State:
         if os.path.exists(sess):  # continue where the user stopped
             try:
                 old = K.Session.load(sess)
-                if os.path.abspath(old.source) == self.s.source:
+                a, b = (os.path.splitext(os.path.normcase(os.path.abspath(p))) for p in (old.source, self.s.source))
+                if a[0] == b[0] and {a[1], b[1]} <= {".dxf", ".dwg"}:      # the DWG and the DXF of one drawing are the same work
+                    old.source = old.settings["source"] = self.s.source
                     keep = {k: old.info[k] for k in ("export_sig", "last_export", "export_dir", "asked") if k in old.info}
                     old.info = {**self.s.info, **keep}
                     self.s = old
@@ -159,18 +218,56 @@ class State:
         """The last export of this session, so that files older than the model are still reported after a restart."""
         r = self.s.info.get("last_export")
         ok = isinstance(r, dict) and all(os.path.exists(p) for p in (r.get("files") or {"": ""}).values())
-        self.last_export = r if ok else None
+        self.last_export = {**r, "dwg": [f for f in r.get("dwg") or [] if os.path.isfile(f)]} if ok else None
         self.export_sig = self.s.info.get("export_sig", "") if ok else ""
 
-    def autosave(self):
-        if self.s:
-            os.makedirs(self.out_dir, exist_ok=True)
-            self.s.save(os.path.join(self.out_dir, f"{self.s.name}_session.json"))
+    def autosave(self, edit=True):
+        """After every change. The file is written beside the work, so a slow disk or a virus scanner never holds up the drawing."""
+        if not self.s:
+            return
+        self.rev += edit
+        data = self.s.to_json()
+        with self._disk:
+            e, self._disk_error = self._disk_error, None
+            self._todo[os.path.join(self.out_dir, f"{self.s.name}_session.json")] = data
+            if not self._busy:
+                self._busy = True
+                threading.Thread(target=self._write, daemon=True).start()
+        if e:
+            raise e
+
+    def _write(self):
+        while True:
+            with self._disk:
+                if not self._todo:
+                    self._busy = False
+                    self._disk.notify_all()
+                    return
+                path, data = self._todo.popitem()
+            for again in (.2, .6, None):         # a virus scanner or a synchronised folder may hold the file for a moment
+                try:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    K.Session.write(path, data)
+                    break
+                except Exception as e:  # noqa: BLE001 - said with the next heartbeat of the page or the next change
+                    if again is None:
+                        self._disk_error = e
+                    else:
+                        time.sleep(again)
+
+    def flush(self, wait=20.0):
+        """Until everything is on the disk."""
+        with self._disk:
+            self._disk.wait_for(lambda: not self._busy, wait)
 
 
 def make_handler(st: State):
     class H(BaseHTTPRequestHandler):
         server_version = "FGConverter/1.0"
+        protocol_version = "HTTP/1.1"        # the page keeps its connections: no new one for every request
+        disable_nagle_algorithm = True       # and an answer never waits for the acknowledgement of its first part
+        wbufsize = -1
+        timeout = 120
 
         def log_message(self, fmt, *args):  # quiet
             pass
@@ -190,8 +287,25 @@ def make_handler(st: State):
             self._send(code, json.dumps(obj, default=str).encode("utf8"))
 
         def _body(self) -> bytes:
-            n = int(self.headers.get("Content-Length", "0") or 0)
+            n, self._left = self._left, 0
             return self.rfile.read(n) if n else b""
+
+        def parse_request(self):
+            ok = super().parse_request()
+            try:
+                self._left = max(0, int(self.headers.get("Content-Length", "0") or 0)) if ok else 0
+            except ValueError:
+                self._left, self.close_connection = 0, True
+            return ok
+
+        def handle_one_request(self):
+            self._left = 0
+            try:
+                super().handle_one_request()
+            except ConnectionError:          # the page was closed or reloaded while the answer was on its way
+                self.close_connection = True
+            if self._left:                   # an answer that did not need the body: what is left must not be read as a request
+                self.close_connection = True
 
         def _need(self):
             if st.ready() is None:
@@ -240,11 +354,11 @@ def make_handler(st: State):
                         it = next((i for i in s.items if i.id == q["id"][0]), None)
                         rows, d3 = K.item_rows(s, it) if it else ([], [])
                     return self._json({"rows": rows + d3})
+                if u.path == "/api/dwg":
+                    return self._json({"by": DW.available()})
                 if u.path == "/api/file":
                     p = os.path.abspath(q.get("path", [""])[0])
-                    roots = [st.workdir, os.path.abspath(st.out_dir or st.workdir), *st.study.folders,
-                             os.path.dirname(os.path.abspath(st.study.out_path("x")))]
-                    if not any(p.startswith(r + os.sep) or p == r for r in roots) or not os.path.isfile(p):
+                    if not st.readable(p):
                         return self._json({"error": "file not available"}, 404)
                     with open(p, "rb") as fh:
                         data = fh.read()
@@ -275,7 +389,8 @@ def make_handler(st: State):
                     return self._json({"error": "bad JSON"}, 400)
                 return self._study("POST", u.path, d)
             if u.path == "/api/ping":
-                return self._json({"ok": True, "version": TOOL_VERSION})
+                e, st._disk_error = st._disk_error, None
+                return self._json({"ok": True, "version": TOOL_VERSION, **({"unsaved": _say(e)} if e else {})})
             try:
                 if u.path == "/api/trace/snap":  # frequent (mouse move): no lock, cached graph only
                     d = json.loads(self._body() or b"{}")
@@ -286,12 +401,16 @@ def make_handler(st: State):
                     return self._json({"snap": g.snap_point(float(d["x"]), float(d["y"]), float(d["r"]),
                                                             tuple(last) if last else None,
                                                             tuple(d.get("kinds") or K.SG.SNAP_KINDS)), "ready": True})
+                if u.path == "/api/dwg":
+                    return self._json(st.make_dwg(json.loads(self._body() or b"{}").get("files") or []))
                 if u.path in GA.FAST:
                     return self._json(GA.handle(st, u.path, json.loads(self._body() or b"{}")))
                 if u.path == "/api/shutdown":
                     with st.lock:
                         st.autosave()
                     st.study.autosave()
+                    st.flush()
+                    self.close_connection = True
                     _release_lock(st)
                     self._json({"ok": True, "message": "Closed. You can close this browser tab."})
                     if st.server is not None:
@@ -300,8 +419,8 @@ def make_handler(st: State):
                 with st.lock:
                     if u.path == "/api/upload":
                         name = os.path.basename(q.get("name", ["drawing.dxf"])[0]) or "drawing.dxf"
-                        if not name.lower().endswith(".dxf"):
-                            raise ValueError("Only DXF files can be read (AutoCAD: SAVEAS -> AutoCAD 2018 DXF).")
+                        if not name.lower().endswith((".dxf", ".dwg")):
+                            raise ValueError("Only DXF and DWG drawings can be opened.")
                         up = os.path.join(st.workdir, "uploads")
                         os.makedirs(up, exist_ok=True)
                         p = os.path.join(up, name)
@@ -427,17 +546,11 @@ def make_handler(st: State):
                         return self._json(out)
                     elif u.path == "/api/mesh":   # only the solids the page does not have yet
                         return self._json(K.mesh_json(s, d.get("have")))
+                    elif u.path == "/api/items" and d.get("delta"):
+                        return self._json(st.take_edits(d))
                     elif u.path == "/api/items":
                         s.items = [K.Item.from_dict(x) for x in d.get("items", [])]
-                        if "leaks" in d:  # one request = one saved state (undo restores everything together)
-                            s.leaks = [K.Leak(**{k: v for k, v in x.items() if k in K.Leak.__dataclass_fields__})
-                                       for x in d["leaks"]]
-                        if "zones" in d:
-                            s.zones = d["zones"]
-                        if "levels" in d:
-                            s.levels = d["levels"]
-                        if "bridges" in d:
-                            s.bridges = [[float(v) for v in b] for b in d["bridges"]]
+                        st.take_rest(d)
                         warn = K.resolve_relations(s)
                         st.autosave()
                         out = st.summary()
@@ -590,6 +703,7 @@ def _watchdog(st, srv, grace=180.0):
             try:
                 st.autosave() if st.s else None
                 st.study.autosave()
+                st.flush()
             finally:
                 _release_lock(st)
                 srv.shutdown()

@@ -51,7 +51,9 @@ function later(host,fn){ if(PRESSED&&PRESSED.nodeType&&host.contains(PRESSED)&&P
 function setHtml(host,html){ if(!host||later(host,()=>setHtml(host,html))||host._html===html) return; host._html=html; host.innerHTML=html}
 function mark(){ UNDO.push(snap()); if(UNDO.length>150) UNDO.shift(); REDO=[]}
 function commit(opts){ opts=opts||{}; DIRTY=true; rehome(); header(); clearTimeout(saveT); saveT=setTimeout(push,opts.now?0:350); if(opts.render!==false) refresh()}
-async function push(){ clearTimeout(saveT); saveT=null; const body={project:P}, sent=JSON.stringify(P); try{ const j=await api('/study/project',body,true); D=j.derived; if(j.patched&&!PRESSED&&JSON.stringify(P)===sent) P=j.project; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
+// one at a time and in order: an older project must never arrive after a newer one
+let PUSHING=null; async function push(){ clearTimeout(saveT); saveT=null; while(PUSHING) await PUSHING; clearTimeout(saveT); saveT=null; PUSHING=pushNow(); try{ await PUSHING}finally{ PUSHING=null} }
+async function pushNow(){ const body={project:P}, sent=JSON.stringify(P); try{ const j=await api('/study/project',body,true); D=j.derived; if(j.patched&&!PRESSED&&JSON.stringify(P)===sent) P=j.project; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
 function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); P=JSON.parse(UNDO.pop()); ZSIG=zoneSig(); commit({now:true}); render()}
 function redo(){ if(!REDO.length) return; UNDO.push(snap()); P=JSON.parse(REDO.pop()); ZSIG=zoneSig(); commit({now:true}); render()}
 
@@ -79,6 +81,9 @@ async function pick(kind,title,filters,initial){ const j=await api('/study/pick'
 // where a file goes: the folder dialog, starting at the last one; null = cancelled. Without a dialog: the usual folder.
 async function askOut(title){ if(!REF.folder_dialog) return {}; const j=await api('/study/pick',{kind:'folder',title:title||L('Choose the folder for the file','اختار الفولدر اللي الملف هيتحفظ فيه')}); return !j.native?{}:j.path?{dir:j.path}:null}
 function fileLink(f){ return `<div class="row" style="margin:4px 0"><span class="ltr hint" style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(f)}</span><button class="btn sm" onclick="openFile('${encodeURIComponent(f)}')">${L('Open','فتح')}</button><a class="btn sm" href="/api/file?path=${encodeURIComponent(f)}" download>${L('Download','تنزيل')}</a></div>`}
+// a DWG beside a DXF that was just written, when AutoCAD or the ODA File Converter is on this PC
+async function dwgToo(f,id){ try{ if(localStorage.getItem('fg_dwg')==='0') return}catch(e){} try{ const by=(await (await fetch('/api/dwg')).json()).by, h=$(id); if(!h) return; if(!by) return h.insertAdjacentHTML('beforeend',`<div class="hint">${L('A DWG too: install AutoCAD or the free ODA File Converter on this PC.','عايز DWG كمان: لازم AutoCAD أو ODA File Converter (مجاني) يكون على الجهاز.')}</div>`);
+  h.insertAdjacentHTML('beforeend',`<div class="hint" data-dwg>${L('Making the DWG …','بيجهّز ملف DWG …')}</div>`); const r=await (await fetch('/api/dwg',{method:'POST',body:JSON.stringify({files:[f]})})).json(), w=$(id)&&$(id).querySelector('[data-dwg]'); if(w) w.outerHTML=(r.files||[]).map(fileLink).join('')+(r.errors||[]).map(x=>`<div class="note w"><span>${esc(L(x.en,x.ar))}</span></div>`).join('')}catch(e){} }
 async function openFile(f){ const j=await api('/study/open_path',{path:decodeURIComponent(f)}); if(!j.opened) window.open('/api/file?path='+f,'_blank')}
 
 // ---------------------------------------------------------------- modal / palette

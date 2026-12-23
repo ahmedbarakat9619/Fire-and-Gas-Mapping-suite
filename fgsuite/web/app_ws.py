@@ -347,7 +347,7 @@ WSX.draw={build(el){ el.className='ws on full'; if(!$('drawframe')) el.innerHTML
 let HB=null;
 async function boot(){ document.documentElement.dataset.theme=THEME; try{ const w=localStorage.getItem('fg_ws'); if(w&&WSDEF.some(x=>x.id===w)) WS=w}catch(e){}
   try{ setStudy(await api('/study/state')); }catch(e){ return}
-  applyLang(); HB=setInterval(()=>fetch('/api/ping',{method:'POST',body:'{}'}).catch(()=>{}),5000);
+  applyLang(); HB=setInterval(()=>fetch('/api/ping',{method:'POST',body:'{}'}).then(r=>r.json()).then(j=>{ if(j.unsaved) toast(L('The drawing could not be saved: ','الرسمة ما اتحفظتش: ')+L(j.unsaved.error,j.unsaved.error_ar||j.unsaved.error),'err')}).catch(()=>{}),5000);
   window.addEventListener('message',async e=>{ if(e.origin!==location.origin) return; const m=e.data||{}; if(m.type==='drawing-changed'){ CADBG=null; await cadBackground(); invalidate()} if(m.type==='to-study') await fromDrawing() });
   window.addEventListener('resize',()=>{ const x=WSX[WS]; x&&x.V&&x.V.resize()})}
 boot();

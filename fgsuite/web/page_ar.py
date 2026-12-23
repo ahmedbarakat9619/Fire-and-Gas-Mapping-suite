@@ -543,19 +543,21 @@ Cancel=إلغاء
 Apply=تطبيق
 Done=تمام
 Browse…=اختار…
-Browse for a DXF…=اختار ملف DXF…
+Browse for a drawing…=اختار الرسمة من الجهاز…
 Upload=رفع
-Upload a DXF…=ارفع DXF…
+Upload a drawing…=ارفع رسمة…
 Reload=إعادة تحميل
 Reload the drawing=أعد تحميل الرسمة
 Continue a session=كمّل شغل محفوظ
 Continue a saved session…=كمّل شغل محفوظ…
-Drop a DXF here=اسحب ملف DXF هنا
+Drop a DXF or DWG here=اسحب ملف DXF أو DWG هنا
 Drop the DXF here to open it=سيب الملف هنا عشان يتفتح
-Plan of the plant or room. DWG: save it as "AutoCAD 2018 DXF" first.=مسقط المحطة أو الغرفة. لو DWG: احفظه الأول "AutoCAD 2018 DXF".
-DWG: in AutoCAD use SAVEAS → AutoCAD 2018 DXF first. The session is saved automatically.=لو DWG: من AutoCAD اعمل SAVEAS ← AutoCAD 2018 DXF الأول. الشغل بيتحفظ لوحده.
+Plan of the plant or room.=مسقط المحطة أو الغرفة.
+A DWG is opened through the AutoCAD or the free ODA File Converter of this PC. The session is saved automatically.=ملف DWG بيتفتح عن طريق AutoCAD أو ODA File Converter (مجاني) اللي على الجهاز. الشغل بيتحفظ لوحده.
+DWG beside every DXF=ملف DWG جنب كل DXF
+DWG files too: install AutoCAD or the free ODA File Converter on this PC.=عايز DWG كمان: لازم AutoCAD أو ODA File Converter (مجاني) يكون على الجهاز.
 Open drawing=افتح الرسمة
-DXF file on this PC (full path)=ملف DXF على الجهاز (المسار كامل)
+DXF or DWG file on this PC (full path)=ملف DXF أو DWG على الجهاز (المسار كامل)
 or upload=أو ارفعه
 or continue a saved session (JSON path)=أو كمّل شغل محفوظ (مسار JSON)
 Export 2D + 3D=تصدير 2D + 3D
@@ -572,6 +574,16 @@ Options and folder…=الخيارات والفولدر…
 Output folder=فولدر الملفات
 Work folder:=فولدر الشغل:
 not exported yet=لسه ما اتصدرش
+exported=اتصدّر
+check!=راجعه!
+2D local DXF=رسمة 2D بالإحداثيات المحلية (DXF)
+3D obstructions DXF=مجسم العوائق 3D (DXF)
+Detect3D items (xlsx)=عناصر Detect3D (xlsx)
+Items CSV=العناصر (CSV)
+Overlay check (PNG)=صورة المراجعة فوق الرسمة (PNG)
+Session JSON=ملف الشغل (JSON)
+DXF check OK=فحص الـ DXF سليم
+2D local DXF, 3D obstructions DXF (3DFACE), Detect3D items xlsx (CAD Creation boxes, a "use 3D DXF import" list, leak sources), CSV, overlay PNG, session JSON. Candidates and excluded items are not exported.=بيطلع: رسمة 2D ومجسم العوائق 3D (DXF)، ملف Excel لعناصر Detect3D ومصادر التسريب، CSV، صورة مراجعة، وملف الشغل. الاقتراحات اللي ما اتقبلتش والعناصر المستبعدة مش بتتصدر.
 the export is up to date=آخر تصدير مطابق للموديل
 2D + 3D side by side=2D و 3D جنب بعض
 Setup, step by step=الإعداد خطوة خطوة
@@ -932,6 +944,8 @@ AR_G = {
 
 # messages with values: [regular expression, Arabic with $1 $2 ...]
 AR_P = [
+    [r'^"(.*)" is not a DXF or DWG drawing\.$', '"$1" مش رسمة DXF ولا DWG.'], [r"^(\d+) DWG file\(s\) written$", "اتكتب $1 ملف DWG"],
+    [r"^Making the DWG files …$", "بيجهّز ملفات DWG …"], [r"^(\d+) items, (\d+) faces$", "$1 عنصر، $2 وجه"], [r"^Folder: (.+)$", "الفولدر: $1"],
     [r"^(\d+) candidates - accept the good ones in the Proposals panel$", "اتلقى $1 حاجة: وافق على الصح منها"], [r"^(\d+) item\(s\): (.+?) - Ctrl\+Z to undo$", "اتضاف $1 عنصر (Ctrl+Z يرجّعها)"],
     [r"^([\d.]+) m$", "$1 م"],
     [r"^(\w+): (\S+) pipe$", "$1: ماسورة $2"], [r"^CL (.+?) m as typed$", "المحور $1 م زي ما كتبت"], [r"^(\d+) of (\d+) items$", "$1 من $2 عنصر"],
@@ -982,7 +996,7 @@ function tr(s){ if(!AR||!s) return s; const m=/^(\s*(?:[▸✓⬚+●•]\s*)?)(
   if(r==null&&k.includes(' · ')){ const u=/^(.*?)( - Ctrl\+Z to undo)?$/.exec(k), l=u[1].split(' · '), q=l.map(t=>{ if(!/[A-Za-z]/.test(t)) return t; const o=tr(t); return o===t?null:o}); if(q.some((t,i)=>t!=null&&t!==l[i])) r=q.map((t,i)=>t==null?l[i]:t).join(' · ')+(u[2]?' (Ctrl+Z يرجّعها)':'')}
   return r==null?s:(/^\s/.test(s)?' ':'')+r+(/\s$/.test(s)?' ':'')}
 if(AR){ document.documentElement.classList.add('ar-ui'); const st=document.createElement('style'); st.textContent='.ar-ui button,.ar-ui label,.ar-ui .hint,.ar-ui .kv,.ar-ui h4,.ar-ui option,.ar-ui .nt,.ar-ui td,.ar-ui th,.ar-ui input[type=text]{unicode-bidi:plaintext}.ar-ui #toast{direction:rtl;text-align:right}.ar-ui #guide{direction:rtl;text-align:right}.ar-ui{font-family:"Segoe UI",Tahoma,sans-serif}'; document.head.appendChild(st);
-  const SKIP='script,style,kbd,.brand,textarea,#status,#sb_xyz,#sb_w,.ar,.ar2,[data-notr]', txt=n=>{ const p=n.parentElement; if(!p||p.closest(SKIP)) return; const o=n.nodeValue, t=tr(o); if(t===o) return; if(p.tagName==='OPTION'&&!p.hasAttribute('value')) p.setAttribute('value',o.trim()); n.nodeValue=t},
+  const SKIP='script,style,kbd,.brand,textarea,#status,#sb_xyz,#sb_w,.ar,.ar2,[data-notr]', txt=n=>{ const p=n.parentElement; if(!p||p.closest(SKIP)) return; const o=n.nodeValue, t=tr(o); if(t===o) return; if(p.tagName==='OPTION'&&!p.hasAttribute('value')) p.setAttribute('value',o.trim()); n.nodeValue=/[A-Za-z0-9]/.test(t)&&p.matches('.hd,a')?'\u2067'+t+'\u2069':t},
    att=e=>{ for(const a of ['title','placeholder']){ const o=e.getAttribute(a); if(o){ const t=tr(o); if(t!==o) e.setAttribute(a,t)} } },
    walk=r=>{ if(r.nodeType===3) return txt(r); if(r.nodeType!==1) return; const w=document.createTreeWalker(r,NodeFilter.SHOW_TEXT); let n; const l=[]; while(n=w.nextNode()) l.push(n); l.forEach(txt); att(r); r.querySelectorAll('[title],[placeholder]').forEach(att)};
   walk(document.body); new MutationObserver(l=>{ for(const m of l){ if(m.type==='characterData') txt(m.target); else if(m.type==='attributes') att(m.target); else m.addedNodes.forEach(walk)} }).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','placeholder']});

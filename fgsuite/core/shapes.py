@@ -342,6 +342,7 @@ class _Rays:
         self.g = g
         self.S = g.segs
         self.grid = g._seg_grid
+        self.dirs = {}
         self.keep = set()                                        # ends of the straight pieces a walk went along
 
     def cast(self, px, py, dx, dy, maxd, eps=1e-5):
@@ -391,12 +392,18 @@ class _Rays:
         return out
 
     def seg_dir(self, k):
-        s = self.S[k]
-        return _u2(s[2] - s[0], s[3] - s[1])
+        d = self.dirs.get(k)
+        if d is None:
+            s = self.S[k].tolist()
+            d = self.dirs[k] = _u2(s[2] - s[0], s[3] - s[1])
+        return d
+
+
+_SIN = {k: math.sin(math.radians(k)) for k in (3.0, 4.0, 12.0, 14.0, 22.0)}
 
 
 def _parallel(d, t, max_deg):
-    return abs(d[0] * t[1] - d[1] * t[0]) <= math.sin(math.radians(max_deg))
+    return abs(d[0] * t[1] - d[1] * t[0]) <= (_SIN.get(max_deg) or math.sin(math.radians(max_deg)))
 
 
 def _measure(R: _Rays, p, t, od, max_deg=22.0, reach=0.9):
@@ -406,7 +413,9 @@ def _measure(R: _Rays, p, t, od, max_deg=22.0, reach=0.9):
     matches the outside diameter is used."""
     nx, ny = -t[1], t[0]
     A = R.hits(p[0], p[1], nx, ny, od * reach + 1e-4)
-    B = R.hits(p[0], p[1], -nx, -ny, od * reach + 1e-4)
+    B = A and R.hits(p[0], p[1], -nx, -ny, od * reach + 1e-4)
+    if not B:
+        return None
     best = None
     for ta, ka in A:
         da = R.seg_dir(ka)

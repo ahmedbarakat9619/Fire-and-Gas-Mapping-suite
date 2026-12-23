@@ -857,7 +857,18 @@ def _arm_feed(g, items, x, y, axis):
             take([tuple(q[:2]) for q in (it.run_path() if it.kind == "run" else [(it.x1, it.y1), (it.x2, it.y2)])], it.od)
     if best or g is None or g._seg_grid is None or not len(g.segs):
         return best
-    R, found = SH._Rays(g), []
+    F = getattr(g, "_feeds", None)                              # the drawing does not change: read once for each place
+    if F is None:
+        F = g._feeds = {}
+    key = (round(x, 2), round(y, 2), round(axis, 1))
+    if key not in F:
+        F[key] = _drawn_feed(g, x, y, axis, take, lambda: best)
+    return F[key]
+
+
+def _drawn_feed(g, x, y, axis, take, got):
+    """The same pipe looked for in the lines of the drawing."""
+    R, found, best = SH._Rays(g), [], None
     for k in range(4):                                           # two edges at the same distance on both sides of the line to the riser
         t = (math.cos(math.radians(axis + 90 * k)), math.sin(math.radians(axis + 90 * k)))
         last = 0.0
@@ -879,12 +890,14 @@ def _arm_feed(g, items, x, y, axis):
         r = pipe_body(g, *p)
         if r and r["quality"] >= .6:
             take([tuple(q[:2]) for q in r["path"]], r["od"])
+            best = got()
     for k in range(0 if best else 4):                            # it may end in a bend or a reducer
         for d in (3.4, 3.9, 4.4):
-            r = pipe_near(g, *_at((x, y), (math.cos(math.radians(axis + 90 * k)), math.sin(math.radians(axis + 90 * k))), d), .05)
+            q = _at((x, y), (math.cos(math.radians(axis + 90 * k)), math.sin(math.radians(axis + 90 * k))), d)
+            r = pipe_body(g, *q) or SH.trace_pipe(g, *q, .05)
             if "od" in r and r["quality"] >= .6:
                 take([tuple(q[:2]) for q in r["path"]], r["od"])
-    return best
+    return got()
 
 
 def arm_place(s, g, pts, layer, circle=None) -> dict:
@@ -1035,15 +1048,41 @@ def same_pipe(items, path, od):
 
 # ============================================================================ one click
 def _of_structure(s, p) -> bool:
-    """Both edges of the longest leg lie on a layer of the building or the structure: two beams or a wall, no pipe."""
+    """Both edges of the longest leg lie on a layer of the building or the structure: two beams or a wall, no pipe. The same when its
+    edges belong to two different things: one of the structure, or one of the piping and one of something else."""
     a, b = max(zip(p["path"], p["path"][1:]), key=lambda e: math.dist(e[0][:2], e[1][:2]))
     t, h = _u(a, b), p["od"] / 2
-    for k in (h, -h):
-        q = [(v[0] - t[1] * k, v[1] + t[0] * k) for v in (_at(a, t, .4 * math.dist(a[:2], b[:2])), _at(a, t, .6 * math.dist(a[:2], b[:2])))]
-        lay = layer_of(s, q)
-        if generic_layer(s, lay) or s.roles.get(lay) not in ("building", "structure"):
-            return False
-    return True
+    lays = [layer_of(s, [(v[0] - t[1] * k, v[1] + t[0] * k) for v in (_at(a, t, .4 * math.dist(a[:2], b[:2])), _at(a, t, .6 * math.dist(a[:2], b[:2])))])
+            for k in (h, -h)]
+    solid = [not generic_layer(s, lay) and s.roles.get(lay) in ("building", "structure") for lay in lays]
+    pipe = [s.roles.get(lay) == "piping" for lay in lays]
+    return all(solid) or all(lays) and lays[0] != lays[1] and (any(solid) or pipe[0] != pipe[1])
+
+
+def drawn_round(s, g, face, x, y):
+    """The closed shape that is really drawn round a point although the areas leave its layer out (piping, locked): the smallest closed
+    line of the drawing that contains it, when it is smaller than ``face``; without a face the smallest outline of all lines."""
+    idx, st = C.get_index(s.source), s.cad_settings()
+    tf, best = st.transform(), None
+    off = {lay.lower() for lay, r in s.roles.items() if r in ("hide", "annotation")}
+    px, py = tf.to_drawing(x, y)
+    b = idx.bbox
+    if len(b):
+        for k in np.nonzero(np.asarray(idx.closed, bool) & (b[:, 0] <= px) & (b[:, 2] >= px) & (b[:, 1] <= py) & (b[:, 3] >= py))[0][:400].tolist():
+            if str(idx.layers[k]).lower() in off or len(idx.polys[k]) < 4:
+                continue
+            P = [tf.to_local(float(q[0]), float(q[1])) for q in idx.polys[k]]
+            P = P[:-1] if math.dist(P[0], P[-1]) < 1e-6 else P
+            A = abs(SG.area(P))
+            if A > 1e-4 and (best is None or A < best["area"]) and SG.pip(x, y, P):
+                best = {"pts": [[round(q[0], 4), round(q[1], 4)] for q in P], "area": A, "holes": [], "closures": []}
+    if face:
+        return best if best and best["area"] < .8 * face["area"] else None
+    if best is None:
+        q = g.pick(x, y)
+        if q and layer_of(s, q["pts"]).lower() not in off:
+            best = {"holes": [], "closures": [], **q}
+    return best
 
 
 def read(s, g, face, x, y, r) -> dict:

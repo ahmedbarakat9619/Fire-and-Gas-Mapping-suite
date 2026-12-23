@@ -87,6 +87,14 @@ def carrier(project: Project, zone: Zone, d: Detector) -> str:
     return min(near)[1] if near and min(near)[0] <= 4 else ""
 
 
+def _carried(project: Project, zone: Zone, cands: list, mount) -> list:
+    """Without the places above the usual height ``mount`` that nothing can carry (a small move must not leave the platform)."""
+    if mount is None:
+        return cands
+    ok = {z: _support(project, zone, z) for z in {c.z for c in cands} if z > mount + 3}
+    return [c for c in cands if c.z not in ok or ok[c.z](c.x, c.y)]
+
+
 def ground_cover(counts, pts, zone: Zone, k: int) -> float:
     """Share of the first GROUND_M metres of a zone that ``k`` detectors see."""
     q = pts[:, 2] <= zone.floor_z + GROUND_M
@@ -445,7 +453,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         if step < .4:
             break
         # better places next to the ones that were chosen; a finer grid everywhere while the target is out of reach
-        near = [q for c in chosen for q in _around(c, step, hazard)]
+        near = _carried(project, zone, [q for c in chosen for q in _around(c, step, hazard)], template.z if hazard == "fire" and levels is True else None)
         if not val[0] and not exact and len(chosen) < max_new and len(pool) < 4000:
             near += _candidates(project, zone, hazard, template, max(step, .8), beams, levels)
         add([q for q in _outside_solids(project, near) if zone.x0 <= q.x <= zone.x1 and zone.y0 <= q.y <= zone.y1

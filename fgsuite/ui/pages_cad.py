@@ -125,7 +125,7 @@ class CadPage(Page):
         b.setObjectName("primary")
         b.clicked.connect(self._open)
         hb.addWidget(b)
-        self.src = QLabel("لم يتم تحميل رسمة. (ملفات DWG: احفظها من AutoCAD بصيغة DXF أولاً — SAVEAS ← AutoCAD 2018 DXF)")
+        self.src = QLabel("لم يتم تحميل رسمة.")
         self.src.setWordWrap(True)
         hb.addWidget(self.src, 1)
         v.addLayout(hb)
@@ -482,7 +482,7 @@ class CadPage(Page):
         return st
 
     def _open(self):
-        path, _ = QFileDialog.getOpenFileName(self, "رسمة DXF", "", "DXF (*.dxf);;DWG (*.dwg)")
+        path, _ = QFileDialog.getOpenFileName(self, "رسمة DXF", "", "DXF / DWG (*.dxf *.dwg)")
         if not path:
             return
         try:
@@ -646,7 +646,7 @@ class CadPage(Page):
                 QApplication.restoreOverrideCursor()
         if not st.source:
             self.doc = self.info = None
-        self.src.setText(st.source or "لم يتم تحميل رسمة. (ملفات DWG: احفظها من AutoCAD بصيغة DXF أولاً)")
+        self.src.setText(st.source or "لم يتم تحميل رسمة.")
         self.units.setCurrentIndex(max(self.units.findData(st.units), 0))
         if self.info:
             self.units_why.setText(f"المعلن في الملف ($INSUNITS): {self.info.insunits} — المقترح: "

@@ -71,7 +71,7 @@ def _area(st, q, d):
     c = {"cls": d["cls"], "h": None, "type": "", "why": ""} if d.get("cls") else SM.class_of(s, pts, layer, circ)
     h, z0 = _num(d, "h"), _num(d, "z0")
     height = h if h and h > 0 else c["h"] or SM.default_h(s.d(), c["cls"])
-    if c["type"]:
+    if c["type"] and not d.get("plain"):
         t = REGISTRY.get(c["type"])
         g = {"circle": circ} if circ else {"pts": pts, "closed": True}
         try:
@@ -176,7 +176,38 @@ def _with_fittings(st, d, it, q):
     return out, left, " · with " + ", ".join(f"{v} {k}{'s' if v > 1 else ''}" for k, v in n.items()) if n else ""
 
 
+def _holds(it, x, y, base=0.0) -> bool:
+    """The item lies under the point. A pipe also a little past its end (its round end or elbow was clicked); ``base``: how far beside
+    the symbol the click may be, for equipment that is recognised by a part of its base."""
+    if it.kind in ("run", "pipe"):
+        for i, (a, b) in enumerate(L := SM.legs(it)):
+            d = SM._seg_d((x, y), a, b)
+            end = i == 0 and math.dist((x, y), a[:2]) <= d + 1e-9 or i == len(L) - 1 and math.dist((x, y), b[:2]) <= d + 1e-9
+            if d <= (1.2 if end else .55) * it.od + .015:
+                return True
+        return not L and math.dist((x, y), (it.path or [(it.x1, it.y1)])[0][:2]) <= it.od
+    ring = it.footprint()
+    return len(ring) > 2 and (K.SG.pip(x, y, ring) or min(SM._seg_d((x, y), a[:2], b[:2]) for a, b in zip(ring, ring[1:] + ring[:1])) <= .015 + base)
+
+
 def _found(st, d):
+    """What is under the click, see ``_read_at``; whatever does not contain the click is not taken, the shape that is drawn there is."""
+    if d.get("pts") or d.get("circle"):
+        return _read_at(st, d)
+    x, y = float(d["x"]), float(d["y"])
+    out = _read_at(st, d)
+    made = [i for i in st.s.items if i.id == out[3]] if out[3] else out[0]
+    s, g = st.s, st.trace_graph(purpose="snap")
+    face = TO.auto_trace(st.trace_graph(), x, y, d.get("policy", "inner"), bool(d.get("holes")), float(d.get("r") or .05), d.get("max_gap"))["face"]
+    face = SM.drawn_round(s, g, face, x, y) or face
+    P = face["pts"] if face else [(0, 0)]
+    size = max(max(p[k] for p in P) - min(p[k] for p in P) for k in (0, 1))
+    if not face or not made or any(_holds(i, x, y, 1.0 if i.kind == "asset" and i.cls not in ("pipe", "valve") and size < 3 else 0.0) for i in made):
+        return out
+    return _read_at(st, {**d, **{k: face.get(k) for k in ("pts", "holes", "closures")}, "circle": SM.circle_of(face["pts"]), "plain": True})
+
+
+def _read_at(st, d):
     """([items], [leak points], message, id of an item that is already there)"""
     s = st.s
     if d.get("pts") or d.get("circle"):
@@ -186,6 +217,11 @@ def _found(st, d):
         x, y, r = float(d["x"]), float(d["y"]), float(d.get("r") or .05)
         face = TO.auto_trace(st.trace_graph(), x, y, d.get("policy", "inner"), bool(d.get("holes")), r, d.get("max_gap"))["face"]
         q = _read(st, face, x, y, r)
+        if q["kind"] in ("", "area"):
+            f = SM.drawn_round(s, st.trace_graph(purpose="snap"), face, x, y)
+            if f:
+                c = SM.circle_of(f["pts"])
+                q = {"kind": "area", "pts": f["pts"], "holes": [], "closures": [], "layer": SM.layer_of(s, f["pts"]), **({"circle": c} if c else {})}
     if q["kind"] == "pipe":
         it, msg = pipe_item(s, q, d)
         same = SM.same_pipe(s.items, it.path, it.od)

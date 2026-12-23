@@ -1166,7 +1166,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
         if path == "/study/application":
             from ..core import applications as APP
             linked = bool(p.d3d_settings.get("drawing") or p.d3d_settings.get("plan") or p.cad or p.zones)      # a drawing opened just now, for this study, stays
-            st.set_project(APP.build(d["key"], d.get("options")), dirty=True)
+            st.set_project(st.with_default(APP.build(d["key"], d.get("options"))), dirty=True)
             if linked:
                 _drawing_of(st, drawing_state)
             st.autosave()

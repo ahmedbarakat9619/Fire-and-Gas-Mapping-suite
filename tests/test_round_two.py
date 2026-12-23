@@ -68,6 +68,19 @@ def test_flame_detectors_high_up_have_something_to_hang_on(tmp_path):
         assert at and carrier(s.p, z, next(d for d in s.p.detectors if d.tag == tag)) == at
 
 
+def test_a_small_move_never_leaves_the_platform():
+    from fgsuite.core import optimizer as OP
+    z = Zone(name="A", x0=0, y0=0, x1=40, y1=40, floor_z=0, ceiling_z=30, hazards="fire")
+    p = Project()
+    p.zones = [z]
+    p.equipment = [Equipment(tag="T-1", zone_id=z.id, x=10, y=10, length=2, width=2, height=30)]
+    c = [Detector(kind="flame", x=15.9, y=11, z=24.0), Detector(kind="flame", x=30, y=30, z=6.0)]
+    near = [q for d in c for q in OP._around(d, 1.5, "fire")]
+    left = OP._carried(p, z, near, 6.0)
+    assert len(left) < len(near) and all(q.z == 6 or OP.carrier(p, z, q) == "T-1" for q in left) and sum(q.z == 6 for q in left) == 8
+    assert OP._carried(p, z, near, None) == near, "masts are allowed: anywhere"
+
+
 def test_part_points_are_the_box_without_its_null_zones():
     p = Project()
     z = Zone(name="A", x0=.3, y0=0, x1=60.7, y1=46, floor_z=0, ceiling_z=8, hazards="fire", graded_mode="equipment")

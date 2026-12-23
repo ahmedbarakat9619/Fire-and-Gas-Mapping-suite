@@ -24,7 +24,11 @@ async function api(path,body,raw){
   const r=await fetch(path,o); const j=await r.json();
   if(!r.ok||j.error){if(j.trace) console.warn(j.trace); toast((window.AR&&j.error_ar)||j.error||'error',true);throw j}
   return j}
-function setState(j){S=j; CLS_COL=Object.assign({},j.cls_color||{}); for(const it of (S.items||[])) it.fp=it.fp||fpOf(it); refreshSide(); renderTable(); draw(); if(view!=='2d') mesh3dLater()}
+// what the server holds of each item, as text: a save sends only the items that are different from it
+const SRV={rev:0,by:new Map()}, itemStr=({fp,fpx,...r})=>JSON.stringify(r);
+function synced(j){ SRV.rev=j.rev||0; SRV.by=new Map((j.items||[]).map(i=>[i.id,itemStr(i)]))}
+function syncedPart(j){ if(!j.rev||j.base!==SRV.rev){ SRV.rev=0; return} SRV.rev=j.rev; for(const id of j.removed||[]) SRV.by.delete(id); for(const i of j.items||[]) SRV.by.set(i.id,itemStr(i))}
+function setState(j){S=j; synced(j); CLS_COL=Object.assign({},j.cls_color||{}); for(const it of (S.items||[])) it.fp=it.fp||fpOf(it); refreshSide(); renderTable(); draw(); if(view!=='2d') mesh3dLater()}
 function invalidateGraph(){graph=null;graphBusy=null;hover=null;snapRes=null}
 async function loadGeo(fitView){ if(!S||!S.open) return; [G,TX]=await Promise.all([api('/api/geometry?all=1'),api('/api/texts?all=1').then(j=>j.texts)]); computeBB(); if(fitView) fit(); draw(); notifyApp()}
 function computeBB(){ if(G.extents){ geoBB=G.extents.slice(); return} let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;for(const [l,f] of G.polys){for(let i=0;i<f.length;i+=2){const x=f[i],y=f[i+1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}geoBB=[x0,y0,x1,y1]}
@@ -42,7 +46,7 @@ async function toStudy(){ await flushSave(); window.parent.postMessage({type:'to
 async function init(){ if(EMBED){ const x=document.querySelector('header button.x'); if(x) x.style.display='none'; $('tostudy').style.display=''} const j=await api('/api/state'); setState(j); if(j.open){await loadGeo(true); openStep(S.items.length||frameDone()?4:2)}
   $('newnps').innerHTML=Object.keys(NPS).map(k=>`<option ${k=='2"'?'selected':''}>${k}</option>`).join(''); setMode('pan')}
 async function afterOpen(j){ undoReset(); invalidateGraph(); setState(j); await loadGeo(true); openStep(S.items.length||frameDone()?4:2); setGuide(); toast('Opened '+j.name+(S.items.length?' - previous work restored':''))}
-async function browseDxf(){ try{ const r=await fetch('/study/pick',{method:'POST',body:JSON.stringify({kind:'open',title:'Open drawing (DXF)',filters:[['AutoCAD DXF','*.dxf']]})}); const j=await r.json();
+async function browseDxf(){ try{ const r=await fetch('/study/pick',{method:'POST',body:JSON.stringify({kind:'open',title:'Open drawing (DXF or DWG)',filters:[['Drawings','*.dxf;*.dwg'],['AutoCAD DXF','*.dxf'],['AutoCAD DWG','*.dwg']]})}); const j=await r.json();
   if(!j.native){ toast('Type or paste the full path of the DXF, or use "or upload" below.'); $('path').focus(); return} if(j.path){ $('path').value=j.path; openPath()} }catch(e){} }
 async function openPath(){ afterOpen(await api('/api/open',{path:$('path').value}))}
 async function upload(inp){ const f=inp.files[0]; if(!f) return; const buf=await f.arrayBuffer(); toast('Uploading '+f.name+' ...');
@@ -92,10 +96,15 @@ async function suggestRun(){ if(!S||!S.open) return toast('Open a DXF first',tru
 // the folder dialog opens at the last folder; null = cancelled, undefined = no dialog on this computer (the typed folder is used)
 async function pickOut(){ let j; try{ j=await (await fetch('/study/pick',{method:'POST',body:JSON.stringify({kind:'folder',title:tr('Choose the folder for the export files'),initial:S.last_folder||S.out_dir})})).json()}catch(e){ return undefined} return !j.native?undefined:j.path||null}
 async function browseOut(){ if(!S||!S.open) return toast('Open a DXF first',true); const d=await pickOut(); if(d===undefined){ $('outdir').focus(); return toast('Type the folder in the box')} if(d) $('outdir').value=d; return d}
-async function doExport(same){ if(!S||!S.open) return toast('Open a DXF first',true); let dir=$('outdir').value.trim(); if(same!==true){ const d=await pickOut(); if(d===null) return toast('Export cancelled: no folder was chosen'); if(d) dir=d} toast('Exporting ...'); await flushSave(); const j=await api('/api/export',{out_dir:dir}); setState(j); toast(j.export.ok?'Export OK - all DXF checks passed':'Export finished with DXF check problems',!j.export.ok); return j}
+async function doExport(same){ if(!S||!S.open) return toast('Open a DXF first',true); let dir=$('outdir').value.trim(); if(same!==true){ const d=await pickOut(); if(d===null) return toast('Export cancelled: no folder was chosen'); if(d) dir=d} toast('Exporting ...'); await flushSave(); const j=await api('/api/export',{out_dir:dir}); setState(j); if(DWGBY&&dwgWanted()) dwgFiles(); toast(j.export.ok?'Export OK - all DXF checks passed':'Export finished with DXF check problems',!j.export.ok); return j}
+// a DWG beside every DXF, made by the AutoCAD / ODA File Converter of this PC ('' = there is none)
+let DWGBY=null, DWGRUN=false; const dwgWanted=()=>{ try{ return localStorage.getItem('fg_dwg')!=='0'}catch(e){ return true} };
+async function dwgAsk(){ if(DWGBY!==null) return; DWGBY=''; try{ DWGBY=(await (await fetch('/api/dwg')).json()).by||''; if(window.expOpts) expOpts()}catch(e){ DWGBY=null} }
+function dwgOpt(on){ try{ localStorage.setItem('fg_dwg',on?'1':'0')}catch(e){} if(on&&S.last_export&&!(S.last_export.dwg||[]).length) dwgFiles()}
+async function dwgFiles(){ const e=S.last_export; if(!e||DWGRUN) return; DWGRUN=true; showExport(e); try{ const r=await (await fetch('/api/dwg',{method:'POST',body:JSON.stringify({files:Object.values(e.files).filter(f=>/\.dxf$/i.test(f))})})).json(); e.dwg=r.files||[]; e.dwgbad=(r.errors||[]).map(x=>window.AR?x.ar:x.en); if(r.error) e.dwgbad=[r.error]; if(e.dwg.length) toast(e.dwg.length+' DWG file(s) written')}catch(x){ e.dwgbad=[String(x)]} finally{ DWGRUN=false; if(S.last_export===e||S.last_export) showExport(Object.assign(S.last_export,{dwg:e.dwg,dwgbad:e.dwgbad}))} }
 function showExport(r){ const f=r.files, c=r.checks; const link=(k,t)=>f[k]?`<div><a href="/api/file?path=${encodeURIComponent(f[k])}" target="_blank">${t}</a></div>`:'';
   const chk=k=>c[k]?(c[k].ok?'<span class="badge ok">DXF check OK</span>':`<span class="badge bad">check: ${esc(JSON.stringify(c[k]))}</span>`):'';
-  $('exp').innerHTML=link('2d_dxf','2D local DXF')+chk('2d')+link('3d_dxf','3D obstructions DXF')+chk('3d')+link('3d_open_dxf','Semi-open and reference items (3D DXF, for viewing only)')+` <span class="kv">${c['3d']?c['3d'].items+' items, '+c['3d'].faces+' faces':''}</span>`+link('xlsx','Detect3D items (xlsx)')+link('csv','Items CSV')+link('png','Overlay check (PNG)')+link('session','Session JSON')+`<div class="kv">Folder: ${esc(S.out_dir)}</div>`}
+  $('exp').innerHTML=link('2d_dxf','2D local DXF')+chk('2d')+link('3d_dxf','3D obstructions DXF')+chk('3d')+link('3d_open_dxf','Semi-open and reference items (3D DXF, for viewing only)')+` <span class="kv">${c['3d']?c['3d'].items+' items, '+c['3d'].faces+' faces':''}</span>`+(r.dwg||[]).map(f=>`<div><a href="/api/file?path=${encodeURIComponent(f)}" target="_blank">${esc(f.split(/[\\/]/).pop())}</a></div>`).join('')+(DWGRUN?`<div class="kv">Making the DWG files …</div>`:'')+(r.dwgbad||[]).map(t=>`<div class="ck w">${esc(t)}</div>`).join('')+link('xlsx','Detect3D items (xlsx)')+link('csv','Items CSV')+link('png','Overlay check (PNG)')+link('session','Session JSON')+`<div class="kv">Folder: ${esc(S.out_dir)}</div>`}
 async function closeTool(){ if(!await askBar('Save the session and close the program?','Close the program')) return; try{await flushSave()}catch(e){}
   try{await fetch('/api/shutdown',{method:'POST',body:'{}'})}catch(e){} $('closed').style.display='flex'}
 function esc(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -114,7 +123,7 @@ function setView(v){view=v; for(const [id,k] of [['vt2','2d'],['vts','split'],['
   const w0=cv.width; $('v2').style.display=v==='3d'?'none':'block'; $('v3').style.display=v==='2d'?'none':'block'; resize(); if(w0&&cv.width&&v!=='3d') V.k*=cv.width/w0; if(window.gl3dResize) gl3dResize();
   if(v!=='2d'){openStep(6); gl3dShow()} draw(); setGuide()}
 const isRef=it=>it.kind==='ref'||it.kind==='mark';   // construction lines and markers: never exported
-const fpArea=it=>isRef(it)?0:Math.abs(areaOf(it.fp))-(it.holes||[]).reduce((a,h)=>a+Math.abs(areaOf(h)),0);
+const fpArea=it=>isRef(it)?0:fpInfo(it.fp).a-(it.holes||[]).reduce((a,h)=>a+Math.abs(areaOf(h)),0);
 const isSurf=it=>it.kind==='asset'&&!['pipe','valve'].includes(it.cls)||it.kind==='prism'||it.kind==='vcyl'||it.kind==='sphere'||(it.kind==='run'&&it.cls!=='pipe');
 const isPipe=it=>it.kind==='asset'&&['pipe','valve'].includes(it.cls)||it.kind==='pipe'||it.kind==='valve'||(it.kind==='run'&&it.cls==='pipe');
 function zr(it){ if(it.kind==='run'){const zs=(it.path||[]).map(p=>p.length>2?p[2]:it.z);return [Math.min(...zs)-it.od/2,Math.max(...zs)+it.od/2]}
@@ -135,14 +144,24 @@ let DRAWQ=0, ITEMS_DIRTY=true, UKEY='';
 const paintQ=()=>{ if(!DRAWQ) DRAWQ=requestAnimationFrame(()=>{DRAWQ=0; paintPlan()}) };
 function draw(){ ITEMS_DIRTY=true; paintQ()}      // the model or the view changed
 function drawTop(){ paintQ()}                      // only the mouse moved: the model layer is kept
+function drawView(){ paintQ()}                     // only the view moved: the picture of the model goes along
 function drawNow(){ ITEMS_DIRTY=true; paintPlan()}
 function paintPlan(){ if(!G||!S||view==='3d'){ for(const c of [UCTX,ICTX,TCTX]) c.clearRect(0,0,W(),H()); UKEY=''; return} const d=DPR(), t0=performance.now();
-  try{ ctx=UCTX; paintUnder(d); if(ITEMS_DIRTY||V.cx!==paintPlan.x||V.cy!==paintPlan.y||V.k!==paintPlan.k){ ctx=ICTX; ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,W(),H()); paintItems(d); ITEMS_DIRTY=false; paintPlan.x=V.cx; paintPlan.y=V.cy; paintPlan.k=V.k}
+  try{ ctx=UCTX; paintUnder(d); if(ITEMS_DIRTY||V.cx!==paintPlan.x||V.cy!==paintPlan.y||V.k!==paintPlan.k){ ctx=ICTX; ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,W(),H()); clearTimeout(MIT);
+      if(!ITEMS_DIRTY&&manyItems()) moveItems(d); else { MI=null; paintItems(d)} ITEMS_DIRTY=false; paintPlan.x=V.cx; paintPlan.y=V.cy; paintPlan.k=V.k}
     ctx=TCTX; ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,W(),H()); paintTop(d)} finally{ ctx=TCTX} frameTick(performance.now()-t0)}
-function paintItems(d){
+// a large model while the view moves: one picture with a margin is shifted / scaled, and drawn sharp again when the view rests
+let MI=null, MIC=null, MIT=0; const manyItems=()=>{ let n=0; for(const i of S.items) n+=6+(i.fp?i.fp.length:0); return n>1200};
+function moveItems(d){ if(!MI){ const m=.25, w=Math.ceil(W()*(1+2*m)), h=Math.ceil(H()*(1+2*m)), c=MIC=MIC||document.createElement('canvas'); if(c.width!==w||c.height!==h){ c.width=w; c.height=h}
+    ctx=c.getContext('2d'); ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,w,h); ctx.setTransform(1,0,0,1,(w-W())/2,(h-H())/2); VPAD=m; try{ paintItems(d)} finally{ VPAD=0} MI={c,w,h,cx:V.cx,cy:V.cy,k:V.k}; ctx=ICTX}
+  const s=V.k/MI.k, x=(MI.cx-V.cx)*V.k+W()/2-MI.w/2*s, y=H()/2-(MI.cy-V.cy)*V.k-MI.h/2*s; if((x>1||y>1||x+MI.w*s<W()-1||y+MI.h*s<H()-1)&&(MI.cx!==V.cx||MI.cy!==V.cy||MI.k!==V.k)){ MI=null; return moveItems(d)}   // beyond its margin
+  ctx.drawImage(MI.c,s===1?Math.round(x):x,s===1?Math.round(y):y,MI.w*s,MI.h*s); MIT=setTimeout(draw,140)}
+// area and box of an outline, kept as long as the outline is the same
+let VPAD=0; const FPI=new WeakMap(); function fpInfo(fp){ let r=FPI.get(fp); if(!r||r.n!==fp.length||r.p!==fp[0]){ let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18; for(const p of fp){ if(p[0]<x0)x0=p[0]; if(p[0]>x1)x1=p[0]; if(p[1]<y0)y0=p[1]; if(p[1]>y1)y1=p[1]} r={n:fp.length,p:fp[0],a:Math.abs(areaOf(fp)),b:[x0,y0,x1,y1]}; FPI.set(fp,r)} return r}
+function paintItems(d){ const VX0=wx(-VPAD*W()-60*d),VX1=wx((1+VPAD)*W()+60*d),VY1=wy(-VPAD*H()-60*d),VY0=wy((1+VPAD)*H()+60*d), inView=it=>{ if(isRef(it)||!it.fp||!it.fp.length) return true; const b=fpInfo(it.fp).b, r=it.r||0; return b[0]-r<=VX1&&b[2]+r>=VX0&&b[1]-r<=VY1&&b[3]+r>=VY0};
   if(G.window){ctx.setLineDash([8,5]);ctx.strokeStyle='#2b8a3e';ctx.lineWidth=1.5*d;poly(G.window,true);ctx.stroke();ctx.setLineDash([])}
   const showEx=$('showex').checked;
-  const its=S.items.filter(it=>(it.include||showEx||it.candidate)&&!hid(it)).slice().sort((a,b)=>fpArea(b)-fpArea(a));
+  const its=S.items.filter(it=>(it.include||showEx||it.candidate)&&!hid(it)&&inView(it)).sort((a,b)=>fpArea(b)-fpArea(a));
   ctx.font=(11*d)+'px Segoe UI';
   for(const it of its){ const c=inkOf(it); if(isRef(it)){ paintRef(it,sel.has(it.id)?THM.sel:c,sel.has(it.id)?2.4:1.3); continue} itemPath(it);
     paintBody(it,c,d);
@@ -192,10 +211,12 @@ function glyph(s){const x=sx(s.x),y=sy(s.y),r=6*DPR();ctx.strokeStyle='#d9480f';
   else if(s.kind==='perp'){ctx.moveTo(x-r,y+r);ctx.lineTo(x+r,y+r);ctx.moveTo(x,y+r);ctx.lineTo(x,y-r)}
   ctx.stroke(); ctx.fillStyle='#d9480f'; ctx.font=(10*DPR())+'px Segoe UI'; ctx.fillText(s.kind,x+r+3,y-r)}
 // outline with its openings (fill it with 'evenodd'); an open construction line stays open
-function itemPath(it){ if(it.kind==='vcyl'||it.kind==='sphere'){ ctx.beginPath(); ctx.arc(sx(it.x),sy(it.y),Math.max(.1,it.r*V.k),0,7); ctx.closePath(); return} poly(it.fp,!(it.kind==='ref'&&!it.closed)); for(const h of it.holes||[]) if(h.length){ h.forEach((p,i)=>i?ctx.lineTo(sx(p[0]),sy(p[1])):ctx.moveTo(sx(p[0]),sy(p[1]))); ctx.closePath()} }
+function itemPath(it){ if(it.kind==='vcyl'||it.kind==='sphere'){ ctx.beginPath(); ctx.arc(sx(it.x),sy(it.y),Math.max(.1,it.r*V.k),0,7); ctx.closePath(); return} poly(it.fp,!(it.kind==='ref'&&!it.closed)); for(const h of it.holes||[]) if(h.length){ polyTo(h); ctx.closePath()} }
 function paintRef(it,c,w){ const d=DPR(); ctx.strokeStyle=c; ctx.lineWidth=w*d; if(it.kind==='mark'){ const x=sx(it.x),y=sy(it.y),r=6*d; ctx.beginPath(); ctx.moveTo(x-r,y);ctx.lineTo(x+r,y);ctx.moveTo(x,y-r);ctx.lineTo(x,y+r); ctx.moveTo(x+r*.6,y);ctx.arc(x,y,r*.6,0,7); ctx.stroke(); if(it.name){ ctx.fillStyle=c; ctx.fillText(it.name,x+8*d,y-6*d)} return}
   ctx.setLineDash([10*d,4*d,2*d,4*d]); itemPath(it); ctx.stroke(); ctx.setLineDash([])}
-function poly(pts,close){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(sx(p[0]),sy(p[1])):ctx.moveTo(sx(p[0]),sy(p[1])));if(close)ctx.closePath()}
+function poly(pts,close){ctx.beginPath();polyTo(pts);if(close)ctx.closePath()}
+// corners closer than half a pixel to the last one add nothing to the picture
+function polyTo(pts){ const n=pts.length; let u=0,v=0; for(let i=0;i<n;i++){ const x=sx(pts[i][0]), y=sy(pts[i][1]); if(!i) ctx.moveTo(x,y); else if(n>12&&i<n-1&&Math.abs(x-u)<.5&&Math.abs(y-v)<.5) continue; else ctx.lineTo(x,y); u=x; v=y}}
 let curPt,requestSnap,evW,xformClick,bulkParent,delSel,renderLayers=()=>{};   // set in page_draw.py
 
 // ---------------------------------------------------------------- server queries (throttled, one in flight)
@@ -216,7 +237,8 @@ function gripsOf(it){ const g=[];
 function gripItem(){ if(sel.size!==1||!S) return null; const it=S.items.find(i=>sel.has(i.id)); return it&&!it.candidate?it:null}
 function gripAt(w){ const it=gripItem(); if(!it) return null; const R=tolW(8); let best=null,bd=R;
   for(const g of gripsOf(it)){ const d=Math.hypot(g.p[0]-w[0],g.p[1]-w[1])*(g.t==='mid'||g.t==='pmid'?1.25:1); if(d<bd){bd=d;best=g} } if(best) best.it=it; return best}
-function applyGrip(g,c,straight){ const it=g.it; c=[r4(c[0]),r4(c[1])];
+function applyGrip(g,c,straight){ { const n=S.items.find(i=>i.id===g.it.id); g.b=g.b||[g.t,g.i]; if(n&&n!==g.it){ g.it=n; [g.t,g.i]=g.b} }   // an answer that came during the drag may have replaced the item
+  const it=g.it; c=[r4(c[0]),r4(c[1])];
   if(g.t==='v'){ if(straight){ const P=it.pts,n=P.length,a=P[(g.i-1+n)%n]; c=Math.abs(c[0]-a[0])>=Math.abs(c[1]-a[1])?[c[0],a[1]]:[a[0],c[1]]} it.pts[g.i]=c }
   else if(g.t==='mid'){ it.pts.splice(g.i+1,0,c); g.t='v'; g.i=g.i+1 }
   else if(g.t==='c'){ it.x=c[0]; it.y=c[1] }
@@ -487,16 +509,21 @@ function plain(){return JSON.stringify({items:S.items.map(({fp,...r})=>r),leaks:
 function snapshot(label){ if(S) HIST.mark(label||MODE_T[mode]||mode)}
 function undoReset(){ HIST.clear()}
 function restore(js){ const d=JSON.parse(js); GHOST=null; const br=JSON.stringify(d.bridges||[])!==JSON.stringify(S.bridges||[]); S.bridges=d.bridges||[]; S.items=d.items; S.leaks=d.leaks; S.zones=d.zones; S.levels=d.levels; const lay=JSON.stringify([d.roles,d.locked])!==JSON.stringify([S.roles,S.locked||[]]); S.roles=d.roles; S.locked=d.locked; for(const it of S.items) it.fp=fpOf(it); sel=new Set([...sel].filter(id=>S.items.some(i=>i.id===id))); renderTable(); draw(); refreshSide(); queueSave(true); if(br) bridgesChanged(); if(lay) saveLayers(); if(view!=='2d') mesh3dLater()}
-function undo(){ if(CMDB) return toast('One moment - the last command is still running'); if(drag) return dragCancel(); if(drafting()&&undoPoint()) return; const l=HIST.undo(); toast(l===null?'Nothing to undo':'Undone: '+l)}
-function redo(){ if(CMDB||drag) return; if(drafting()) cancelTool(); const l=HIST.redo(); toast(l===null?'Nothing to redo':'Redone: '+l)}
+function undo(){ if(CMDN) return CMDW.then(undo); if(drag) return dragCancel(); if(drafting()&&undoPoint()) return; const l=HIST.undo(); toast(l===null?'Nothing to undo':'Undone: '+l)}
+function redo(){ if(drag) return; if(CMDN) return CMDW.then(redo); if(drafting()) cancelTool(); const l=HIST.redo(); toast(l===null?'Nothing to redo':'Redone: '+l)}
 let savePending=null, EDITV=0, SAVING=null;
 function queueSave(leaksToo){ clearTimeout(saveT); EDITV++; savePending=savePending==='both'||leaksToo?'both':'items'; saveMark('dirty'); saveT=setTimeout(()=>flushSave().catch(()=>{}),400)}
 // the server copy replaces the local one only when nothing was edited while it was on its way and nothing is being dragged:
 // a grip holds the item it moves, so a new copy under it would lose the edit
-async function flushSave(){ clearTimeout(saveT); if(SAVING) await SAVING; if(!savePending||!S) return; savePending=null; const v=EDITV; saveMark('saving');
-  SAVING=(async()=>{ const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r),leaks:S.leaks,zones:S.zones||[],levels:S.levels||[],bridges:S.bridges||[]}); S.issues=j.issues; S.export_stale=j.export_stale; S.zone_issues=j.zone_issues;
-    $('warns').innerHTML=(j.warnings||[]).map(esc).join('<br>');
-    if(EDITV===v&&!savePending&&!drag&&!(window.glBusy&&glBusy())){ const keepSel=sel; S.items=j.items; S.leaks=j.leaks; S.zones=j.zones; for(const it of S.items) it.fp=it.fp||fpOf(it); sel=keepSel; refreshSide(); renderTable(); draw()} })();
+async function flushSave(){ clearTimeout(saveT); while(SAVING) await SAVING; if(!savePending||!S) return; savePending=null; const v=EDITV; saveMark('saving');
+  SAVING=(async()=>{ const rest={leaks:S.leaks,zones:S.zones||[],levels:S.levels||[],bridges:S.bridges||[]}; let j=null;
+    if(SRV.rev){ const part=[], order=[]; for(const it of S.items){ order.push(it.id); if(SRV.by.get(it.id)!==itemStr(it)){ const {fp,fpx,...r}=it; part.push(r)} }
+      j=await api('/api/items',{delta:true,base:SRV.rev,order,items:part,...rest}); if(j.resend) j=null; else { const keep=new Set(order); for(const id of [...SRV.by.keys()]) if(!keep.has(id)) SRV.by.delete(id); for(const i of j.items) SRV.by.set(i.id,itemStr(i)); SRV.rev=j.rev} }
+    const all=!j; if(all){ j=await api('/api/items',{items:S.items.map(({fp,fpx,...r})=>r),...rest}); synced(j)}
+    const k=o=>JSON.stringify([o.issues||[],!!o.export_stale,o.zone_issues||[]]), news=k(j)!==k(S); S.issues=j.issues; S.export_stale=j.export_stale; S.zone_issues=j.zone_issues; $('warns').innerHTML=(j.warnings||[]).map(esc).join('<br>');
+    if(EDITV===v&&!savePending&&!drag&&!(window.glBusy&&glBusy())){ let same=!all&&!news&&JSON.stringify([S.leaks,S.zones||[]])===JSON.stringify([j.leaks,j.zones]); S.leaks=j.leaks; S.zones=j.zones;
+      if(all) S.items=j.items; else { const by=new Map(j.items.map(i=>[i.id,i])); S.items=S.items.map(i=>{ const n=by.get(i.id); if(!n) return i; if(!n.fpx&&!i.fpx&&itemStr(n)===itemStr(i)) return i; same=false; return n})}
+      for(const it of S.items) it.fp=it.fp||fpOf(it); if(!same){ refreshSide(); renderTable(); draw()} } })();
   try{ await SAVING; saveMark(savePending?'dirty':'saved') }catch(e){ savePending=savePending||'items'; saveMark('error'); throw e } finally { SAVING=null } }
 function saveMark(s){ SAVEST=s; if(window.statusBar) statusBar()} let SAVEST='saved';
 function changed(){ resolveLocal(); for(const it of S.items) it.fp=fpOf(it); renderTable(); refreshSide(); draw(); queueSave(false); if(view!=='2d') mesh3dLater(); FG.emit('model',{items:S.items.length})}

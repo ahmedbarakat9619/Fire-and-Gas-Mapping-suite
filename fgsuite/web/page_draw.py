@@ -205,7 +205,11 @@ $('g_opt').addEventListener('change',e=>{ const k=e.target.dataset.o, T=PT?PT.t:
 $('g_opt').addEventListener('click',e=>{ const b=e.target.closest('[data-ob]'), T=PT?PT.t:TOOLS[mode]; if(b&&T) T.opts.find(x=>x.k===b.dataset.ob).on()});
 
 // every click of every tool, from the plan, the 3D view or the number panel
-async function toolClick(w,raw,e){ if(!S||!S.open||BUSY) return; if(PT){ ptAdd(w); LOCK={}; return hud()} if(isED(mode)&&TOOLS[mode].click){ if(CMDB) return; BUSY=true; try{ await TOOLS[mode].click(w,raw,e)}catch(x){ if(!(x&&x.error)) throw x} finally{BUSY=false} LOCK={}; draw(); return ov3Later()} BUSY=!['walk','route','leak','valve','move','copy','measure'].includes(mode);   // one server answer at a time
+// a click while the last one is still being read waits for its turn (a double click counts once)
+const CLQ=[]; let CLP=null;
+async function toolClick(w,raw,e){ if(!S||!S.open) return; if(BUSY){ const l=CLQ.length?CLQ[CLQ.length-1][0]:CLP; if(['pick','tpipe','cline','pipe2e'].includes(mode)&&l&&CLQ.length<6&&Math.hypot(w[0]-l[0],w[1]-l[1])>tolW(TOL.click)) CLQ.push([w.slice(),raw.slice?raw.slice():raw,e,mode]); return}
+  CLP=w.slice(); await toolClick1(w,raw,e); const q=CLQ.shift(); if(!q) return; if(q[3]!==mode){ CLQ.length=0; return} return toolClick(q[0],q[1],q[2])}
+async function toolClick1(w,raw,e){ if(PT){ ptAdd(w); LOCK={}; return hud()} if(isED(mode)&&TOOLS[mode].click){ BUSY=true; try{ if(CMDN) await CMDW; await TOOLS[mode].click(w,raw,e)}catch(x){ if(!(x&&x.error)) throw x} finally{BUSY=false} LOCK={}; draw(); return ov3Later()} BUSY=!['walk','route','leak','valve','move','copy','measure'].includes(mode);   // one server answer at a time
   try{ switch(mode){
    case 'origin': if(S.items.length&&!await askBar('Set the local (0,0) here? The existing items move with the drawing.','Set the origin')) return; await flushSave(); invalidateGraph(); setState(await api('/api/origin',{x:w[0],y:w[1]})); undoReset(); await loadGeo(true); toast('Origin set - now trace the surfaces'); openStep(4); setMode('pick'); break;
    case 'pick': await pickClick(raw); break; case 'walk': await walkClick(w); break; case 'entity': await entityClick(raw); break; case 'split': await splitClick(raw,w); break; case 'level': await levelClick(raw,e||{clientX:300,clientY:200}); break;
@@ -275,7 +279,7 @@ cv.addEventListener('pointerdown',e=>{ if(e.pointerType==='mouse'||e.pointerType
   if(mode==='window'){ drag={...b,rect:true,w:aim(w).slice()}; return}
   if(PT&&(PT.t.free||PT.t.dragAxis||needN(PT.t)===2)) drag={...b,pt:true,a:aim(w).slice(),n:PT.pts.length}});
 cv.addEventListener('pointermove',e=>{ IN3=false; SHIFT=e.shiftKey; if(!S||!S.open) return; const w=ptXY(e); mouse=w; const d=drag, far=d&&Math.abs(e.clientX-d.x)+Math.abs(e.clientY-d.y)>TOL.click;
-  if(d&&d.pan){ if(far) d.moved=true; if(d.moved){ V.cx=d.cx-(e.clientX-d.x)*DPR()/V.k; V.cy=d.cy+(e.clientY-d.y)*DPR()/V.k; draw()} return}
+  if(d&&d.pan){ if(far) d.moved=true; if(d.moved){ V.cx=d.cx-(e.clientX-d.x)*DPR()/V.k; V.cy=d.cy+(e.clientY-d.y)*DPR()/V.k; drawView()} return}
   if(d&&d.lasso){ if(far) d.moved=true; const l=d.lasso[d.lasso.length-1]; if(Math.hypot(w[0]-l[0],w[1]-l[1])>tolW(3)) d.lasso.push(w); return draw()}
   if(d&&!d.rect&&!d.pt&&!d.sp){ if(far) d.moved=true; if(!d.moved) return; if(d.dup===true){ const c=cloneSel(); sel=new Set(c.map(i=>i.id)); d.dup='done'; for(const i of c) i.fp=fpOf(i)} if(d.grip){ requestSnap(w); applyGrip(d.grip,aim(w),e.shiftKey,e.altKey)}
     else if(d.zone){ const p=aim(w),{z,a,b}=d.zone; z[a]=r4(p[0]); z[b]=r4(p[1]); $('status').textContent=`zone ${Math.abs(z.x1-z.x0).toFixed(2)} × ${Math.abs(z.y1-z.y0).toFixed(2)} m`}
@@ -302,8 +306,8 @@ cv.addEventListener('click',e=>{ if(e.button!==0||!S||!S.open) return; if(justDr
   toolClick(aim(raw).slice(),raw,e)});
 cv.addEventListener('dblclick',e=>{ if(SELP&&SELP.pts.length>1) return finishSelPath(); if(PT&&PT.d){ if(PT.pts.length>=PT.t.min) pathCommit(false); return} if(PT&&!needN(PT.t)&&PT.pts.length>=PT.t.min) return ptCommit(); if(mode==='walk'&&draft.length>=3) return closeWalk(); if(mode==='route'&&route.length>=2) return finishRoute(); if(['select','pan'].includes(mode)){ const g=gripAt(ptXY(e)); if(g&&(g.t==='v'||g.t==='pv')) delVertex(g) } });
 // mouse wheel = zoom at the cursor; trackpad: two fingers = pan, pinch = zoom
-cv.addEventListener('wheel',e=>{ e.preventDefault(); if(!e.ctrlKey&&e.deltaMode===0&&e.deltaX!==0&&Math.abs(e.deltaY)<60&&!e.shiftKey){ V.cx+=e.deltaX*DPR()/V.k; V.cy-=e.deltaY*DPR()/V.k; draw(); return} const w=ptXY(e),f=Math.pow(e.ctrlKey?1.01:1.0016,-e.deltaY*(e.deltaMode===1?33:1)); V.k=Math.max(1e-4,Math.min(V.k*f,2e4*DPR()));   // closest: 1 pixel = 0.05 mm
-  const w2=ptXY(e); V.cx+=w[0]-w2[0]; V.cy+=w[1]-w2[1]; draw(); if(window.statusBar) statusBar(true)},{passive:false});
+cv.addEventListener('wheel',e=>{ e.preventDefault(); if(!e.ctrlKey&&e.deltaMode===0&&e.deltaX!==0&&Math.abs(e.deltaY)<60&&!e.shiftKey){ V.cx+=e.deltaX*DPR()/V.k; V.cy-=e.deltaY*DPR()/V.k; drawView(); return} const w=ptXY(e),f=Math.pow(e.ctrlKey?1.01:1.0016,-e.deltaY*(e.deltaMode===1?33:1)); V.k=Math.max(1e-4,Math.min(V.k*f,2e4*DPR()));   // closest: 1 pixel = 0.05 mm
+  const w2=ptXY(e); V.cx+=w[0]-w2[0]; V.cy+=w[1]-w2[1]; drawView(); if(window.statusBar) statusBar(true)},{passive:false});
 function rdp(P,eps){ if(P.length<3) return P; const keep=new Uint8Array(P.length); keep[0]=keep[P.length-1]=1; const st=[[0,P.length-1]]; while(st.length){ const [a,b]=st.pop(); let m=0,mi=-1; for(let i=a+1;i<b;i++){ const d=segD(P[i][0],P[i][1],P[a],P[b])[0]; if(d>m){m=d;mi=i}} if(m>eps){ keep[mi]=1; st.push([a,mi],[mi,b])} } return P.filter((_,i)=>keep[i])}
 function rightClick(w,e){ if(drafting()) return draftMenu(w,e); if(SELP) return selPath('box'); if(!['select','pan'].includes(mode)) return setMode('select'); const g=gripAt(w); if(g&&['v','pv','mid','pmid','bul','hv','hmid'].includes(g.t)&&vertexMenu(g,w,e)) return; itemMenu(w,e)}
 

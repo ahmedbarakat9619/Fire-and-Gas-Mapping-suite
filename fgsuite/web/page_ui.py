@@ -36,7 +36,7 @@ function navStep(n){ openStep(n); sideTab(n===3?'layers':'steps'); if(n===6&&vie
 const _openStep=openStep; openStep=function(n){ _openStep(n); for(const [k] of STEPS){ const b=$('nv'+k); if(b){ b.classList.toggle('on',k===n); b.classList.toggle('done',$('st'+k).classList.contains('done'))} } };
 function toggleTable(){ const b=$('bottom'); b.classList.toggle('min'); $('tg_tb').classList.toggle('on',!b.classList.contains('min')); $('tbtog').innerHTML=b.classList.contains('min')?'&#9650;':'&#9660;'; setTimeout(()=>{resize(); if(window.gl3dResize) gl3dResize()},0)}
 function tgl(id){ const c=$(id); c.checked=!c.checked; $(id==='showtx'?'tg_tx':'tg_ex').classList.toggle('on',c.checked); draw(); renderList()}
-function zoomBy(f){ V.k*=f; draw()}
+function zoomBy(f){ V.k*=f; drawView()}
 var camPreset;   // page_view.py
 // ---------------------------------------------------------------- contextual strip
 const SURF_M=['pick','walk','entity','box','poly','circle','wall','arcwall','drum','stairs','rack','split','level','pline','arc','cons','mark'], PIPE_M=['tpipe','route','cline','pipe2e','valve','leak','pipe'];
@@ -90,7 +90,7 @@ $('side').addEventListener('click',e=>{ const li=e.target.closest('.li'); if(!li
 $('side').addEventListener('dblclick',e=>{ const li=e.target.closest('.li[data-id]'); if(li) zoomTo(li.dataset.id)});
 let SEL3='';
 const _renderTable=renderTable; renderTable=function(){ _renderTable(); renderList(); const k=[...sel].join(','); if(k!==SEL3){ SEL3=k; if(view!=='2d'&&BUF){ sel3d(); gl3dDraw()} } };
-let OPENED=false; const _refreshSide=refreshSide; refreshSide=function(){ _refreshSide(); renderChips(); if(S&&S.open&&!OPENED){ OPENED=true; setTimeout(()=>sideTab(PREF.rtab&&PREF.rtab!=='steps'?PREF.rtab:'items'),0)} if(S&&S.open){ $('hdrfile').textContent=S.name+'.dxf'; $('vunits').textContent=S.settings.units+' → m'} for(const [k] of STEPS){const b=$('nv'+k); if(b) b.classList.toggle('done',$('st'+k).classList.contains('done'))} };
+let OPENED=false; const _refreshSide=refreshSide; refreshSide=function(){ _refreshSide(); renderChips(); if(S&&S.open&&!OPENED){ OPENED=true; setTimeout(()=>sideTab(PREF.rtab&&PREF.rtab!=='steps'?PREF.rtab:'items'),0)} if(S&&S.open){ $('hdrfile').textContent=S.name+(/\.dwg$/i.test(S.source||'')?'.dwg':'.dxf'); $('vunits').textContent=S.settings.units+' → m'} for(const [k] of STEPS){const b=$('nv'+k); if(b) b.classList.toggle('done',$('st'+k).classList.contains('done'))} };
 { const ro=new ResizeObserver(()=>{ resize(); if(window.gl3dResize) gl3dResize()}); ro.observe($('main')); ro.observe($('v2')); new ResizeObserver(ctxFit).observe($('ctx'));}
 setTimeout(()=>{ if(!S||!S.open) openStep(1); ctxStrip(); renderList(); if(!S||!S.open){ const r=PREF.rtab; sideTab('steps'); PREF.rtab=r; savePref()} },0);
 

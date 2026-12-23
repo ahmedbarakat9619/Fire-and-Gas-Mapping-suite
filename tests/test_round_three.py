@@ -59,6 +59,7 @@ def test_the_own_detector_of_the_engineer_starts_every_new_study(tmp_path):
     s2 = Study(str(tmp_path))
     j = handle(s2, None, "POST", "/study/new", {})
     assert j["project"]["philosophy"]["flame_model"] == "Head X" and j["refs"]["flame_lib"]["Head X"]["range_m"] == 25 and j["refs"]["user_flame"] == "Head X"
+    assert handle(s2, None, "POST", "/study/application", {"key": "lpg_storage"})["project"]["philosophy"]["flame_model"] == "Head X", "from the gallery too"
     handle(s2, None, "POST", "/study/default_flame", {"name": ""})
     assert handle(s2, None, "POST", "/study/new", {})["project"]["philosophy"]["flame_model"] == ""
     with pytest.raises(ValueError):

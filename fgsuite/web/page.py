@@ -264,13 +264,13 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
 <aside id="side"><div class="spx" id="sp_x"></div><div id="stabs"><button id="sb_items" class="on" onclick="sideTab('items')">Properties</button><button id="sb_box" onclick="sideTab('box')" title="Box Point 1 / 2 and CAD Creation numbers of the selection">Box Pt</button><button id="sb_leaks" onclick="sideTab('leaks')" title="Occlusion, zones, null zones, leak sources">F&amp;G</button><button id="sb_lib" onclick="sideTab('lib')" title="Presets and the whole library">Presets</button><button id="sb_steps" onclick="sideTab('steps')" title="Open, units, window, export: step by step">Setup</button></div>
 <div class="sp on" id="sp_items"><div id="props"></div><div id="noprops"></div></div><div class="sp" id="sp_box"></div><div class="sp" id="sp_leaks"></div><div class="sp" id="sp_lib"></div><div class="sp" id="sp_steps"><nav id="nav"></nav>
  <div class="step open" id="st1"><div class="hd" onclick="openStep(1)"><span class="n">1</span>Open drawing<span class="st" id="st1s"></span></div><div class="bd">
-  <div class="ar">افتح ملف DXF من الجهاز (المسار كامل) أو ارفعه، أو كمّل جلسة محفوظة.</div>
-  <label>DXF file on this PC (full path)</label>
-  <div class="row"><input type="text" id="path" placeholder="C:\Projects\VR2\Valve_Room_2.dxf"><button onclick="browseDxf()" title="Choose the DXF on this PC">Browse…</button><button class="p" onclick="openPath()">Open</button></div>
-  <label>or upload</label><input type="file" id="upl" accept=".dxf" onchange="upload(this)">
+  <div class="ar">افتح ملف DXF أو DWG من الجهاز (المسار كامل) أو ارفعه، أو كمّل جلسة محفوظة.</div>
+  <label>DXF or DWG file on this PC (full path)</label>
+  <div class="row"><input type="text" id="path" placeholder="C:\Projects\VR2\Valve_Room_2.dxf"><button onclick="browseDxf()" title="Choose the drawing on this PC">Browse…</button><button class="p" onclick="openPath()">Open</button></div>
+  <label>or upload</label><input type="file" id="upl" accept=".dxf,.dwg" onchange="upload(this)">
   <div id="info" class="kv" style="margin-top:6px"></div>
   <label>or continue a saved session (JSON path)</label><div class="row"><input type="text" id="sesspath"><button onclick="loadSession()">Load</button></div>
-  <p class="hint">DWG: in AutoCAD use SAVEAS &rarr; AutoCAD 2018 DXF first. The session is saved automatically.</p>
+  <p class="hint">A DWG is opened through the AutoCAD or the free ODA File Converter of this PC. The session is saved automatically.</p>
  </div></div>
 
  <div class="step" id="st2"><div class="hd" onclick="openStep(2)"><span class="n">2</span>Units, window &amp; origin<span class="st" id="st2s"></span></div><div class="bd">

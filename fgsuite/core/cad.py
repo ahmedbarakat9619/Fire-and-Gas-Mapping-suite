@@ -119,10 +119,8 @@ def read(path: str):
 
 
 def _read(path: str):
-    ext = os.path.splitext(path)[1].lower()
-    if ext == ".dwg":
-        raise ValueError("DWG files cannot be read directly. In AutoCAD use SAVEAS -> 'AutoCAD 2018 DXF' and load "
-                         "the DXF.")
+    from .dwg import as_dxf
+    path = as_dxf(path)
     try:
         with open(path, "rb") as fh:
             escaped = b"\\U+" in fh.read()

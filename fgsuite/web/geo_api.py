@@ -190,7 +190,9 @@ def handle(st, path, d) -> dict:
             return ROUTES[path](st, d)
         except ValueError as e:
             return {"error": str(e)}
+    base = st.rev
     out = ROUTES[path](st, d)
     if path in CHANGES and not d.get("preview"):
         st.autosave()
+        out.update(base=base, rev=st.rev)      # with ``items`` and ``removed`` the page is up to date again
     return out

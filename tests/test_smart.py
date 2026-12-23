@@ -465,3 +465,58 @@ def test_a_stretched_loading_arm_points_where_it_is_drawn(app, tmp_path):
     q = to(app.st.s, 0, .8)
     it = one(app("/api/smart/pick", x=q[0], y=q[1], r=.05, cl=1.5, stack=True, levels=True))
     assert it["rot"] == 180 and it["params"]["reach"] == pytest.approx(8, abs=.02)
+
+
+def test_pick_takes_what_is_under_the_cursor(app):
+    """Wherever the click is: what comes back lies under it, never the thing beside it."""
+    from fgsuite.web import smart_api as SA
+    s, bad, n = app.st.s, [], 0
+    ext = s.window if getattr(s, "window", None) else None
+    g = app.st.trace_graph(purpose="snap")
+    lo, hi = g.nodes.min(0) if hasattr(g, "nodes") else g.N.min(0), g.nodes.max(0) if hasattr(g, "nodes") else g.N.max(0)
+    del ext
+    for i in range(14):
+        for j in range(9):
+            x, y = lo[0] + (hi[0] - lo[0]) * (i + .37) / 14, lo[1] + (hi[1] - lo[1]) * (j + .41) / 9
+            d = {"x": float(x), "y": float(y), "r": .05, "policy": "inner", "max_gap": .05, "cl": 1.5, "stack": True, "levels": True}
+            try:
+                items, _l, _m, _same = SA._found(app.st, d)
+            except ValueError:
+                continue
+            n += bool(items)
+            if items and not any(SA._holds(k, x, y, 1.0 if k.kind == "asset" else 0.0) for k in items):
+                bad.append((round(x, 2), round(y, 2), [k.cls for k in items]))
+    assert n >= 5 and not bad, (n, bad)
+
+
+def test_a_closed_shape_on_the_piping_layer_is_picked_itself(tmp_path):
+    import ezdxf
+
+    from fgsuite.web import server
+    from fgsuite.web import smart_api as SA
+    doc = ezdxf.new("R2018", setup=True)
+    doc.header["$INSUNITS"] = 6
+    m = doc.modelspace()
+    for y in (0, .3239, 1.0, 1.3239):                                         # two pipes side by side ...
+        m.add_line((0, y), (20, y), dxfattribs={"layer": "PIPING"})
+    m.add_lwpolyline([(5, 2), (7, 2), (7, 3.2), (5, 3.2)], close=True, dxfattribs={"layer": "PIPING"})        # ... and a pump base drawn on their layer
+    doc.saveas(tmp_path / "p.dxf")
+    st = server.State(str(tmp_path / "w"))
+    st.open(str(tmp_path / "p.dxf"))
+    tf = st.s.cad_settings().transform()
+    k = {"r": .05, "policy": "inner", "max_gap": .05, "cl": 1.5, "stack": True, "levels": True}
+
+    def pick(x, y):
+        a, b = tf.to_local(x, y)
+        return a, b, SA._found(st, {"x": a, "y": b, **k})[0]
+    a, b, box = pick(6, 2.6)
+    assert len(box) == 1 and box[0].kind != "run" and SA._holds(box[0], a, b), box
+    for y, od in ((.15, .3239), (1.15, .3239)):
+        a, b, p = pick(10, y)
+        assert p[0].kind == "run" and SA._holds(p[0], a, b) and abs(p[0].od - od) < .06, p
+    try:
+        a, b, gap = pick(10, .66)                                       # between the two: neither of them
+    except ValueError:
+        gap = []
+    assert all(SA._holds(i, a, b) for i in gap), gap
+    st.flush()

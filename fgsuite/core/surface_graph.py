@@ -433,6 +433,12 @@ def _conform(tris, verts, tol=1e-7):
 
 
 # ============================================================================ grid helpers
+def _uniq(a):
+    """np.unique of whole numbers by sorting: for many millions quicker than its hash table."""
+    a = np.sort(a)
+    return a[np.r_[True, a[1:] != a[:-1]]] if len(a) else a
+
+
 def _cells_for_segments(S: np.ndarray, h: float, ox: float, oy: float, pad: float):
     """(segment id, cell key) pairs: each segment is sampled every h/2 and every sample is widened by pad."""
     if not len(S):
@@ -457,7 +463,7 @@ def _cells_for_segments(S: np.ndarray, h: float, ox: float, oy: float, pad: floa
     keys = np.concatenate(keys)
     lo = int(keys.min())                      # one number per pair: sorting numbers is far quicker than sorting rows
     m = int(keys.max()) - lo + 1
-    u = np.unique(ids * m + (keys - lo))
+    u = _uniq(ids * m + (keys - lo))
     return u // m, u % m + lo
 
 
@@ -484,6 +490,22 @@ class _Grid:
         if raw:
             return out[0] if len(out) == 1 else np.concatenate(out) if out else np.zeros(0, np.int64)
         return np.unique(np.concatenate(out)) if out else np.zeros(0, np.int64)
+
+
+    def near(self, P, r):
+        """All pairs (row of P, id in one of the cells within r of it); a pair may come more than once."""
+        cx0, cx1 = (np.floor((P[:, 0] + s - self.ox) / self.h).astype(np.int64) for s in (-r, r))
+        cy0, cy1 = (np.floor((P[:, 1] + s - self.oy) / self.h).astype(np.int64) for s in (-r, r))
+        rows, ids = [], []
+        for k in range(int((cx1 - cx0).max()) + 1 if len(P) else 0):
+            q = np.nonzero(cx0 + k <= cx1)[0]
+            col = (cx0[q] + k) * 1_000_003
+            lo, hi = self.keys.searchsorted(col + cy0[q], "left"), self.keys.searchsorted(col + cy1[q], "right")
+            n = hi - lo
+            rows.append(np.repeat(q, n))
+            ids.append(self.ids[np.repeat(lo - (np.cumsum(n) - n), n) + np.arange(int(n.sum()))])
+        z = np.zeros(0, np.int64)
+        return (np.concatenate(rows), np.concatenate(ids)) if rows else (z, z)
 
 
 def _point_grid(P: np.ndarray, h: float, ox: float, oy: float) -> _Grid:
@@ -657,24 +679,25 @@ class PlanarGraph:
         cnt = np.bincount(inv)
         cx = np.bincount(inv, pts[:, 0]) / cnt
         cy = np.bincount(inv, pts[:, 1]) / cnt
-        parent = np.arange(len(uk))
+        parent = list(range(len(uk)))
 
         def find(i):
             while parent[i] != i:
                 parent[i] = parent[parent[i]]
                 i = parent[i]
             return i
-        pos = {int(k): i for i, k in enumerate(uk.tolist())}
-        for i in range(len(uk)):
-            gx, gy = divmod(int(uk[i]), K)
-            for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
-                j = pos.get((gx + dx) * K + gy + dy)
-                if j is None:
-                    continue
-                if math.hypot(cx[i] - cx[j], cy[i] - cy[j]) < snap:
-                    ri, rj = find(i), find(j)
-                    if ri != rj:
-                        parent[rj] = ri
+        close = []
+        for n, d in enumerate((K, 1, K + 1, K - 1)):             # the cells beside, above and across
+            j = np.minimum(np.searchsorted(uk, uk + d), len(uk) - 1)
+            i = np.nonzero(uk[j] == uk + d)[0]
+            j = j[i]
+            ok = np.hypot(cx[i] - cx[j], cy[i] - cy[j]) < snap
+            close.append(np.stack([i[ok], np.full(int(ok.sum()), n), j[ok]], 1))
+        close = np.concatenate(close)
+        for i, _n, j in close[np.lexsort((close[:, 1], close[:, 0]))].tolist():
+            ri, rj = find(i), find(j)
+            if ri != rj:
+                parent[rj] = ri
         roots = np.array([find(i) for i in range(len(uk))])
         ur, rinv = np.unique(roots, return_inverse=True)
         w = cnt.astype(float)
@@ -707,62 +730,69 @@ class PlanarGraph:
         dang = np.nonzero(deg == 1)[0]
         if not len(dang):
             return
-        N = self.nodes
+        N, E = self.nodes, self.edges
         ng = _point_grid(N, max(gap, 1e-6), self.ox, self.oy)
-        adj = {}
-        for u, v in self.edges:
-            adj.setdefault(int(u), set()).add(int(v))
-            adj.setdefault(int(v), set()).add(int(u))
+        joined = np.sort(E[:, 0] * len(N) + E[:, 1])             # edges hold their lower node first
         dset = set(dang.tolist())
         new_edges = []
         done = set()
         # 1) end point -> nearest node (dangling partners first)
-        for i in dang.tolist():
+        near = {}
+        for c0 in range(0, len(dang), 50000):
+            part = dang[c0:c0 + 50000]
+            q, j = ng.near(N[part], gap)
+            i = part[q]
+            d = np.hypot(N[j, 0] - N[i, 0], N[j, 1] - N[i, 1])
+            ok = (j != i) & (d <= gap) & (d >= 1e-12)
+            i, j, d = i[ok], j[ok], d[ok]
+            key = np.minimum(i, j) * len(N) + np.maximum(i, j)
+            at = np.minimum(np.searchsorted(joined, key), max(len(joined) - 1, 0))
+            ok = joined[at] != key
+            i, j, d = i[ok], j[ok], d[ok]
+            o = np.lexsort((j, i))
+            for p, r, v in zip(i[o].tolist(), j[o].tolist(), d[o].tolist()):
+                near.setdefault(p, []).append((r, v))
+        for i in sorted(near):
             if i in done:
                 continue
-            x, y = N[i]
-            c = ng.query(x - gap, y - gap, x + gap, y + gap)
             best = None
-            for j in c.tolist():
-                if j == i or j in adj.get(i, ()):
-                    continue
-                d = math.hypot(N[j, 0] - x, N[j, 1] - y)
-                if d > gap or d < 1e-12:
-                    continue
+            for j, d in near[i]:
                 score = d - (gap if j in dset and j not in done else 0)
                 if best is None or score < best[0]:
                     best = (score, j)
-            if best:
-                j = best[1]
-                new_edges.append((min(i, j), max(i, j)))
-                done.add(i)
-                if j in dset:
-                    done.add(j)
+            j = best[1]
+            new_edges.append((min(i, j), max(i, j)))
+            done.add(i)
+            if j in dset:
+                done.add(j)
         # 2) remaining dangling ends -> nearest point on an edge (undershoot T)
-        rest = [i for i in dang.tolist() if i not in done]
+        rest = np.array([i for i in dang.tolist() if i not in done], np.int64)
         split_new = []  # (edge index, x, y, from node)
-        if rest and len(self.edges):
-            E = self.edges
+        if len(rest):
             SA, SB = N[E[:, 0]], N[E[:, 1]]
-            ES = np.concatenate([SA, SB], 1)
-            eids, ekeys = _cells_for_segments(ES, self.h, self.ox, self.oy, gap)
+            eids, ekeys = _cells_for_segments(np.concatenate([SA, SB], 1), self.h, self.ox, self.oy, gap)
             eg = _Grid(eids, ekeys, self.h, self.ox, self.oy)
-            for i in rest:
-                x, y = N[i]
-                c = eg.query(x - gap, y - gap, x + gap, y + gap)
-                best = None
-                for e in c.tolist():
-                    u, v = int(E[e, 0]), int(E[e, 1])
-                    if i in (u, v):
-                        continue
-                    d, (px, py), t = _seg_dist(x, y, *SA[e], *SB[e])
-                    if d <= gap and 1e-9 < t < 1 - 1e-9 and (best is None or d < best[0]):
-                        best = (d, e, px, py)
-                if best:
-                    split_new.append((best[1], best[2], best[3], i))
-        nodes = [tuple(p) for p in N]
-        edges = [tuple(e) for e in self.edges.tolist()]
-        closure = [False] * len(edges)
+            for c0 in range(0, len(rest), 20000):
+                part = rest[c0:c0 + 20000]
+                q, e = eg.near(N[part], 0.0)                     # the edges are in every cell within the gap
+                i = part[q]
+                ok = (E[e, 0] != i) & (E[e, 1] != i)
+                i, e = i[ok], e[ok]
+                R = SB[e] - SA[e]
+                L2 = R[:, 0] ** 2 + R[:, 1] ** 2
+                w = N[i] - SA[e]
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    s = np.where(L2 > 1e-30, (w[:, 0] * R[:, 0] + w[:, 1] * R[:, 1]) / L2, 0.0)
+                p = SA[e] + s[:, None] * R
+                d = np.hypot(p[:, 0] - N[i, 0], p[:, 1] - N[i, 1])
+                ok = (s > 1e-9) & (s < 1 - 1e-9) & (d <= gap)
+                i, e, p, d = i[ok], e[ok], p[ok], d[ok]
+                o = np.lexsort((e, d, i))
+                i, e, p = i[o], e[o], p[o]
+                k = np.nonzero(np.r_[True, i[1:] != i[:-1]])[0] if len(i) else []
+                split_new += [(int(e[n]), float(p[n, 0]), float(p[n, 1]), int(i[n])) for n in k]
+        n0, ne = len(N), len(E)
+        nodes, edges, closure = [], [], []                       # what is added to the ones that are there
         for e in new_edges:
             edges.append(e)
             closure.append(True)
@@ -772,15 +802,14 @@ class PlanarGraph:
             by_edge.setdefault(e, []).append((px, py, i))
         drop = set()
         for e, lst in by_edge.items():
-            u, v = edges[e]
-            ux, uy = nodes[u]
-            vx, vy = nodes[v]
+            u, v = int(E[e, 0]), int(E[e, 1])
+            (ux, uy), (vx, vy) = N[u].tolist(), N[v].tolist()
             L2 = (vx - ux) ** 2 + (vy - uy) ** 2 or 1e-30
             lst.sort(key=lambda r: ((r[0] - ux) * (vx - ux) + (r[1] - uy) * (vy - uy)) / L2)
             chain = [u]
             for px, py, i in lst:
                 nodes.append((px, py))
-                k = len(nodes) - 1
+                k = n0 + len(nodes) - 1
                 chain.append(k)
                 edges.append((min(i, k), max(i, k)))
                 closure.append(True)
@@ -790,16 +819,19 @@ class PlanarGraph:
                 if a != b:
                     edges.append((min(a, b), max(a, b)))
                     closure.append(bool(self.closure[e]) if e < len(self.closure) else False)
-        keep = [k for k in range(len(edges)) if k not in drop and edges[k][0] != edges[k][1]]
-        E = np.array([edges[k] for k in keep], np.int64).reshape(-1, 2)
-        C = np.array([closure[k] for k in keep], bool)
+        old = np.ones(ne, bool)
+        old[list(drop)] = False
+        extra = np.array(edges, np.int64).reshape(-1, 2)
+        ok = extra[:, 0] != extra[:, 1]
+        E = np.concatenate([E[old], extra[ok]])
+        C = np.concatenate([np.zeros(int(old.sum()), bool), np.array(closure, bool)[ok]])
         if len(E):
-            key = E[:, 0] * (len(nodes) + 1) + E[:, 1]
+            key = E[:, 0] * (n0 + len(nodes) + 1) + E[:, 1]
             _, first = np.unique(key, return_index=True)
             first.sort()
             E, C = E[first], C[first]
-        add = len(nodes) - len(self.nodes)
-        self.nodes = np.array(nodes, float).reshape(-1, 2)
+        add = len(nodes)
+        self.nodes = np.concatenate([N, np.array(nodes, float).reshape(-1, 2)])
         self.node_int = np.concatenate([self.node_int, np.zeros(add, bool)])
         self.node_end = np.concatenate([self.node_end, np.zeros(add, bool)])
         self.edges, self.closure = E, C
@@ -830,20 +862,15 @@ class PlanarGraph:
         b = dst
         pt = pos[twin] - start[b]
         nxt = order[start[b] + (pt - 1) % deg[b]]
-        face = -np.ones(2 * nE, np.int64)
-        fstart = []
-        f = 0
-        nx = nxt.tolist()
-        fc = face
-        for h in range(2 * nE):
-            if fc[h] >= 0:
-                continue
-            g = h
-            while fc[g] < 0:
-                fc[g] = f
-                g = nx[g]
-            fstart.append(h)
-            f += 1
+        lab, jump = np.arange(2 * nE), nxt                       # every ring takes the number of its first half edge
+        while True:
+            new = np.minimum(lab, lab[jump])
+            if np.array_equal(new, lab):
+                break
+            lab, jump = new, jump[jump]
+        fstart = np.nonzero(lab == np.arange(2 * nE))[0]
+        face = np.searchsorted(fstart, lab)
+        f = len(fstart)
         cr = N[org, 0] * N[dst, 1] - N[dst, 0] * N[org, 1]
         A = np.bincount(face, cr, minlength=f) / 2.0
         bb = np.full((f, 4), np.nan)
@@ -857,7 +884,7 @@ class PlanarGraph:
         np.maximum.at(bb[:, 3], face, N[org, 1])
         self.he_org, self.he_dst, self.he_next, self.he_face = org, dst, nxt, face
         self.he_closure = np.repeat(self.closure, 2) if len(self.closure) else np.zeros(2 * nE, bool)
-        self.face_area, self.face_bbox, self.face_start = A, bb, np.array(fstart, np.int64)
+        self.face_area, self.face_bbox, self.face_start = A, bb, fstart
         self.n_faces = f
         self._adj_order, self._adj_start, self._adj_deg = order, start, deg
 

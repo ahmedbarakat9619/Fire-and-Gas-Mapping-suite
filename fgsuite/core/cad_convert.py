@@ -321,10 +321,14 @@ class Session:
         return s
 
     def save(self, path: str):
+        return self.write(path, self.to_json())
+
+    @staticmethod
+    def write(path: str, data: dict):
         """Written to a side file first: a crash or a full disk never leaves a half-written session."""
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf8") as fh:
-            json.dump(self.to_json(), fh, indent=1)
+            fh.write(json.dumps(data))
         os.replace(tmp, path)
         return path
 

@@ -6,11 +6,13 @@ JS_CAD = r"""
 // ================================================================ server commands: one undo step, merged item by item
 var CMDB=false, ED=null, OFFD=0, MAG=null, SELP=null, DSEL=new Set(), GHOST=null, GMSG='', HOV=null, GAPS=[];
 // {items, removed, order} of the server is merged into the model, so edits made meanwhile are kept
-async function runCmd(label,path,body){ if(CMDB){ toast('One moment - the last command is still running'); return null} CMDB=true; ghostOff();
-  try{ await flushSave(); const before=plain(), j=await api(path,body); HIST.record(before,label); const by=new Map(S.items.map(i=>[i.id,i])); for(const id of j.removed||[]) by.delete(id);
+// commands run one after the other in the order they were given: on a slow computer the next one waits, it is not refused
+let CMDW=Promise.resolve(), CMDN=0;
+async function runCmd(label,path,body){ if(CMDN>5){ toast('One moment - the last command is still running'); return null} CMDN++; const prev=CMDW; let done; CMDW=new Promise(r=>{done=r}); await prev; CMDB=true; ghostOff();
+  try{ await flushSave(); const before=plain(), j=await api(path,body); syncedPart(j); HIST.record(before,label); const by=new Map(S.items.map(i=>[i.id,i])); for(const id of j.removed||[]) by.delete(id);
     for(const it of j.items||[]){ it.fp=fpOf(it); by.set(it.id,it)} const o=(j.order||[]).filter(id=>by.has(id)), seen=new Set(o); S.items=o.concat([...by.keys()].filter(id=>!seen.has(id))).map(id=>by.get(id));
     if(j.select&&j.select.length) sel=new Set(j.select); sel=new Set([...sel].filter(id=>by.has(id))); STRIP_KEY=''; if(j.leaks) S.leaks=j.leaks; if(j.zones) S.zones=j.zones; changed(); if(j.message) toast(j.message+' - Ctrl+Z to undo'); FG.emit('command',{label,items:(j.items||[]).map(i=>i.id),removed:j.removed||[]}); return j}
-  catch(e){ if(!(e&&e.error)) throw e; return null} finally{ CMDB=false } }
+  catch(e){ if(!(e&&e.error)) throw e; return null} finally{ CMDB=false; CMDN--; done() } }
 const editCmd=(op,params,ids)=>runCmd(TOOLS[op]&&TOOLS[op].lbl||OPL[op]||op,'/api/edit',{op,params:params||{},ids:ids||[...sel]});
 const OPL={vertex_set:'Move a corner',vertex_add:'Add a corner',vertex_del:'Delete a corner',edge_arc:'Side to arc',edge_line:'Straight side',array:'Array',align:'Align',distribute:'Distribute',subtract:'Subtract',fill:'Close openings',flip:'Reverse direction',close:'Close the line',open:'Open the line',explode:'Explode',simplify:'Simplify'};
 // live preview: the newest request wins, one in flight, the session on the server is not changed
