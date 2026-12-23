@@ -181,6 +181,8 @@ GASES = {
     "Benzene": (1.2, 2.7, False, "Not detected by standard IR LOS (EGPC A.1) - use point detectors tuned for aromatics/PID."),
 }
 
+# IDLH: NIOSH. STEL / TWA: the values many plant specifications still use (H2S 15 / 10 ppm ...). Newer ACGIH editions are lower for H2S, SO2,
+# chlorine and benzene, so the report and the page ask the engineer to check them (program_assumptions).
 TOXIC_GASES = {
     # name: (IDLH ppm, STEL ppm, TWA ppm, relative density)
     "H2S": (100.0, 15.0, 10.0, 1.19),
@@ -334,3 +336,24 @@ REFERENCES = [
     "ISA-TR84.00.02, SIS - SIL Evaluation Techniques (PFDavg simplified equations).",
     "FM 3260, Approval Standard for Radiant Energy-Sensing Fire Detectors.",
 ]
+
+
+def program_assumptions(project) -> list:
+    """[(what, value, check against)]: figures the program brings along that no clause of ISA-TR84.00.07 or the EGPC guideline gives."""
+    from .optimizer import CLEAR_M, GROUND_M
+    from .placement import toxic_gases
+    gas = sorted({g for z in project.zones for g in (toxic_gases(project, z) or [])}) if project.toxic_on() else []
+    models = sorted({d.model for d in project.detectors if d.kind == "flame"})
+    out = [("Molecular weight, LEL, flash and boiling point of the fluids", ", ".join(sorted({e.fluid for e in project.equipment if e.fluid})) or "-", "MSDS / heat and material balance")]
+    for g in gas:
+        i, s, t, _rd = TOXIC_GASES[g] if g in TOXIC_GASES else (0, 0, 0, 0)
+        out.append((f"{g}: IDLH / STEL / TWA", f"{i:g} / {s:g} / {t:g} ppm", "NIOSH (IDLH) and the current ACGIH TLV: newer editions may be lower"))
+    if models:
+        out.append(("Range and field of view of the flame detectors", ", ".join(models), "vendor data sheet of the model that is bought"))
+    out += [("Limits of heavy / light gas (relative density)", "1.10 / 0.90", "company practice"),
+            ("Height of a new flame detector", "equipment top + 1 m, 3 to 6 m above the floor; tall columns in further levels", "site structure and access"),
+            ("Free space round a detector", f"{CLEAR_M:g} m", "vendor manual"),
+            ("Tall zones: part that has to reach the target by itself", f"first {GROUND_M:g} m above the floor", "judgement of the engineer"),
+            ("Zone height: flame allowance over the equipment", "1 m", "company practice"),
+            ("Equipment further apart than this stands in different zones", "10 m", "judgement of the engineer")]
+    return out

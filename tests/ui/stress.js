@@ -9,7 +9,7 @@ const {chromium}=require('playwright'), fs=require('fs'); const [,,URL_,LIST,SHO
  await p.goto(URL_+'draw'); await p.waitForFunction(()=>typeof S!=='undefined'&&S!==null,null,{timeout:15000});
  for(const [path,name,colours,boxes,layers] of JSON.parse(fs.readFileSync(LIST,'utf8'))){
   await p.evaluate(async d=>{ await afterOpen(await api('/api/open',{path:d}))},path); await p.waitForTimeout(250);
-  const notes=await p.evaluate(()=>[(S.info.warnings||[]).some(w=>w.code==='units'),!!($('ntf').querySelector('[data-n=units]')||$('askd')),(S.info.warnings||[]).some(w=>['unread','xref','hatch','stray'].includes(w.code)),!!$('ntf').querySelector('[data-n=file]')]); ok(name+': the messages belong to this drawing',notes[0]===notes[1]&&notes[2]===notes[3],notes);
+  const notes=await p.evaluate(()=>[(S.info.warnings||[]).some(w=>w.code==='units'),!!($('ntf').querySelector('[data-n=units]')||$('askd')&&$('askd').querySelector('.uql')),(S.info.warnings||[]).some(w=>['unread','xref','hatch','stray'].includes(w.code)),!!$('ntf').querySelector('[data-n=file]')]); ok(name+': the messages belong to this drawing',notes[0]===notes[1]&&notes[2]===notes[3],notes);
   const names=await p.evaluate(()=>[G.polys.length,...G.layers]); ok(name+': lines in the page',names[0]>0,names[0]);
   if(layers.length) ok(name+': layer names',layers.every(l=>names.includes(l)),names);
   for(const t of ['dark','light','blue']){

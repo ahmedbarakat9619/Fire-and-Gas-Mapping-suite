@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import uuid
 from dataclasses import asdict, dataclass, field, fields
@@ -12,9 +13,33 @@ def _uid() -> str:
     return uuid.uuid4().hex[:8]
 
 
+REPAIRED: list = []          # what the last project that was read had to have replaced
+CHOICES = {"occupancy": ("rare", "moderate", "high"), "ignition": ("low", "average", "moderate", "high"), "congestion": ("low", "medium", "high")}
+
+
 def _from_dict(cls, d: dict):
-    names = {f.name for f in fields(cls)}
-    return cls(**{k: v for k, v in (d or {}).items() if k in names})
+    """The record with what is stored in the file. A figure that is none (text, null, not a number) becomes the default of its field
+    and is named in REPAIRED, so that the engineer hears about it."""
+    kw = {}
+    for f in fields(cls):
+        if f.name not in (d or {}):
+            continue
+        v, t = d[f.name], str(f.type).replace(" ", "")
+        if t in ("float", "int", "float|None", "int|None") and not (v is None and t.endswith("None")):
+            try:
+                v = float(v) if isinstance(v, str) else v
+                bad = v is None or not math.isfinite(v)
+            except (TypeError, ValueError):
+                bad = True
+            if bad:
+                REPAIRED.append(f"{d.get('tag') or d.get('name') or cls.__name__}: {f.name} = {d[f.name]!r}"[:90])
+                continue
+            v = int(v) if t.startswith("int") and not isinstance(v, bool) else v
+        elif f.name in CHOICES and v not in CHOICES[f.name]:
+            REPAIRED.append(f"{d.get('tag') or d.get('name') or cls.__name__}: {f.name} = {v!r}"[:90])
+            continue
+        kw[f.name] = v
+    return cls(**kw)
 
 
 @dataclass
@@ -447,6 +472,7 @@ class Project:
     @classmethod
     def from_dict(cls, d: dict) -> "Project":
         p = cls()
+        REPAIRED.clear()
         p.info = _from_dict(ProjectInfo, d.get("info"))
         p.philosophy = _from_dict(Philosophy, d.get("philosophy"))
         p.zones = [_from_dict(Zone, x) for x in d.get("zones", [])]
@@ -473,6 +499,7 @@ class Project:
         p.grid_res_m = float(d.get("grid_res_m", 1.0))
         p.d3d_settings = dict(d.get("d3d_settings", {}))
         p.streams = [_from_dict(Stream, x) for x in d.get("streams", [])]
+        p.repaired = list(REPAIRED)
         if "streams" not in d and p.equipment:   # an older study: nothing is added to it on its own
             from .streams import infer
             infer(p)
@@ -501,7 +528,10 @@ class Project:
             d = json.loads(raw.decode("utf-8-sig"))
             if not isinstance(d, dict):
                 raise ValueError("no study in it")
-            return cls.from_dict(d)
+            p = cls.from_dict(d)
+            if p.repaired:                             # said in the list of assumptions: the file on disk is replaced at the next save
+                p.assumptions.append("The study file held values that are no figures; the usual ones were taken, check them: " + ", ".join(p.repaired[:12]))
+            return p
         except (ValueError, TypeError, AttributeError, KeyError) as e:
             n = os.path.basename(path)
             err = ValueError(f"{n} is damaged or is not an F&G study, so it was not opened. The study that is open stays as it is; the last "

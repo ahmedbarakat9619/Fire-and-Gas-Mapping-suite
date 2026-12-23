@@ -270,9 +270,10 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
 
     # ------------------------------------------------------------------ 2 inputs
     H1("Input Documents (EGPC §9.1)")
+    plot = str((project.d3d_settings.get("drawing") or {}).get("source") or (project.cad or {}).get("source") or "").replace("\\", "/")
     covered = "input document" in " ".join(project.assumptions).lower()
     _table(doc, ["#", "Required input", "Status"],
-           [(i + 1, en, "Available" if info.inputs_available.get(k) else "NOT AVAILABLE - assumption made" if covered else "NOT AVAILABLE - no assumption yet")
+           [(i + 1, en, ("Available" + (f" - {os.path.basename(plot)}" if k == "plot" and plot else "")) if info.inputs_available.get(k) or k == "plot" and plot else "NOT AVAILABLE - assumption made" if covered else "NOT AVAILABLE - no assumption yet")
             for i, (k, en, _) in enumerate(R.REQUIRED_INPUTS)], widths=[1, 11, 5])
 
     # ------------------------------------------------------------------ 3 philosophy
@@ -575,6 +576,10 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
          "Planned for the verification of this layout; no Detect3D result is part of this revision."),
     ], widths=[5, 12])
     doc.add_paragraph(f"Computational grid resolution: {project.grid_res_m:g} m.")
+
+    doc.add_paragraph("Values of the program without a clause of the standard behind them. They are typical figures: check them against the MSDS, the "
+                      "vendor data sheets and the company specifications.")
+    _table(doc, ["Program assumption", "Value", "Check against"], R.program_assumptions(project), widths=[7, 6, 4])
 
     # ------------------------------------------------------------------ 13 references
     H1("References")

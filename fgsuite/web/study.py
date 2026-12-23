@@ -191,7 +191,7 @@ class Study:
 
     def coverage_all(self) -> dict:
         from ..core import placement as PL
-        from ..core.coverage import KINDS_FOR, achieved, beam_blocked, result, zone_detectors_for
+        from ..core.coverage import KINDS_FOR, TooBig, achieved, beam_blocked, result, zone_detectors_for
         from ..core.occlusion import project_solids
         from ..core.ranking import rank_zone
         from ..core.report import verdict
@@ -208,8 +208,12 @@ class Study:
                 row = {"zone": z.id, "hazard": hz, "grade": r.grade, "target": r.target, "min_acc": r.min_acceptable, "n": n,
                        "own": sum(1 for q in p.detectors if q.zone_id == z.id and q.kind in KINDS_FOR[hz]),
                        "achieved": None, "cov1": None, "cov2": None, "verdict": "-", "gap": None}
-                if n:
-                    cr = result(p, z, hz, sig)
+                try:
+                    cr = result(p, z, hz, sig) if n else None
+                except TooBig as e:
+                    row.update(error=str(e), verdict="FAIL")
+                    cr = None
+                if cr is not None:
                     row["blocked"] = [q.tag for q in zone_detectors_for(p, z, hz) if q.kind == "opgd" and beam_blocked(q, solids)]
                     if cr.n_points:
                         v = achieved(p, cr)
@@ -550,6 +554,7 @@ class Study:
         n["loose"] = [len(q) for q in ST.loose(p)]
         if sess.settings:
             p.cad = {**dict(sess.settings), "linked": True}
+            p.info.inputs_available.setdefault("plot", True)      # the drawing itself: the engineer can untick it
         p.d3d_settings["drawing"] = {"source": sess.source, "sig": K.signature(sess), "wait": _waiting(sess), "last": now}
         self.dirty = True
         return n
@@ -711,6 +716,7 @@ class Study:
                     ST.follow(e, q, k)
                 else:
                     ST.follow(e, s)
+        p.info.inputs_available.setdefault("plot", True)
         made = ST.split(p, [e for e in p.equipment if e.notes.startswith("auto from CAD")])
         if made:
             r.notes.append("Streams made from the texts of the drawing: " + ", ".join(q.name for q in made)

@@ -93,6 +93,17 @@ def _model(p: Project, add):
     if sour:
         t = _few([f"{e.tag} ({e.fluid})" for e in sour])
         add("warn", f"This fluid carries H2S, but its content is not given: {t}", f"المائع ده بيبقى فيه H2S ونسبته مش مكتوبة: {t}", f"equipment:{sour[0].id}")
+    fixed = getattr(p, "repaired", [])
+    if fixed:
+        add("warn", f"These fields hold no figure, so the usual value is used: {_few(fixed)}", f"الخانات دي مفيهاش رقم، فالبرنامج بيستخدم القيمة المعتادة: {_few(fixed)}", "repaired")
+    for z in p.zones:
+        if max(z.x1 - z.x0, z.y1 - z.y0) > 1500 or z.ceiling_z - z.floor_z > 150:
+            add("todo", f"{z.name} measures {z.x1 - z.x0:,.0f} x {z.y1 - z.y0:,.0f} x {z.ceiling_z - z.floor_z:,.0f} m: were millimetres typed for metres?",
+                f"{z.name} مقاسها {z.x1 - z.x0:,.0f} × {z.y1 - z.y0:,.0f} × {z.ceiling_z - z.floor_z:,.0f} م: هل اتكتبت بالمللي بدل المتر؟", f"zones:{z.id}")
+    odd = [e for e in p.equipment if e.eq_type not in R.EQUIPMENT_BASE_FREQUENCY]
+    if odd:
+        t = _few([f"{e.tag} ({e.eq_type})" for e in odd])
+        add("warn", f"This type is not in the table of EGPC Annex C, so its frequency is the lowest: {t}", f"النوع ده مش في جدول EGPC Annex C، فاتحسب بأقل تكرار: {t}", f"equipment:{odd[0].id}")
     twice = [e for e in p.equipment if e.tag.endswith(")") and e.tag[-4:-1].strip("( ").isdigit() and e.notes.startswith("auto from CAD") and any(q.tag == e.tag.rsplit(" (", 1)[0] for q in p.equipment)]
     if twice:
         t = _few([e.tag for e in twice])
@@ -142,6 +153,9 @@ def _risk(p: Project, add, ranks):
                 add("todo", f"{z.name} / {HAZARD_EN[h]}: grade set by hand without a written reason", f"{z.name} / {HAZARD_AR[h]}: الدرجة معدلة يدوي من غير سبب مكتوب", f"{z.id}|{h}")
             if r.grade == "A*":
                 add("info", f"{z.name} / {HAZARD_EN[h]}: A* - consider a QRA or prevention (Table 1, Annex C)", f"{z.name} / {HAZARD_AR[h]}: ‏A* — فكّر في QRA أو إجراء مانع", f"{z.id}|{h}")
+    ask = p.d3d_settings.get("eq_review") or []
+    if ask:
+        add("warn", f"{len(ask)} shapes of the drawing still wait for yes or no: they may change the grade", f"لسه {len(ask)} شكل في الرسمة مستني أيوه أو لأ: ممكن يغيّر الدرجة", "@plant:review")
     if seen:
         add("ok", f"{len(seen)} zone hazards graded", f"{len(seen)} خطر متصنف في المناطق", "")
     else:

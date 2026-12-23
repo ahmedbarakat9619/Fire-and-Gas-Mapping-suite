@@ -83,8 +83,20 @@ class CoverageResult:
 
 
 # ---------------------------------------------------------------------------- geometry
+MAX_POINTS = 12e6                                      # about 3 GB of memory and a minute of work
+
+
+class TooBig(ValueError):
+    """A zone nobody can calculate, mostly because millimetres were typed for metres."""
+
+
 def build_grid(project: Project, zone: Zone, res: float | None = None, solids: Solids | None = None) -> Grid:
-    res = res or project.grid_res_m or 1.0
+    res = res if res and res > 0 else project.grid_res_m if project.grid_res_m and project.grid_res_m > 0 else 1.0
+    n = max((zone.x1 - zone.x0) / res, 1) * max((zone.y1 - zone.y0) / res, 1) * max((zone.ceiling_z - zone.floor_z) / res, 1)
+    if n > MAX_POINTS:
+        raise TooBig(f"Zone '{zone.name}' measures {zone.x1 - zone.x0:,.0f} x {zone.y1 - zone.y0:,.0f} x {zone.ceiling_z - zone.floor_z:,.0f} m, that is {n / 1e6:,.0f} million "
+                     "points. Sizes are in metres: correct the zone if it was typed in millimetres, else divide it or use a larger grid step.")
+
     def axis(a, b):                                   # a strip thinner than the grid still gets two rows of points
         return np.arange(a + res / 2, b, res) if b - a > res / 2 or b <= a else np.array([a + (b - a) / 4, b - (b - a) / 4])
     xs, ys = axis(zone.x0, zone.x1), axis(zone.y0, zone.y1)
