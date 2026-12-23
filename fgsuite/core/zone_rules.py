@@ -105,6 +105,22 @@ def gas_vertical(project: Project, zone: Zone, margin: float = DEFAULT_GAS_MARGI
                         f"{names}: كثافة قريبة من الهواء أو موائع مختلطة — يتم الإبقاء على الارتفاع الكامل.")
 
 
+def high_hall(project: Project, zone: Zone) -> dict | None:
+    """Light gas in a hall of more than 6 m: it collects under the roof and it starts at the equipment, the air in between is not where
+    it stays. Two graded volumes instead of the whole hall: the upper 5 m, and the space round the equipment (EGPC 8.2.2.1)."""
+    E = [e for e in project.equipment if e.x < zone.x1 and e.x + e.length > zone.x0 and e.y < zone.y1 and e.y + e.width > zone.y0]
+    H = zone.ceiling_z - zone.floor_z
+    if not zone.indoor or zone.graded_mode != "zone" or H <= 6 or not E or gas_vertical(project, zone, hazard="gas").basis != "light":
+        return None
+    buf, roof = project.philosophy.graded_buffer_m, round(zone.ceiling_z - 5, 2)
+    return {"roof_z0": roof, "low": {
+        "graded_mode": "equipment", "floor_z": max(min(e.elevation for e in E), zone.floor_z), "ceiling_z": roof,
+        "x0": round(max(zone.x0, min(e.x for e in E) - buf), 2), "x1": round(min(zone.x1, max(e.x + e.length for e in E) + buf), 2),
+        "y0": round(max(zone.y0, min(e.y for e in E) - buf), 2), "y1": round(min(zone.y1, max(e.y + e.width for e in E) + buf), 2)},
+        "note": f"The gas of the {H:g} m high hall is mapped in two volumes: the 5 m accumulation layer under the roof and {buf:g} m around the "
+                "equipment (EGPC 8.2.2.1)."}
+
+
 def fire_vertical(project: Project, zone: Zone, allowance: float = DEFAULT_FLAME_ALLOWANCE) -> VerticalRule:
     hs = [e.elevation + e.height for e in project.zone_equipment(zone.id)] + _source_heights(project, zone)
     if not hs:

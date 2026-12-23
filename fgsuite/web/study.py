@@ -94,7 +94,7 @@ class Study:
                            "fire_range_factor": _r(b.fire_range_factor, 3), "fire_range_free": _r(b.fire_range_free, 3)}
             try:
                 vr = ZR.fire_vertical(p, z) if z.hazards == "fire" else ZR.gas_vertical(p, z)
-                vert[z.id] = {"z0": vr.z0, "z1": vr.z1, "basis": vr.basis, "why_en": vr.why_en, "why_ar": vr.why_ar}
+                vert[z.id] = {"z0": vr.z0, "z1": vr.z1, "basis": vr.basis, "why_en": vr.why_en, "why_ar": vr.why_ar, "hall": ZR.high_hall(p, z) if z.hazards == "gas" else None}
             except Exception:  # noqa: BLE001
                 pass
         eq, shared = {}, {}

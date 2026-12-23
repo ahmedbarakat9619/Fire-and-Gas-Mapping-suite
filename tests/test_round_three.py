@@ -209,3 +209,18 @@ def test_a_block_is_taken_apart_once_with_the_same_result(monkeypatch):
     with C.kept_blocks():
         assert key() == plain == key()
     assert len(calls) == 5 and C._KEPT is None
+
+
+def test_the_gas_of_a_high_hall_is_offered_two_volumes():
+    """Under the roof and at the equipment: about half the detectors of the whole height, for the same target."""
+    from fgsuite.core import applications as APP, workflow as WF, zone_rules as ZR
+    p = APP.build("compressor", {})
+    z = p.zones[0]
+    hall = ZR.high_hall(p, z)
+    assert hall["roof_z0"] == z.ceiling_z - 5 and hall["low"]["ceiling_z"] == hall["roof_z0"] and hall["low"]["graded_mode"] == "equipment"
+    assert any(i["at"] == f"split:{z.id}" for s in WF.guide(p, None, False)["steps"] for i in s["items"])
+    q = APP.build("compressor", {"split": True})
+    assert [(v.floor_z, v.ceiling_z) for v in q.zones if v.hazards == "gas"] == [(5, 10), (0, 5)] and any("high hall" in a for a in q.assumptions)
+    z.ceiling_z = 6
+    assert ZR.high_hall(p, z) is None
+    assert ZR.high_hall(APP.build("lpg_storage", {}), APP.build("lpg_storage", {}).zones[0]) is None

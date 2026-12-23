@@ -266,7 +266,7 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
  <div class="step open" id="st1"><div class="hd" onclick="openStep(1)"><span class="n">1</span>Open drawing<span class="st" id="st1s"></span></div><div class="bd">
   <div class="ar">افتح ملف DXF أو DWG من الجهاز (المسار كامل) أو ارفعه، أو كمّل جلسة محفوظة.</div>
   <label>DXF or DWG file on this PC (full path)</label>
-  <div class="row"><input type="text" id="path" placeholder="C:\Projects\VR2\Valve_Room_2.dxf"><button onclick="browseDxf()" title="Choose the drawing on this PC">Browse…</button><button class="p" onclick="openPath()">Open</button></div>
+  <div class="row"><input type="text" id="path" placeholder="C:\Projects\Plant\Plot_plan.dxf"><button onclick="browseDxf()" title="Choose the drawing on this PC">Browse…</button><button class="p" onclick="openPath()">Open</button></div>
   <label>or upload</label><input type="file" id="upl" accept=".dxf,.dwg" onchange="upload(this)">
   <div id="info" class="kv" style="margin-top:6px"></div>
   <label>or continue a saved session (JSON path)</label><div class="row"><input type="text" id="sesspath"><button onclick="loadSession()">Load</button></div>

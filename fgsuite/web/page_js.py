@@ -19,7 +19,13 @@ let route=[],xform=null,lastRow=null;
 const cv=$('cv'),cvi=$('cvi'),cvu=$('cvu'),TCTX=cv.getContext('2d'),ICTX=cvi.getContext('2d'),UCTX=cvu.getContext('2d'); let ctx=TCTX;
 
 function toast(t,err){const e=$('toast');e.textContent=t;e.className=err?'err':'';e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',err?9000:3500)}
-async function api(path,body,raw){
+// what changes the drawing on the server and the automatic save go one after the other, never at the same time: a save that overtakes a
+// command would put the drawing back to the state before it
+const WIRE=/^\/api\/(open|upload|session\/load|settings|window|origin|recognise|suggest|leaks|convert|edit|doctor\/fix|items\/(convert|repair)|smart\/pick|asset\/(create|fit|update|assign|leaks))$/; let WIRED=0;
+async function api(path,body,raw){ if(body===undefined||!WIRE.test(path.split('?')[0])||body&&body.preview) return api1(path,body,raw);
+  if(savePending&&S&&S.open&&/open|upload|load/.test(path)) await flushSave(true).catch(()=>{});       // the last edits of the drawing that is put away
+  while(SAVING) await SAVING.catch(()=>{}); WIRED++; try{ return await api1(path,body,raw)} finally{ setTimeout(()=>{ WIRED--; if(!WIRED&&savePending) queueSaveLater()})} }
+async function api1(path,body,raw){
   const o=body===undefined?{}:{method:'POST',body:raw?body:JSON.stringify(body)};
   const r=await fetch(path,o); const j=await r.json();
   if(!r.ok||j.error){if(j.trace) console.warn(j.trace); toast((window.AR&&j.error_ar)||j.error||'error',true);throw j}
@@ -512,10 +518,11 @@ function restore(js){ const d=JSON.parse(js); GHOST=null; const br=JSON.stringif
 function undo(){ if(CMDN) return CMDW.then(undo); if(drag) return dragCancel(); if(drafting()&&undoPoint()) return; const l=HIST.undo(); toast(l===null?'Nothing to undo':'Undone: '+l)}
 function redo(){ if(drag) return; if(CMDN) return CMDW.then(redo); if(drafting()) cancelTool(); const l=HIST.redo(); toast(l===null?'Nothing to redo':'Redone: '+l)}
 let savePending=null, EDITV=0, SAVING=null;
+function queueSaveLater(){ clearTimeout(saveT); saveT=setTimeout(()=>flushSave().catch(()=>{}),400)}
 function queueSave(leaksToo){ clearTimeout(saveT); EDITV++; savePending=savePending==='both'||leaksToo?'both':'items'; saveMark('dirty'); saveT=setTimeout(()=>flushSave().catch(()=>{}),400)}
 // the server copy replaces the local one only when nothing was edited while it was on its way and nothing is being dragged:
 // a grip holds the item it moves, so a new copy under it would lose the edit
-async function flushSave(){ clearTimeout(saveT); while(SAVING) await SAVING; if(!savePending||!S) return; savePending=null; const v=EDITV; saveMark('saving');
+async function flushSave(inner){ clearTimeout(saveT); for(;;){ if(SAVING) await SAVING; else if(WIRED) await new Promise(r=>setTimeout(r,8)); else if(!inner&&CMDN) await CMDW; else break} if(!savePending||!S) return; savePending=null; const v=EDITV; saveMark('saving');
   SAVING=(async()=>{ const rest={leaks:S.leaks,zones:S.zones||[],levels:S.levels||[],bridges:S.bridges||[]}; let j=null;
     if(SRV.rev){ const part=[], order=[]; for(const it of S.items){ order.push(it.id); if(SRV.by.get(it.id)!==itemStr(it)){ const {fp,fpx,...r}=it; part.push(r)} }
       j=await api('/api/items',{delta:true,base:SRV.rev,order,items:part,...rest}); if(j.resend) j=null; else { const keep=new Set(order); for(const id of [...SRV.by.keys()]) if(!keep.has(id)) SRV.by.delete(id); for(const i of j.items) SRV.by.set(i.id,itemStr(i)); SRV.rev=j.rev} }

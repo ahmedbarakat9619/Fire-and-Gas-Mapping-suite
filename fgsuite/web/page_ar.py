@@ -562,7 +562,6 @@ or upload=أو ارفعه
 or continue a saved session (JSON path)=أو كمّل شغل محفوظ (مسار JSON)
 Export 2D + 3D=تصدير 2D + 3D
 Export now (2D + 3D DXF, Excel, CSV, picture)=صدّر دلوقتي (DXF 2D و3D و Excel و CSV وصورة)
-Browse…=اختار فولدر…
 Choose the folder and export…=اختار الفولدر وصدّر…
 Choose the folder for the export files=اختار الفولدر اللي ملفات التصدير هتتحفظ فيه
 Export 2D + 3D…=صدّر 2D + 3D…
@@ -995,7 +994,7 @@ function tr(s){ if(!AR||!s) return s; const m=/^(\s*(?:[▸✓⬚+●•]\s*)?)(
   if(r==null) for(const [x,t] of AR_P){ const g=x.exec(k); if(g){ r=t.replace(/\$(\d)/g,(_,i)=>g[i]||'').replace(/\{(\d)\}/g,(_,i)=>(g[i]?tr(g[i]):'')); break} }
   if(r==null&&k.includes(' · ')){ const u=/^(.*?)( - Ctrl\+Z to undo)?$/.exec(k), l=u[1].split(' · '), q=l.map(t=>{ if(!/[A-Za-z]/.test(t)) return t; const o=tr(t); return o===t?null:o}); if(q.some((t,i)=>t!=null&&t!==l[i])) r=q.map((t,i)=>t==null?l[i]:t).join(' · ')+(u[2]?' (Ctrl+Z يرجّعها)':'')}
   return r==null?s:(/^\s/.test(s)?' ':'')+r+(/\s$/.test(s)?' ':'')}
-if(AR){ document.documentElement.classList.add('ar-ui'); const st=document.createElement('style'); st.textContent='.ar-ui button,.ar-ui label,.ar-ui .hint,.ar-ui .kv,.ar-ui h4,.ar-ui option,.ar-ui .nt,.ar-ui td,.ar-ui th,.ar-ui input[type=text]{unicode-bidi:plaintext}.ar-ui #toast{direction:rtl;text-align:right}.ar-ui #guide{direction:rtl;text-align:right}.ar-ui{font-family:"Segoe UI",Tahoma,sans-serif}'; document.head.appendChild(st);
+if(AR){ document.documentElement.classList.add('ar-ui'); const st=document.createElement('style'); st.textContent='.ar-ui #empty h2,.ar-ui #empty p{direction:rtl}.ar-ui button,.ar-ui label,.ar-ui .hint,.ar-ui .kv,.ar-ui h4,.ar-ui option,.ar-ui .nt,.ar-ui td,.ar-ui th,.ar-ui input[type=text]{unicode-bidi:plaintext}.ar-ui #toast{direction:rtl;text-align:right}.ar-ui #guide{direction:rtl;text-align:right}.ar-ui{font-family:"Segoe UI",Tahoma,sans-serif}'; document.head.appendChild(st);
   const SKIP='script,style,kbd,.brand,textarea,#status,#sb_xyz,#sb_w,.ar,.ar2,[data-notr]', txt=n=>{ const p=n.parentElement; if(!p||p.closest(SKIP)) return; const o=n.nodeValue, t=tr(o); if(t===o) return; if(p.tagName==='OPTION'&&!p.hasAttribute('value')) p.setAttribute('value',o.trim()); n.nodeValue=/[A-Za-z0-9]/.test(t)&&p.matches('.hd,a')?'\u2067'+t+'\u2069':t},
    att=e=>{ for(const a of ['title','placeholder']){ const o=e.getAttribute(a); if(o){ const t=tr(o); if(t!==o) e.setAttribute(a,t)} } },
    walk=r=>{ if(r.nodeType===3) return txt(r); if(r.nodeType!==1) return; const w=document.createTreeWalker(r,NodeFilter.SHOW_TEXT); let n; const l=[]; while(n=w.nextNode()) l.push(n); l.forEach(txt); att(r); r.querySelectorAll('[title],[placeholder]').forEach(att)};

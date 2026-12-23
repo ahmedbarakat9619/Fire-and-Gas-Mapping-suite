@@ -187,7 +187,10 @@ def _coverage(p: Project, add, ranks, cov):
     k2 = p.philosophy.two_oo_n()
     for z in p.zones:                                      # one height for every hazard: the gas is graded where it never goes
         hz = [h for q, h in graded if q is z]
-        if z.hazards == "all" and len(hz) > 1 and any(v.z1 - v.z0 < .75 * (z.ceiling_z - z.floor_z) for h in hz if h != "fire" for v in [ZR.gas_vertical(p, z, hazard=h)]):
+        if z.hazards == "all" and "gas" in hz and ZR.high_hall(p, z):
+            add("warn", f"{z.name} grades the gas in the whole height of a high hall: make one zone per hazard, with the gas under the roof and at the equipment",
+                f"{z.name} بتحسب الغاز في كل ارتفاع المبنى: اعمل منطقة لكل خطر، والغاز يتحسب تحت السقف وحوالين المعدات", f"split:{z.id}")
+        elif z.hazards == "all" and len(hz) > 1 and any(v.z1 - v.z0 < .75 * (z.ceiling_z - z.floor_z) for h in hz if h != "fire" for v in [ZR.gas_vertical(p, z, hazard=h)]):
             add("warn", f"{z.name} maps every hazard in one height, so gas is graded where it does not go: make one zone per hazard",
                 f"{z.name} بتحسب كل الأخطار في ارتفاع واحد، فالغاز بيتحسب في أماكن مش بيوصلها: اعمل منطقة لكل خطر", f"split:{z.id}")
     solids = project_solids(p)

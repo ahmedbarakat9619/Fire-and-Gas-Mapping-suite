@@ -105,7 +105,7 @@ table.t td.ro{color:var(--mute);padding:4px 8px}table.t td.c{text-align:center}
 .split>*,.vsplit>*{min-width:0;min-height:0}.pane{position:relative;z-index:1}
 .ptools{position:absolute;top:10px;inset-inline-start:10px;display:flex;gap:4px;flex-wrap:wrap;z-index:2;max-width:calc(100% - 20px)}
 .ptools .btn{box-shadow:var(--sh)}
-.pstat{position:absolute;bottom:8px;inset-inline-end:10px;font-size:11.5px;color:var(--mute);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 8px;direction:ltr}
+.pstat:empty{display:none}.pstat{position:absolute;bottom:8px;inset-inline-end:10px;font-size:11.5px;color:var(--mute);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 8px;direction:ltr}
 .legend{position:absolute;bottom:26px;inset-inline-start:10px;font-size:11.5px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 8px;display:flex;gap:10px}
 .legend i{display:inline-block;width:12px;height:10px;border-radius:2px;margin-inline-end:4px;vertical-align:middle}
 .vsplit{display:grid;grid-template-rows:minmax(0,1fr) 300px;height:100%}

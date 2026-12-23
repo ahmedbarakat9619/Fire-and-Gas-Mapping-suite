@@ -172,11 +172,13 @@ def _complete(kind, exe, dxf, dwg, work) -> bool:
 
 def convert(src: str, dst: str) -> str:
     """One file into the other format (told by the endings). ``dst`` is replaced only by a file that is right."""
-    if not converters():
+    if not converters() and not converters(again=True):        # it may have been installed since the suite was started
         raise NoConverter()
-    name, why = os.path.basename(src), ""
+    name, why, hung = os.path.basename(src), "", set()
     ways = [(*c, i) for c in converters() for i in range(WAYS.get((c[0], os.path.splitext(dst)[1].lower()), 1))]
     for kind, exe, label, nth in ways:
+        if exe in hung:
+            continue
         work = _work()
         try:
             a = os.path.join(work, "source" + os.path.splitext(src)[1].lower())
@@ -190,6 +192,7 @@ def convert(src: str, dst: str) -> str:
                 return dst
             why = f"{label} gave no complete file"
         except subprocess.TimeoutExpired:
+            hung.add(exe)
             why = f"{label} did not answer in {TIMEOUT} s"
         except PermissionError:
             raise
