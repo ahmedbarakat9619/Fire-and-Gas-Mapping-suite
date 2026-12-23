@@ -43,7 +43,10 @@ def evidence(idx, first: str, size: float, turned: float = 0.0) -> dict:
         vote([d[0]], 5 if d[1] > 1 else 3, f"{d[1]} dimension(s) of the drawing say so")
     p, t = _pipe_lines(idx, fits, turned), _tagged(idx, fits, turned)
     if p:
-        vote([p[0]], 3 if p[3] > 1 or t and p[0] in t[0] else 1, f"the two lines of the pipes are a standard outside diameter apart ({p[1]:.0%} of {p[2]})")
+        from .cad_convert import guess_role
+        # one size alone may be the two edges of a steel section: it counts when pipes are said to be drawn, or the tags agree
+        sure = p[3] > 1 or t and p[0] in t[0] or any(guess_role(str(x)) == "piping" for x in set(idx.layers))
+        vote([p[0]], 3 if sure else 1, f"the two lines of the pipes are a standard outside diameter apart ({p[1]:.0%} of {p[2]})")
     if t:
         vote(t[0], 2, f"the size of {t[1]} items with a tag")
     if first in score:
