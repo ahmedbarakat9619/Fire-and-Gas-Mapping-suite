@@ -55,6 +55,12 @@ def _basis(p: Project, add):
         f"المدخلات: {len(have)} من {n} متوفرة (كل ناقص يبقى افتراض)", "inputs", score=len(have) / n)
     if ph.point_alarm_pct > 25 or ph.point_action_pct > 60 or ph.opgd_alarm_lelm > 1.25 or ph.opgd_action_lelm > 3:
         add("warn", "A gas set point is above the EGPC limit (25 / 60 %LEL, 1.25 / 3 LEL.m)", "نقطة ضبط غاز أعلى من حد EGPC (25 / 60 %LEL و 1.25 / 3 LEL.m)", "setpoints")
+    if ph.flame_range_max > 1 and not ph.flame_range_ref.strip():
+        add("todo", "Flame detectors: a range beyond the tested one needs the test report of the manufacturer. Until it is named, the tested range counts",
+            "كواشف اللهب: مدى أطول من المختبر محتاج تقرير اختبار المصنّع. لحد ما يتكتب، بيتحسب المدى المختبر بس", "range")
+    if p.d3d_settings.get("range_changed"):
+        add("warn", "This study was made when the range of flame detectors grew with the fire. It is now limited to the range the manufacturer has tested: look at the fire coverage again",
+            "الدراسة دي اتعملت لما كان مدى كواشف اللهب بيزيد مع الحريق. دلوقتي متحدد عند المدى اللي المصنّع اختبره: راجع تغطية الحريق تاني", "range")
     if ph.point_alarm_pct >= ph.point_action_pct or tox_on and ph.toxic_alarm_ppm >= ph.toxic_action_ppm:
         add("todo", "The alarm set point must be below the action set point", "نقطة الإنذار لازم تكون أقل من نقطة الإجراء", "setpoints")
     low = {"Methane": 5, "Natural gas": 5, "Propane": 10, "LPG": 10, "Gasoline vapour": 20}

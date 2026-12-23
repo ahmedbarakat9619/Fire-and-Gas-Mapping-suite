@@ -4,6 +4,25 @@ listed stays English, so a new text never breaks the page. The layout stays left
 
 # one per line: English = Arabic
 AR_T = """
+Select and edit=تحديد وتعديل
+Recognise by itself=اتعرّف لوحدك
+All tools=كل الأدوات
+Fewer tools=أدوات أقل
+Is the size right?=المقاس مظبوط؟
+The whole drawing is=الرسمة كلها
+Change the units=غيّر الوحدة
+Check the units=راجع الوحدة
+Pipes and equipment=المواسير والمعدات
+Proposals to accept or refuse:=اقتراحات توافق عليها أو ترفضها:
+Look at them=بص عليهم
+Taken from the drawing:=اتاخد من الرسمة:
+Let the program find them, or click them one by one with the buttons above the plan.=خلي البرنامج يطلّعهم، أو اضغط عليهم واحدة واحدة بالأزرار اللي فوق المسقط.
+Go on to the study=كمّل للدراسة
+Everything you drew goes with you: pipes, equipment, leak sources and zones.=كل اللي رسمته بيروح معاك: مواسير ومعدات ومصادر تسريب ومناطق.
+Go on=كمّل
+One click on a pipe of the drawing takes its whole path with the elbows and valves=ضغطة واحدة على ماسورة بتاخد المسار كله بالأكواع والمحابس
+Click inside the outline of a vessel, a skid or a building=اضغط جوه حدود وعاء أو Skid أو مبنى
+Finds the pipes, valves and equipment of the whole drawing; you accept or refuse them=بيطلّع مواسير ومحابس ومعدات الرسمة كلها، وإنت توافق أو ترفض
 Armed=جاهز للرسم
 Busy=شغال
 Polygon, inside=مضلّع، جوه
@@ -860,7 +879,7 @@ as typed=زي ما كتبت
 
 # guide of each tool (HTML)
 AR_G = {
-    "pan": "اسحب عشان تتحرك، والعجلة للتكبير. اختار أداة من الشمال: <b>التحديد الذكي</b> أسرع طريقة.",
+    "pan": "اسحب عشان تتحرك، والعجلة للتكبير. اختار أداة وبعدين اضغط على الرسمة.",
     "select": "دوس على عنصر (<kbd>Alt</kbd> = عنصر واحد من المجموعة). اسحب <b>شمال ← يمين</b> = اللي جوه بالكامل، و<b>يمين ← شمال</b> = أي حاجة بتلمس. <kbd>Shift</kbd>/<kbd>Ctrl</kbd> تضيف أو تشيل · <kbd>Tab</kbd> العنصر اللي بعده · <kbd>M</kbd> نقل · <kbd>Delete</kbd> مسح · كليك يمين = القايمة.",
     "tpipe": "<b>دوس على أي خط في الماسورة</b>: بيتبعها كلها مع الأكواع والمحابس والفلانشات لحد آخرها. المقاس بيتقري من الرسمة.",
     "cline": "دوس على ماسورة مرسومة بخط واحد: بيتبعها لحد التفريعة اللي بعدها. المقاس من خانة \"المقاس\".",
@@ -913,6 +932,7 @@ AR_G = {
 
 # messages with values: [regular expression, Arabic with $1 $2 ...]
 AR_P = [
+    [r"^(\d+) candidates - accept the good ones in the Proposals panel$", "اتلقى $1 حاجة: وافق على الصح منها"], [r"^(\d+) item\(s\): (.+?) - Ctrl\+Z to undo$", "اتضاف $1 عنصر (Ctrl+Z يرجّعها)"],
     [r"^([\d.]+) m$", "$1 م"],
     [r"^(\w+): (\S+) pipe$", "$1: ماسورة $2"], [r"^CL (.+?) m as typed$", "المحور $1 م زي ما كتبت"], [r"^(\d+) of (\d+) items$", "$1 من $2 عنصر"],
     [r"^(\d+) surfaces? · (\d+) pipes?$", "$1 سطح · $2 ماسورة"], [r"^with (.+)$", "ومعاها {1}"], [r"^(\d+) flanges?, (\d+) valves?$", "$1 فلانشة و $2 محبس"],

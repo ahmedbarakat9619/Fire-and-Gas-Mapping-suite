@@ -9,7 +9,7 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import PathPatch, Polygon, Rectangle
 from matplotlib.path import Path
 
-from .coverage import CoverageResult
+from .coverage import CoverageResult, graded_buffer
 from .design_basis import zone_basis
 from .labels import Labels
 from .model import Project, Zone
@@ -89,7 +89,7 @@ def draw_plan(ax, project: Project, zone: Zone | None, cov: CoverageResult | Non
                 color="#1f3864", weight="bold", zorder=6)
         w, h = max(len(z.name) for z in zz) * 5 * lab.k, len(zz) * 10 * lab.k
         lab.boxes.append((zz[0].x0, zz[0].y1 - h, zz[0].x0 + w, zz[0].y1))
-    buf = project.philosophy.graded_buffer_m
+    buf = graded_buffer(project, zone) if zone else project.philosophy.graded_buffer_m
     near = lambda x0, y0, x1, y1: not zone or not (x0 > zone.x1 + pad or x1 < zone.x0 - pad or y0 > zone.y1 + pad or y1 < zone.y0 - pad)  # noqa: E731
     for e in project.equipment:
         if not near(e.x, e.y, e.x + e.length, e.y + e.width):

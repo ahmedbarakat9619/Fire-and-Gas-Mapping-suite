@@ -16,8 +16,8 @@ from docx.shared import Cm, Pt, RGBColor
 from .. import APP_NAME, __version__
 from .integrity import results_for, stale
 from . import refdata as R
-from .coverage import achieved, result
-from .design_basis import all_decisions, zone_basis
+from .coverage import achieved, graded_buffer, result
+from .design_basis import all_decisions, range_cap, zone_basis
 from .effectiveness import case_coverage, evaluate, study_arch
 from .model import Project
 from .plotting import save_layout, save_zone_map, save_zones
@@ -339,7 +339,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                  "Confirmed" if x.confirmed else "Proposed - to be confirmed") for x in project.leak_sources], font=7)
     zrows = [(z.name, {"all": "Fire & gas", "fire": "Fire only", "gas": "Gas only", "toxic": "Toxic only"}[z.hazards],
               f"({z.x0:g}, {z.y0:g}, {z.floor_z:g}) - ({z.x1:g}, {z.y1:g}, {z.ceiling_z:g})",
-              "Zone box minus null-zones" if z.graded_mode == "zone" else f"Equipment + {ph.graded_buffer_m:g} m")
+              "Zone box minus null-zones" if z.graded_mode == "zone" else f"Equipment + {graded_buffer(project, z):g} m")
              for z in project.zones]
     H2("Mapping zone extents")
     _table(doc, ["Zone", "Type", "Extent (m)", "Graded volume"], zrows, font=7)
@@ -370,6 +370,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     doc.add_paragraph(
         "Flame detector effective range for the design fire is derived from the vendor's 1 ft² n-heptane baseline "
         f"({R.BASELINE_FIRE_KW:g} kW) as EGPC §8.3.1 asks, by the inverse-square law: R = R_baseline x sqrt(RHO/{R.BASELINE_FIRE_KW:g}), "
+        f"but never beyond {range_cap(project):g} x the range the manufacturer has tested{' (' + ph.flame_range_ref.strip() + ')' if ph.flame_range_ref.strip() else ''}. It is "
         "reduced linearly towards the edge of the cone of vision to the vendor off-axis factor.")
 
     # ------------------------------------------------------------------ 6 targets
@@ -554,7 +555,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     base_assumptions = [
         "Gas clouds are uniform-concentration spheres (EGPC §8.2.2.1); concentration "
         f"{project.d3d_settings.get('cloud_conc_lel', 1.0):g} LFL used for open-path integration.",
-        "Flame detector sensitivity is binary; RHO scaling by inverse-square law from the 1 ft² n-heptane baseline.",
+        "Flame detector sensitivity is binary; RHO scaling by inverse-square law from the 1 ft² n-heptane baseline, limited to "
+        f"{range_cap(project):g} x the tested range of the manufacturer.",
         "Hazards are not postulated inside solid equipment volumes; equipment and obstructions block line of sight.",
         "Heat and smoke detectors are designed prescriptively and are not mapped (EGPC Annex A.2).",
         "Ultrasonic gas leak detectors are outside the mapping scope (EGPC Annex A.3).",

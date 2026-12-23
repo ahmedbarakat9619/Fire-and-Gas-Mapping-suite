@@ -17,7 +17,7 @@
    (أو من **Releases** عند إصدار tag مثل `v1.0.0`).
 2. فك الضغط وشغّل `FG_Mapping_Suite.exe` مباشرة — لا يحتاج تثبيت ولا Python.
    البرنامج بيفتح في **شباك واحد حديث** (Edge/Chrome في وضع التطبيق، محلي بالكامل وبدون إنترنت) فيه الدراسة كلها **وأداة الرسم**.
-3. من **نظرة عامة** اختار **تطبيق من المعرض** (36 تطبيق) أو ابدأ من رسمة DXF، أو اضغط **«شوف مثال كامل»** (مثال EGPC Annex D + ISA D.3).
+3. من **نظرة عامة** اختار **تطبيق من المعرض** (37 تطبيق) أو ابدأ من رسمة DXF، أو اضغط **«شوف مثال كامل»** (مثال EGPC Annex D + ISA D.3).
 
 ### الواجهة الموحدة (v7)
 
@@ -127,7 +127,7 @@ counts in every open zone it reaches; existing plants follow EGPC §7.2 (re-aim,
 areas and null-zones with every guess written as an assumption; the report opens with summary, recommendations and open points and stays
 Preliminary until they are closed; A1 layout sheets (DXF) per hazard with schedule; the drawing tool speaks Arabic and English.
 
-**v7 – guided study.** A gallery of 36 applications opens a study with a philosophy, zones and typical equipment to correct; a numbered
+**v7 – guided study.** A gallery of 37 applications opens a study with a philosophy, zones and typical equipment to correct; a numbered
 path shows what is missing and what comes next; the risk matrix shows why a zone has its grade; detectors are proposed automatically and
 shown on the plan before they are added; the report page lists the 11 deliverables of EGPC §9.2.
 

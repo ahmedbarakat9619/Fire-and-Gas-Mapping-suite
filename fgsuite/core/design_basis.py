@@ -28,12 +28,20 @@ class ZoneBasis:
     gas_cloud_m: float
     toxic_cloud_m: float
     fire_range_factor: float  # multiplier on vendor baseline range
+    fire_range_free: float = 1.0  # the same without the limit of the philosophy
 
 
 def fire_range_factor(rho_kw: float) -> float:
     """Inverse-square law: received radiant flux ~ RHO / d^2, so for a detector with a fixed
     threshold, detection distance scales with sqrt(RHO / RHO_baseline) (EGPC §8.3.1)."""
     return (max(rho_kw, 1e-6) / R.BASELINE_FIRE_KW) ** 0.5
+
+
+def range_cap(project: Project) -> float:
+    """Longest range that counts, in ranges at the manufacturer's test fire: nothing beyond it is tested, so 1 unless the engineer names
+    the test report that shows more."""
+    ph = project.philosophy
+    return max(ph.flame_range_max, 1.0) if ph.flame_range_ref.strip() else 1.0
 
 
 def zone_basis(project: Project, zone: Zone) -> ZoneBasis:
@@ -43,7 +51,8 @@ def zone_basis(project: Project, zone: Zone) -> ZoneBasis:
         rho = R.FIRE_RHO_BY_GRADE.get(zr["fire"].grade, 100.0)
     cloud = zone.gas_cloud_m or R.GAS_CLOUD_BY_CONGESTION[zone.congestion]
     tox = zone.toxic_cloud_m or R.TOXIC_CLOUD_DEFAULT
-    return ZoneBasis(rho, cloud, tox, fire_range_factor(rho))
+    free = fire_range_factor(rho)
+    return ZoneBasis(rho, cloud, tox, min(free, range_cap(project)), free)
 
 
 def recommend_method(project: Project) -> Decision:
@@ -90,13 +99,16 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     fg = zr["fire"].grade
     if fg != "N/A":
         src = "user override" if zone.fire_rho_kw is not None else R.FIRE_RHO_JUSTIFICATION.get(fg, "")
+        cut = b.fire_range_free > b.fire_range_factor + 1e-9
+        ref = project.philosophy.flame_range_ref.strip()
         out.append(Decision(
             "Design-basis fire", f"{b.fire_rho_kw:g} kW RHO",
             f"Fire grade {fg}: {src} Detector ranges are scaled from the vendor 1 ft² n-heptane baseline "
-            f"({R.BASELINE_FIRE_KW:g} kW) by sqrt(RHO/50) = x{b.fire_range_factor:.2f} (calculated from the baseline as EGPC §8.3.1 asks; the square root is the inverse-square law).",
+            f"({R.BASELINE_FIRE_KW:g} kW) by sqrt(RHO/50) = x{b.fire_range_free:.2f} (calculated from the baseline as EGPC §8.3.1 asks; the square root is the inverse-square law)."
+            + (f" The range is limited to x{b.fire_range_factor:g} of the range the manufacturer has tested" + (f" ({ref})" if ref else "") + ": a longer one is calculated, not tested." if cut else ""),
             f"درجة الحريق {fg}: حجم الحريق التصميمي {b.fire_rho_kw:g} kW (ISA Table 5). مدى الكاشف يُحسب من مدى "
-            f"المصنّع لحريق n-Heptane مساحة 1 قدم² (≈{R.BASELINE_FIRE_KW:g} kW) مضروباً في √(RHO/50) = {b.fire_range_factor:.2f} "
-            "طبقاً لقانون التربيع العكسي للإشعاع (EGPC §8.3.1).",
+            f"المصنّع لحريق n-Heptane مساحة 1 قدم² (≈{R.BASELINE_FIRE_KW:g} kW) مضروباً في √(RHO/50) = {b.fire_range_free:.2f} "
+            "طبقاً لقانون التربيع العكسي للإشعاع (EGPC §8.3.1)." + (f" والمدى متحدد عند ×{b.fire_range_factor:g} من المدى اللي المصنّع اختبره." if cut else ""),
             "ISA Table 5; EGPC §8.3.1", zn))
     gg = zr["gas"].grade
     if gg != "N/A":
@@ -247,14 +259,19 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
                 f"لهب {', '.join(h2)} شبه غير مرئي ومفيهوش إشعاع CO2 كفاية، فكواشف IR3 العادية مش بتستجيب له. لازم كاشف معتمد على نفس "
                 "الوقود وبمداه الخاص (EGPC A.1).", "EGPC Annex A.1, A.2; ISA B.5.1", zn))
         else:
+            from .placement import best_model
+            head = best_model(project, zone, "fire")
+            lib = R.FLAME_DETECTOR_LIBRARY.get(head) or {}
             out.append(Decision(
-                "Flame detector technology", "Multi-spectrum IR (IR3)" if not zone.indoor else "UV/IR or IR3",
+                "Flame detector technology", f"Multi-spectrum IR (IR3), {head}",
                 "Hydrocarbon fires: IR3 gives the longest range and best false-alarm immunity outdoors (sunlight, "
                 "hot work, flare). Indoors UV/IR is acceptable. Heat/smoke detectors are mapped prescriptively "
-                "(EGPC Annex A.2)." + (" The range on alcohol fires is shorter than on n-heptane: use the vendor value." if liquid else ""),
+                "(EGPC Annex A.2)." + (" The range on alcohol fires is shorter than on n-heptane: use the vendor value." if liquid else "") + (f" {head}: {lib['range_m']:g} m on the axis for a "
+                f"0.1 m2 n-heptane fire and {lib['hfov']:g} deg cone; for another fuel the range is in the technical manual." if lib else ""),
                 "حرائق هيدروكربونية: كاشف IR3 يعطي أطول مدى وأفضل مناعة ضد الإنذارات الكاذبة في الخارج (الشمس، "
                 "اللحام، الشعلة). داخل المباني يمكن استخدام UV/IR. كواشف الحرارة والدخان تُصمم بالطريقة الإرشادية (EGPC A.2)."
-                + (" مدى الكاشف على حرائق الكحول أقل من n-Heptane: استخدم قيمة المصنّع." if liquid else ""),
+                + (" مدى الكاشف على حرائق الكحول أقل من n-Heptane: استخدم قيمة المصنّع." if liquid else "") + (f" ‏{head}: {lib['range_m']:g} م على المحور لحريق n-Heptane مساحته 0.1 م² ومخروط "
+                   f"{lib['hfov']:g}°. لأي وقود تاني المدى من الـ Technical manual." if lib else ""),
                 "EGPC Annex A.2; ISA B.5.1-14", zn))
     return out
 
@@ -346,6 +363,8 @@ def all_decisions(project: Project) -> list[Decision]:
     out = philosophy_decisions(project)
     for z in project.zones:
         out += zone_decisions(project, z)
+    mine = {(d.topic, d.zone) for d in project.decisions}        # what the engineer wrote on a topic takes the place of the automatic text
+    out = [d for d in out if (d.topic, d.zone) not in mine]
     for d in project.decisions:  # user-recorded
         out.append(Decision(d.topic, d.choice, d.why, d.why, d.ref or "Engineering judgement", d.zone))
     return out

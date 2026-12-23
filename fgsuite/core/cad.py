@@ -17,6 +17,7 @@ import contextlib
 import gc
 import math
 import os
+import struct
 from dataclasses import asdict, dataclass, field
 
 import ezdxf
@@ -191,6 +192,21 @@ def _block_parts(ins, depth, log, frozen) -> list:
     return out
 
 
+_KEPT = None              # id of a block reference -> its entities, while kept_blocks() is on
+
+
+@contextlib.contextmanager
+def kept_blocks():
+    """Block references are taken apart once while something reads the drawing several times. The entities are shared: read only."""
+    global _KEPT
+    old, _KEPT = _KEPT, {} if _KEPT is None else _KEPT
+    try:
+        with no_gc():
+            yield
+    finally:
+        _KEPT = old
+
+
 def flatten(entity, depth: int = 0, log=None, frozen=frozenset()):
     """Yield primitive entities, exploding INSERTs recursively (nested blocks, block arrays, attribute texts).
 
@@ -199,23 +215,16 @@ def flatten(entity, depth: int = 0, log=None, frozen=frozenset()):
     what could not be read: nothing is dropped silently."""
     t = entity.dxftype()
     if t == "INSERT":
-        if depth >= 16:
-            if log is not None:
-                log["block nested too deep / circular"] += 1
+        if _KEPT is not None and not depth and log is None and not frozen:
+            got = _KEPT.get(id(entity))
+            if got is None:                       # kept with the entity itself, so that its id stays its own
+                got = _KEPT[id(entity)] = entity, list(_flatten_insert(entity, depth, log, frozen))
+            yield from got[1]
             return
-        lay = entity.dxf.get("layer", "0")
-        try:
-            parts = list(entity.multi_insert()) if entity.mcount > 1 else [entity]
-            for ins in parts:
-                for v in _block_parts(ins, depth, log, frozen) + list(ins.attribs):
-                    if lay.lower() in frozen or v.dxf.get("layer", "0") == "0":
-                        v.dxf.layer = lay
-                    yield from flatten(v, depth + 1, log, frozen)
-        except Exception:  # noqa: BLE001 - broken block reference: reported, the rest of the drawing is kept
-            if log is not None:
-                log[f"broken block '{entity.dxf.get('name', '?')}'"] += 1
-    elif t in ("MLINE", "ACAD_PROXY_ENTITY") or t == "POLYLINE" and (entity.is_poly_face_mesh or
-                                                                     entity.is_polygon_mesh):
+        yield from _flatten_insert(entity, depth, log, frozen)
+        return
+    if t in ("MLINE", "ACAD_PROXY_ENTITY") or t == "POLYLINE" and (entity.is_poly_face_mesh or
+                                                                   entity.is_polygon_mesh):
         try:
             for v in entity.virtual_entities():
                 if v.dxf.get("layer", "0") == "0":
@@ -226,6 +235,25 @@ def flatten(entity, depth: int = 0, log=None, frozen=frozenset()):
                 log[t] += 1
     else:
         yield entity
+
+
+def _flatten_insert(entity, depth, log, frozen):
+    """The entities of a block reference, see flatten."""
+    if depth >= 16:
+        if log is not None:
+            log["block nested too deep / circular"] += 1
+        return
+    lay = entity.dxf.get("layer", "0")
+    try:
+        parts = list(entity.multi_insert()) if entity.mcount > 1 else [entity]
+        for ins in parts:
+            for v in _block_parts(ins, depth, log, frozen) + list(ins.attribs):
+                if lay.lower() in frozen or v.dxf.get("layer", "0") == "0":
+                    v.dxf.layer = lay
+                yield from flatten(v, depth + 1, log, frozen)
+    except Exception:  # noqa: BLE001 - broken block reference: reported, the rest of the drawing is kept
+        if log is not None:
+            log[f"broken block '{entity.dxf.get('name', '?')}'"] += 1
 
 
 def geometry_entities(doc, skip_layers=None):
@@ -465,6 +493,15 @@ def _standard_extrusion(e) -> bool:
 
 def _size(e) -> float:
     try:
+        if e.dxftype() in ("CIRCLE", "ARC") and _standard_extrusion(e):          # known without drawing the curve
+            r = abs(float(e.dxf.radius))
+            if e.dxftype() == "CIRCLE":
+                return 2 * r or 1.0
+            a, b = float(e.dxf.start_angle) % 360, float(e.dxf.end_angle) % 360
+            b += 360 if b <= a else 0
+            P = [a, b] + [q for q in range(0, 721, 90) if a < q < b]
+            X, Y = [math.cos(math.radians(q)) for q in P], [math.sin(math.radians(q)) for q in P]
+            return r * max(max(X) - min(X), max(Y) - min(Y)) or 1.0
         b = bbox.extents([e])
         return max(b.size.x, b.size.y) if b.has_data else 1.0
     except Exception:  # noqa: BLE001
@@ -718,6 +755,24 @@ class DrawingIndex:
             for lay, pts in segs:
                 if len(pts) < 2:
                     continue
+                if t == "LINE":                        # two points: no need for arrays to look at them
+                    (x0, y0, z0), (x1, y1, z1) = pts
+                    big = max(abs(x0), abs(y0), abs(x1), abs(y1))
+                    if big < 1e300 and abs(z0) <= 1e-9 and abs(z1) <= 1e-9 and max(abs(x1 - x0), abs(y1 - y0)) > 1e-12 * (1 + big):
+                        fwd = (x0, y0) <= (x1, y1)
+                        key = (lay, struct.pack("4d", x0, y0, x1, y1) if fwd else struct.pack("4d", x1, y1, x0, y0))
+                        if key not in seen:
+                            seen[key] = len(polys), fwd
+                            self.zs.append(None)
+                            polys.append(np.array(((x0, y0), (x1, y1)), float))
+                            layers.append(lay)
+                            self.types.append(t)
+                            self.handles.append(root[k][0])
+                            self.blocks.append(root[k][1])
+                            elev.append((min(z0, z1), max(z0, z1)))
+                            closed.append(False)
+                            circles.append(None)
+                            continue
                 q3 = np.asarray(pts, float)
                 q, h = q3[:, :2].copy(), q3[:, 2]
                 if not np.isfinite(q).all():

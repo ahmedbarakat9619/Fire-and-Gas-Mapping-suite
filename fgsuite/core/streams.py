@@ -186,13 +186,16 @@ def piping(p: Project) -> bool:
         y0, y1 = max(y0, z.y0), max(min(y1, z.y1), max(y0, z.y0) + .1)
         vals = {"x": round(x0, 2), "y": round(y0, 2), "length": round(x1 - x0, 2), "width": round(y1 - y0, 2), "elevation": round(z0, 2),
                 "height": round(z1 - z0, 2)}
+        box, had = list(vals.values()), (was or {}).get("box")
+        # a size that the engineer changed stays: it is no longer the one written here the last time
+        vals = {f: v for i, (f, v) in enumerate(vals.items()) if had is None or getattr(e, f) == had[i]}
         if was is None or e.eq_type == was["type"]:
             vals["eq_type"] = typ
         for f, v in vals.items():
             if getattr(e, f) != v:
                 setattr(e, f, v)
                 ch = True
-        known[k] = {"id": e.id, "type": typ if "eq_type" in vals else was["type"]}
+        known[k] = {"id": e.id, "type": typ if "eq_type" in vals else was["type"], "box": box}
     for e in rows.values():             # no pipe of that stream in the zone any more
         p.equipment.remove(e)
         ch = True

@@ -126,6 +126,20 @@ _app("off_module", "offshore", "module", "Offshore process module", "موديو�
      [("Congestion makes small clouds dangerous: the 5 m cloud of ISA Table 6 applies.", "الازدحام بيخلي السحابة الصغيرة خطيرة: سحابة 5 م من ISA Table 6 هي المستهدفة.", "ISA Table 6; HSE OTO 93 002"), G_HVAC], loc="offshore", cong="high")
 _app("jetty", "offshore", "ship", "Marine jetty / loading arms", "رصيف بحري / Loading arms", "Loading arms, manifold, gangway", "أذرع شحن ومانيفولد وسلم", (40, 20, 12), "Crude oil", 10, 35,
      [("LA-1", MAN, .3, .6, 2, 2, 10, 0, {}), ("LA-2", MAN, .5, .6, 2, 2, 10, 0, {}), ("MAN-1", MAN, .5, .25, 14, 3, 1.5, 0, {"solid": False}), ("P-ST", PUMP, .85, .3, 2, 1, 1.2, 0, {})], [G_LOW, ("The coupler and swivels of the arm are the credible leaks; the ship side is outside the study.", "الـ Coupler والـ Swivels هي التسريب المتوقع؛ ناحية المركب خارج الدراسة.", "EGPC Annex C-a"), G_PATH], ign="low", cong="low")
+_app("jetty_fsru", "offshore", "ship", "Marine jetty - gas from an FSRU", "رصيف بحري - استلام الغاز من سفينة التغييز", "High-pressure gas arms, ESD valves, export line", "أذرع غاز ضغط عالي ومحابس ESD وخط التصدير", (45, 24, 14), "Natural gas", 75, 10,
+     [("GLA-01", MAN, .3, .8, 2.5, 2.5, 12, 0, {}), ("GLA-02", MAN, .48, .8, 2.5, 2.5, 12, 0, {}), ("MAN-01", MAN, .4, .5, 18, 3, 2, 0, {"solid": False}), ("ESDV-01", MAN, .68, .5, 3, 1.5, 2.2, 0, {}),
+      ("PL-01", PIG, .7, .2, 9, 1.4, 1.5, .7, {}), ("V-VENT", VES, .9, .75, 2, 2, 3, 0, {"barg": 3})],
+     [G_WELD, ("The coupler, the swivels and the emergency release of each arm, and the flanges of the ESD valves, are the credible leaks. The ship has its own detection and is outside the study.",
+               "الـ Coupler والـ Swivels ووصلة الفصل الطارئ في كل دراع، وفلانشات محابس الـ ESD، هي التسريب المتوقع. السفينة ليها منظومة كشف خاصة وخارج الدراسة.", "EGPC Annex C-a"),
+      ("A confirmed detection has to reach the ship as well: agree with the FSRU how the ship/shore link stops the send-out and releases the arms.",
+       "الكشف المؤكد لازم يوصل للسفينة كمان: اتفق مع الـ FSRU إزاي الـ Ship/Shore link بيوقف الضخ ويفصل الأذرع.", "EGPC Table A3; terminal / FSRU interface"),
+      ("High-pressure gas is lighter than air, but a leak that has just expanded is cold and may stay low at first: detect at the source and above it, not only high up.",
+       "الغاز أخف من الهوا، لكن التسريب من ضغط عالي بيبرد وممكن يفضل واطي في الأول: اكشف عند المصدر وفوقه، مش فوق بس.", "ISA B.5.2-12"),
+      ("Sun on the water and ship lights cause false alarms: aim flame detectors at the deck and use heads with good immunity.",
+       "انعكاس الشمس على الميه وأنوار السفن بيعملوا إنذارات كاذبة: وجّه كواشف اللهب على السطح واختار موديلات مناعتها عالية.", "ISA B.5.1-14"),
+      ("Is LNG handled on this jetty too (carrier to FSRU over the jetty)? Then add a zone with LNG: a spill runs over the deck and its cold vapour is heavy.",
+       "فيه LNG بيعدّي على الرصيف كمان (من الناقلة للـ FSRU)؟ ضيف منطقة مائعها LNG: الانسكاب بيجري على السطح وبخاره البارد تقيل.", "ISA B.5.2-12"), G_PATH, G_UGLD, G_HVAC],
+     ign="low", actions={"fire": "Alarm, close the jetty ESD valves, stop the FSRU send-out (ship/shore link), depressurise, start the fire monitors", "gas": "Alarm, close the jetty ESD valves, stop the FSRU send-out (ship/shore link), stop work on the jetty"})
 # ------------------------------------------------------------------ power
 _app("turbine", "power", "turbine", "Gas turbine enclosure", "غلاف توربينة غاز", "Fuel gas, hot surfaces, forced ventilation", "وقود غاز وأسطح ساخنة وتهوية قسرية", (12, 5, 4.5), "Natural gas", 25, 40,
      [("GT-1", COMP, .5, .5, 8, 2.4, 2.4, .8, {}), ("FG-SKID", MAN, .12, .5, 1.5, 1.2, 1.5, .3, {})], [("Detect gas in the ventilation outlet as well as at the skid: the air takes the leak there.", "اكشف الغاز في مخرج التهوية مع الـ Skid: الهوا بياخد التسريب هناك.", "ISA B.5.2; EGPC Table A3"), G_SMOKE, G_SCEN, G_HOT], indoor=True, ign="high", cong="high", occ="rare", gas="release")
@@ -186,6 +200,9 @@ def build(key: str, o: dict | None = None) -> Project:
     fluid, barg, temp = o.get("fluid", a["fluid"]), float(o.get("barg", a["barg"])), float(o.get("temp", a["temp"]))
     tox, ppm = (o.get("tox_gas") or (a["tox"] or ("H2S", 0))[0]), float(o.get("tox_ppm", (a["tox"] or ("", 0))[1]))
     indoor = bool(o.get("indoor", a["indoor"]))
+    auto_h = not indoor and "height" not in o                  # in the open air nothing ends the place: the equipment says how high to look
+    if auto_h:
+        H = max(ez + eh for *_x, eh, ez, _ov in a["eq"]) + 2
     i = p.info
     i.name = o.get("name") or f"F&G Mapping Study - {a['en']}"
     i.unit, i.phase, i.location = o.get("unit") or a["en"], o.get("phase", "feed"), o.get("location", a["loc"])
@@ -222,6 +239,10 @@ def build(key: str, o: dict | None = None) -> Project:
     s = ST.set_main(p, ST.of(fluid, p, pressure_psig=round(max(barg, 0) * 14.5038, 1), temp_c=temp, h2s_ppm=ppm, tox_gas=tox))
     for e in p.equipment:
         ST.follow(e, s)
+    if auto_h:
+        main.hazards, vs = "all", [ZR.fire_vertical(p, main)] + [ZR.gas_vertical(p, main, hazard="gas")]
+        main.ceiling_z = max(v.z1 for v, h in zip(vs, ("fire", "gas")) if h in want or len(want) == 1)
+        base["ceiling_z"] = main.ceiling_z
     if o.get("split") or len(want) == 1:
         p.zones = [Zone(name={"fire": "Fire zone", "gas": "Gas zone", "toxic": "Toxic zone"}[h], hazards=h, **base) for h in want]
         for z in list(p.zones):
@@ -246,7 +267,7 @@ def build(key: str, o: dict | None = None) -> Project:
                 z.graded_mode = "equipment"
         for e in p.equipment:
             e.zone_id = p.zones[0].id
-    p.assumptions = [f"Zone size {L:g} x {W:g} x {H:g} m, equipment positions and process data are typical values of the application "
+    p.assumptions = [f"Zone size {L:g} x {W:g}{'' if auto_h else f' x {H:g}'} m, equipment positions and process data are typical values of the application "
                      f"'{a['en']}' until they are replaced by project data."] + notes
     p.d3d_settings["application"] = {"key": key}
     p.grid_res_m = 0.5 if max(L, W) <= 12 else 1.0

@@ -105,7 +105,7 @@ def build_grid(project: Project, zone: Zone, res: float | None = None, solids: S
         zs = np.array([zone.floor_z + 0.5])
     Z, Y, X = np.meshgrid(zs, ys, xs, indexing="ij")
     pts = np.stack([X.ravel(), Y.ravel(), Z.ravel()], axis=1)
-    buf = project.philosophy.graded_buffer_m
+    buf = graded_buffer(project, zone)
     eqs = project.zone_equipment(zone.id)
     if zone.graded_mode == "zone":  # Detect3D-style: the whole zone box is graded
         graded = np.ones(len(pts), bool)
@@ -128,9 +128,14 @@ def build_grid(project: Project, zone: Zone, res: float | None = None, solids: S
     return Grid(xs, ys, zs, pts, graded & free, (len(zs), len(ys), len(xs)), free)
 
 
+def graded_buffer(project: Project, zone: Zone) -> float:
+    """Distance round the equipment that is graded in a zone, in metres."""
+    return project.philosophy.graded_buffer_m if zone.buffer_m is None else max(float(zone.buffer_m), 0.0)
+
+
 def equipment_boxes(project: Project, zone: Zone) -> list:
     """Graded volume of a zone in the "equipment" mode: the box of each item and the buffer round it, cut at the zone."""
-    buf, out = project.philosophy.graded_buffer_m, []
+    buf, out = graded_buffer(project, zone), []
     lo, hi = np.array([zone.x0, zone.y0, zone.floor_z]), np.array([zone.x1, zone.y1, zone.ceiling_z])
     for e in project.zone_equipment(zone.id) if zone.graded_mode != "zone" else ():
         a = np.maximum(np.array([e.x, e.y, e.elevation]) - buf, lo)

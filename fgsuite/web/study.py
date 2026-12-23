@@ -13,6 +13,7 @@ import os
 import re
 import threading
 import time
+import zlib
 from dataclasses import asdict
 
 import numpy as np
@@ -22,6 +23,15 @@ from ..core.model import (Detector, Fitting, LeakSource, Obstacle, PipeRun, Proj
 from . import native
 
 HAZ = ("fire", "gas", "toxic")
+SHAPE_F = ("x", "y", "z", "x0", "y0", "x1", "y1", "z0", "z1", "x2", "y2", "z2", "length", "width", "height", "elevation", "floor_z", "ceiling_z", "lx", "ly", "lz", "od")
+
+
+def _shape_sig(o) -> int:
+    """Size and place of an item in one number: enough to see that it was changed."""
+    return zlib.crc32(repr([round(float(getattr(o, f)), 3) for f in SHAPE_F if hasattr(o, f)]).encode())
+
+
+MOST = 250                 # detectors one automatic run may add in one zone, unless the engineer gives a number
 
 
 def _r(v, n=4):
@@ -81,7 +91,7 @@ class Study:
                              for hz, r in zr.items()}
             b = zone_basis(p, z)
             basis[z.id] = {"fire_rho_kw": b.fire_rho_kw, "gas_cloud_m": b.gas_cloud_m, "toxic_cloud_m": b.toxic_cloud_m,
-                           "fire_range_factor": _r(b.fire_range_factor, 3)}
+                           "fire_range_factor": _r(b.fire_range_factor, 3), "fire_range_free": _r(b.fire_range_free, 3)}
             try:
                 vr = ZR.fire_vertical(p, z) if z.hazards == "fire" else ZR.gas_vertical(p, z)
                 vert[z.id] = {"z0": vr.z0, "z1": vr.z1, "basis": vr.basis, "why_en": vr.why_en, "why_ar": vr.why_ar}
@@ -150,6 +160,35 @@ class Study:
         out.append([bool(p.info.prepared_by), "Prepared by", "اسم المُعد"])
         return out
 
+    def own_default(self, new: dict | None = None) -> dict:
+        """The flame detector this engineer starts every new study with; kept in the work folder. ``new`` = {} forgets it."""
+        f = os.path.join(self.workdir, "_flame_detector.json")
+        if new is not None:
+            if new:
+                with open(f, "w", encoding="utf-8") as fh:
+                    json.dump(new, fh, ensure_ascii=False)
+            elif os.path.exists(f):
+                os.remove(f)
+            return new
+        try:
+            with open(f, encoding="utf-8") as fh:
+                d = json.load(fh)
+            return d if isinstance(d, dict) and isinstance(d.get("name"), str) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def with_default(self, p: Project) -> Project:
+        """A new study: the flame detector of the engineer, with its data when it is an entry of their own."""
+        d = self.own_default()
+        if d.get("name"):
+            own = d.get("own")
+            if isinstance(own, dict):
+                p.library = {**p.library, "detectors": [x for x in p.library.get("detectors", []) if x.get("name") != d["name"]] + [own]}
+            R.use_own(p.library)
+            if d["name"] in R.FLAME_DETECTOR_LIBRARY:
+                p.philosophy.flame_model = d["name"]
+        return p
+
     def refs(self) -> dict:
         from ..core import applications as APP
         from ..core import fluids as FL
@@ -166,7 +205,7 @@ class Study:
                 "ignition": list(R.IGNITION_AR.keys()), "ignition_ar": R.IGNITION_AR,
                 "congestion": list(R.CONGESTION_AR.keys()), "congestion_ar": R.CONGESTION_AR,
                 "phase_ar": R.PHASE_AR, "grade_ar": R.GRADE_AR,
-                "flame_lib": R.FLAME_DETECTOR_LIBRARY, "gas_lib": R.GAS_DETECTOR_LIBRARY,
+                "flame_lib": R.FLAME_DETECTOR_LIBRARY, "default_flame": R.DEFAULT_FLAME, "user_flame": self.own_default().get("name", ""), "gas_lib": R.GAS_DETECTOR_LIBRARY,
                 "det_kinds": R.DETECTOR_KINDS, "det_kinds_ar": R.DETECTOR_KIND_AR,
                 "required_inputs": R.REQUIRED_INPUTS, "fluids": FL.names(self.p),
                 "min_setpoint": R.MIN_SETPOINT_BY_GAS, "egpc": R.EGPC, "isa": R.ISA,
@@ -284,7 +323,7 @@ class Study:
             tries = [types] if hz == "gas" and types != "compare" else ["point", "beam", "both"] if hz == "gas" else ["point"]
             alts = []
             for ty in tries:
-                got, hist = optimise(w, z, hz, tmpl, r["target"], need, int(d.get("n") or 60), pitch, beams={"point": False, "beam": "only", "both": True}[ty],
+                got, hist = optimise(w, z, hz, tmpl, r["target"], need, int(d.get("n") or MOST), pitch, beams={"point": False, "beam": "only", "both": True}[ty],
                                      quality=quality, leaks=bool(d.get("leaks")), price=float(d["price"]) if d.get("price") else None, exact=bool(d.get("exact")),
                                      levels=False if d.get("height") and hz == "fire" else "mast" if d.get("masts") else True)
                 nb = sum(x.kind == "opgd" for x in got)
@@ -292,13 +331,24 @@ class Study:
                 pr = float(d["price"]) if d.get("price") else beam_cost(w, z, tmpl.z)
                 alts.append({"type": ty, "points": len(got) - nb, "beams": nb, "cost": _r(len(got) - nb + nb * pr, 1), "after": _r(hist[-1][1]) if hist else None,
                              "got": got, "hist": hist})
+            if hz == "fire" and not model and not d.get("exact") and not d.get("n") and alts[0]["after"] is not None and alts[0]["after"] < r["target"] - 1e-6:
+                # out of reach at the sensitivity of the study: the next higher settings of the same detector, shown beside it
+                me = R.FLAME_DETECTOR_LIBRARY.get(tmpl.model) or {}
+                fam = sorted((q["range_m"], k) for k, q in R.FLAME_DETECTOR_LIBRARY.items() if me.get("family") and q.get("family") == me["family"] and q["range_m"] > me["range_m"])
+                for _range, k in fam:
+                    got, hist = optimise(w, z, hz, self._template(z, hz, k, d.get("height")), r["target"], need, MOST, pitch, quality=quality, leaks=bool(d.get("leaks")),
+                                         levels=False if d.get("height") else "mast" if d.get("masts") else True)
+                    alts[0]["type"] = tmpl.model
+                    alts.append({"type": k, "points": len(got), "beams": 0, "cost": len(got), "after": _r(hist[-1][1]) if hist else None, "got": got, "hist": hist})
+                    if hist and hist[-1][1] >= r["target"] - 1e-6:
+                        break
             ok = [a for a in alts if a["after"] is not None and a["after"] >= r["target"] - 1e-6]
             best = min(ok, key=lambda a: a["cost"]) if ok else max(alts, key=lambda a: a["after"] or 0)
             got, hist = best["got"], best["hist"]
             w.detectors += got
             new += got
             start = hist[0][1] if hist else None
-            cap, after = int(d.get("n") or 60), hist[-1][1] if hist else None
+            cap, after = int(d.get("n") or MOST), hist[-1][1] if hist else None
             stop = "" if d.get("exact") or after is None or after >= r["target"] - 1e-6 else "cap" if len(got) >= cap else "none"
             more = 0
             if stop == "cap" and len(hist) > 3:           # at the rate of the last ones, at least so many more
@@ -475,6 +525,8 @@ class Study:
         tag = "drawing"
         last = (p.d3d_settings.get("drawing") or {}).get("last") or {}  # values written by the previous copy
         now, auto = {}, bool(opts.get("auto"))
+        keep_mine, edited = auto or not opts.get("force"), []     # sizes the engineer changed in the study stay, unless the drawing's are asked for
+        hard = () if keep_mine else ("x0", "y0", "x1", "y1", "x", "y", "z", "length", "width", "elevation", "height", "z0", "z1", "floor_z", "ceiling_z")
         old = {"run": {r.name: r for r in p.pipe_runs if r.source == tag},
                "fit": {f.name: f for f in p.fittings if f.name.startswith("[drw] ")},
                "obs": {}, "leak": {l.tag: l for l in p.leak_sources if l.description.startswith("[drawing]")}}
@@ -485,6 +537,12 @@ class Study:
         def keep(kind, new, key, stream=""):
             """Same identity as before; None when the engineer deleted it in the study."""
             now.setdefault(kind, []).append(key)
+            before = None
+            if kind != "leak":
+                seen_now, sigs = _shape_sig(new), now.setdefault("shapes", {}).setdefault(kind, {}).setdefault(key, [])
+                before = ((last.get("shapes", {}).get(kind) or {}).get(key) or [])[len(sigs):len(sigs) + 1]
+                before = before[0] if before else None
+                sigs.append(seen_now)
             if hasattr(new, "stream"):
                 new.stream = now.setdefault("streams", {})[f"{kind}|{key}"] = stream
             was = old[kind].get(key)
@@ -499,6 +557,12 @@ class Study:
                 new.include = was.include
             if hasattr(new, "stream") and not was.stream.startswith("auto:") and last.get("streams", {}).get(f"{kind}|{key}", "") == stream:
                 new.stream = was.stream           # chosen in the study; the drawing says nothing new
+            if before is not None and before == seen_now and _shape_sig(was) != before:
+                edited.append(key)
+                if keep_mine:                     # moved or resized in the study, and the drawing did not change it since
+                    for f in (*SHAPE_F, "nps"):
+                        if hasattr(was, f):
+                            setattr(new, f, getattr(was, f))
             return new
         p.pipe_runs = [r for r in p.pipe_runs if r.source != tag]
         p.fittings = [f for f in p.fittings if not f.name.startswith("[drw] ")]
@@ -558,13 +622,13 @@ class Study:
                         "zone_id": zid, "parent": by[lk.parent].name if lk.parent in by else "", "cone": dict(lk.cone), "confirmed": lk.confirmed}
                 if lk.fluid:
                     vals["fluid"] = lk.fluid
-                self._write(new, vals, last.get("leak_vals", {}).get(lk.tag) if was is not None else None,
-                            () if auto else ("x", "y", "z"))
+                self._write(new, vals, last.get("leak_vals", {}).get(lk.tag) if was is not None else None, hard, edited, lk.tag)
                 now.setdefault("leak_vals", {})[lk.tag] = vals
                 p.leak_sources.append(new)
                 n["leaks"] += 1
-        n["zones"] = self._zones_from_drawing(sess, last.get("zone_vals", {}), now.setdefault("zone_vals", {}), auto)
-        n["equipment"], n["ask"], n["left"] = self._equipment_from_drawing(sess, last, now, auto)
+        n["zones"] = self._zones_from_drawing(sess, last.get("zone_vals", {}), now.setdefault("zone_vals", {}), auto, hard, edited)
+        n["equipment"], n["ask"], n["left"] = self._equipment_from_drawing(sess, last, now, auto, hard, edited)
+        n["edited"] = sorted(set(edited))
         n["doubt"] = now.pop("doubt")
         eq0 = len(p.equipment)
         ST.update(p)
@@ -588,7 +652,7 @@ class Study:
             return CS.ProcessData(fluid="", pressure=0.0)
         return CS.ProcessData(fluid=s.fluid, pressure=s.pressure_psig, pressure_unit="psig", temp_c=s.temp_c, h2s_ppm=s.h2s_ppm, tox_gas=s.tox_gas)
 
-    def _equipment_from_drawing(self, sess, last, now, auto) -> tuple:
+    def _equipment_from_drawing(self, sess, last, now, auto, hard=(), edited=None) -> tuple:
         """Every vessel, tank, pump ... of the drawing is an equipment item of the study (id "drw-" + its id there): created once,
         then only what changes in the drawing is written. Returns (how many, how many of them have no known type)."""
         from ..core import cad_convert as K
@@ -646,7 +710,7 @@ class Study:
                 p.equipment.append(o)
                 fresh.append(o)
             else:
-                self._write(o, vals, was, () if auto else ("x", "y", "length", "width", "elevation", "height"))
+                self._write(o, vals, was, hard, edited, o.tag)
                 if was is not None and was.get("eq_type") != vals["eq_type"] or it.eq_type:
                     o.notes = CS.type_known(o.notes)
             vals_all[it.id] = vals
@@ -802,13 +866,15 @@ class Study:
             self.p.d3d_settings["results_sig"] = ln.get("sig")
 
     @staticmethod
-    def _write(o, vals: dict, was: dict | None, force=()):
-        """Set the fields that changed in the drawing since the last copy; the engineer's own edits stay."""
+    def _write(o, vals: dict, was: dict | None, force=(), edited=None, name=""):
+        """Set the fields that changed in the drawing since the last copy; the engineer's own edits stay (``edited`` collects the names)."""
+        if edited is not None and was is not None and any(k in SHAPE_F and was.get(k) == v and getattr(o, k) != v for k, v in vals.items()):
+            edited.append(name)
         for k, v in vals.items():
             if was is None or k in force or was.get(k) != v:
                 setattr(o, k, v)
 
-    def _zones_from_drawing(self, sess, last, now, auto) -> int:
+    def _zones_from_drawing(self, sess, last, now, auto, hard=(), edited=None) -> int:
         """Zones / null-zones drawn on the plan: created or updated by their drawing id (ranking data is kept)."""
         from ..core.model import NullZone, Zone
         from ..core import zone_rules as ZR
@@ -854,7 +920,9 @@ class Study:
                     p.zones[p.zones.index(q)] = o
                     if vr.basis != "none" and vr.z1 > vr.z0:
                         vals["floor_z"], vals["ceiling_z"] = vr.z0, vr.z1
-            self._write(o, vals, was, () if auto else rect)
+                    if was and not hard and (o.floor_z, o.ceiling_z) != (was["floor_z"], was["ceiling_z"]):
+                        vals["floor_z"], vals["ceiling_z"] = was["floor_z"], was["ceiling_z"]       # set by the engineer: not calculated again
+            self._write(o, vals, was, hard, edited, o.name)
             now[zid] = vals
             if null:
                 cx, cy = (o.x0 + o.x1) / 2, (o.y0 + o.y1) / 2
@@ -1037,9 +1105,15 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             st.autosave()
             return {**st.state(), "patched": ch}
         if path == "/study/new":
-            st.set_project(Project())
+            st.set_project(st.with_default(Project()))
             _drawing_of(st, drawing_state)
             return st.state(with_refs=True)
+        if path == "/study/default_flame":
+            n = str(d.get("name") or "")
+            if n and n not in R.FLAME_DETECTOR_LIBRARY:
+                raise ValueError("This detector is not in the list")
+            st.own_default({"name": n, "own": next((x for x in p.library.get("detectors", []) if x.get("name") == n), None)} if n else {})
+            return {"refs": st.refs()}
         if path == "/study/demo":
             from ..core.examples import well_bay_demo
             st.set_project(well_bay_demo(), dirty=True)

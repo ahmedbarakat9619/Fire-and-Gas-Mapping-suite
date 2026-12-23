@@ -101,6 +101,10 @@ def recommendations(project, rows) -> list[str]:
     if any(r[4] != "Detect3D" for r in rows):
         out.append("Verify the layout in Detect3D on the 60 % / 90 % 3D model before the detectors are purchased (ISA §5.2); the coverage in this revision is a preliminary calculation"
                    + ("." if all(r[4] != "Detect3D" for r in rows) else " for the zones without a Detect3D result."))
+    heads = sorted({d.model for d in project.detectors if d.kind == "flame" and R.FLAME_DETECTOR_LIBRARY.get(d.model, {}).get("sens")})
+    if heads:
+        out.append(f"Set the sensitivity of the flame detectors as in this study ({', '.join(heads)}) and record it at commissioning. The data sheet gives the range for "
+                   "n-heptane only: confirm the range for the fuels of the plant with the technical manual or the manufacturer.")
     for z in project.zones:
         for h in HAZARDS:
             for d in zone_detectors_for(project, z, h) if rank_zone(project, z)[h].grade != "N/A" else ():

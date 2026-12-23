@@ -110,8 +110,8 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
         for j in range(1, ny - 1):
             y = zone.y0 + j * (zone.y1 - zone.y0) / (ny - 1)
             perim += [(zone.x0, y), (zone.x1, y)]
-        def look(x, y, z, tilts):
-            base = round(math.degrees(math.atan2(cy - y, cx - x)))
+        def look(x, y, z, tilts, at=None):
+            base = round(math.degrees(math.atan2((at or (cx, cy))[1] - y, (at or (cx, cy))[0] - x)))
             for dp in (-30, 0, 30):
                 for tilt in tilts:
                     cands.append(replace(template, x=round(x, 2), y=round(y, 2), z=round(z, 1), pan_deg=float((base + dp) % 360), tilt_deg=tilt))
@@ -122,6 +122,18 @@ def _candidates(project: Project, zone: Zone, hazard: str, template: Detector, s
         if high and z - zone.floor_z > 4 and any(e.elevation > zone.floor_z + 1 or e.eq_type == "LP storage tank" for e in E):
             for (x, y) in perim:                          # the shadow under a sphere or a raised drum is seen from below only
                 look(x, y, zone.floor_z + 2.5, (0, -15))
+        if high:                                          # and from its legs, looking in between them
+            for e in E:
+                gap = e.elevation - zone.floor_z
+                if not .8 <= gap < z - zone.floor_z or min(e.length, e.width) < 1.5:
+                    continue
+                zu, mid = zone.floor_z + round(min(max(gap - .4, 1.0), 2.5), 1), (e.x + e.length / 2, e.y + e.width / 2)
+                along = lambda a, b: np.linspace(a - .8, b + .8, max(3, int((b - a) / max(spacing, 3.0)) + 2))  # noqa: E731
+                ring = [(x, y) for x in along(e.x, e.x + e.length) for y in (e.y - .8, e.y + e.width + .8)] + \
+                       [(x, y) for y in along(e.y, e.y + e.width)[1:-1] for x in (e.x - .8, e.x + e.length + .8)]
+                for x, y in ring:
+                    if zone.x0 <= x <= zone.x1 and zone.y0 <= y <= zone.y1:
+                        look(x, y, zu, (0, -15), (mid[0] + .5 * (x - mid[0]) * (e.length > 2 * e.width), mid[1] + .5 * (y - mid[1]) * (e.width > 2 * e.length)))
         # columns: a detector near the floor never sees their upper part, so levels go up as far as something tall stands
         up = z + LEVEL_M
         while levels and up < zone.ceiling_z - 2:

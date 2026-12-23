@@ -155,6 +155,7 @@ def test_the_gas_layout_of_a_unit_reaches_its_target(tmp_path, u):
 def test_flame_detectors_go_up_a_tall_column(tmp_path):
     from fgsuite.core import zone_rules as ZR
     s = unit(tmp_path, "ngl")
+    s.p.philosophy.flame_model = "Multi-spectrum IR (IR3)"
     for e in s.p.equipment:
         e.height = {"T-501": 40, "T-502": 30, "T-503": 30, "T-504": 25}.get(e.tag, e.height)
     z = next(z for z in s.p.zones if z.hazards == "fire")

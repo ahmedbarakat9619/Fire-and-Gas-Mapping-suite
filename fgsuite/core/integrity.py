@@ -27,7 +27,7 @@ def fingerprint(p: Project, z: Zone, hazard: str) -> str:
     eqs = [] if z.graded_mode == "zone" else sorted([_r(v) for v in (e.x, e.y, e.elevation, e.length, e.width, e.height)] for e in p.zone_equipment(z.id))
     limits = {"fire": [], "gas": [_r(ph.opgd_alarm_lelm), _r(ph.opgd_action_lelm)], "toxic": []}[hazard]
     solids = [[type(s).__name__, *[_r(v) for v in (*s.lo, *s.hi)]] for s in project_solids(p).items]
-    blob = [box, nulls, z.graded_mode, eqs, _r(ph.graded_buffer_m), _r(size), limits, sorted(dets, key=str), sorted(solids, key=str)]
+    blob = [box, nulls, z.graded_mode, eqs, _r(ph.graded_buffer_m if z.buffer_m is None else z.buffer_m), _r(size), limits, sorted(dets, key=str), sorted(solids, key=str)]
     return hashlib.sha1(json.dumps(blob).encode()).hexdigest()[:16]
 
 

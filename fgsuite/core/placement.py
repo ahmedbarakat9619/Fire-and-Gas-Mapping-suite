@@ -25,9 +25,12 @@ def toxic_gases(project: Project, zone: Zone) -> list[str]:
 def best_model(project: Project, zone: Zone, hazard: str) -> str:
     fl = F.zone_fluids(project, zone)
     if hazard == "fire":
-        if any(F.hydrogen_like(f) for f in fl):
-            return "Multi-spectrum IR (hydrogen)"
-        return "Multi-spectrum IR (IR3)"
+        own = project.philosophy.flame_model
+        own = own if own in R.FLAME_DETECTOR_LIBRARY else R.DEFAULT_FLAME
+        no_co2 = [f for f in fl if F.hydrogen_like(f)]
+        if any(f.name.lower() != "hydrogen" for f in no_co2) or no_co2 and not R.FLAME_DETECTOR_LIBRARY[own].get("h2"):
+            return "Multi-spectrum IR (hydrogen)"         # ammonia, H2S: not among the fuels the usual heads were tested with
+        return own
     if hazard == "gas":
         burn = [f for f in fl if F.flammable(f)]
         if burn and all(f.name == "Hydrogen" for f in burn):

@@ -199,7 +199,13 @@ TOXIC_GASES = {
 # Detector library (generic - edit with project vendor data sheets)
 # ---------------------------------------------------------------------------
 # range_m is on-axis range for the BASELINE_FIRE_KW (1 ft^2 n-heptane) fire.
+# Honeywell FS24X Plus, data sheet HON_DTS_FSX24_PLUS 12/24: four sensitivities (set with Flame Manager) for a 0.1 m2 n-heptane fire,
+# cone of 90 deg, 120 deg at half the range on the axis. The range falls evenly from the axis to the edge, which is the careful reading.
+FS24X = {s: f"Honeywell FS24X Plus ({s})" for s in ("Low", "Medium", "High", "Very High")}
+DEFAULT_FLAME = FS24X["Medium"]
 FLAME_DETECTOR_LIBRARY = {
+    **{FS24X[s]: {"range_m": r, "hfov": 120.0, "vfov": 120.0, "edge_factor": 0.50, "h2": True, "family": "FS24X", "sens": s,
+                  "ref": "Honeywell FS24X Plus data sheet 12/24"} for s, r in (("Low", 15.0), ("Medium", 30.0), ("High", 45.0), ("Very High", 60.0))},
     "Multi-spectrum IR (IR3)": {"range_m": 65.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50},
     "UV/IR": {"range_m": 15.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50},
     "UV": {"range_m": 15.0, "hfov": 120.0, "vfov": 120.0, "edge_factor": 0.50},

@@ -459,6 +459,11 @@ def recognise(s: Session, graph=None) -> dict:
     """Pipes, equipment, valves and leak sources of the drawing. A plant that is drawn at an angle is read straight and what is found
     is turned back, so that the angle never changes what is found.
     ``graph``: the snap graph of the drawing when it is at hand (flanged joints and closures are read from it)."""
+    with C.kept_blocks():
+        return _recognise_straight(s, graph)
+
+
+def _recognise_straight(s, graph):
     a = off_axes(s)
     if not a:
         return _recognise(s, graph)
@@ -629,8 +634,15 @@ def _recognise(s: Session, graph=None) -> dict:
             rest.append((lay, pts))
     for lay, pts in ways:
         ring(lay, pts, False, f"wall along the line on '{lay}'")
-    borders = [(lay, pts, why) for lay, pts in rest if _cls_for(role_of(lay)) == "equipment"
-               for why in [_border(pts, texts, [q for q in rest if q[1] is not pts], big, role_of)] if why]
+    boxes = NR.Near([_bbox(q[1]) for q in rest])         # only what stands in the box of an outline can stand in the outline
+    said, rings = NR.Near([(t[1], t[2], t[1], t[2]) for t in texts]), NR.Near([(c[1], c[2], c[1], c[2]) for c in big])
+    borders = []
+    for lay, pts in rest:
+        if _cls_for(role_of(lay)) == "equipment":
+            b = _bbox(pts)
+            why = _border(pts, [texts[i] for i in said.box(b)], [rest[i] for i in boxes.box(b) if rest[i][1] is not pts], [big[i] for i in rings.box(b)], role_of)
+            if why:
+                borders.append((lay, pts, why))
     asked = {id(pts): why[len(ASKED):] for lay, pts, why in borders if why.startswith(ASKED)}
     borders = [q for q in borders if id(q[1]) not in asked]
     for lay, pts, why in borders:       # the edge of a plot, a slab or a skid: it hides nothing and is no equipment
@@ -662,10 +674,14 @@ def _recognise(s: Session, graph=None) -> dict:
         items.append(Item(id=f"{pre}{n[cls]:03d}", kind="prism", cls=cls, name=f"{pre}{n[cls]:03d}", layer=lay,
                           include=inc, note=f"{sus}closed outline on '{lay}' ({len(pts)} pts); {why}",
                           pts=[[round(x, 4), round(y, 4)] for x, y in pts], z0=0.0, z1=round(h, 3)))
+    same = {}                             # circles by their centre, in cells of 1 cm
+    for c in circles:
+        same.setdefault((math.floor(c[1] * 100), math.floor(c[2] * 100)), []).append(c)
     for lay, x, y, r in circles:
         if r < df.min_vessel_r:
             continue
-        if any(math.hypot(x - c2[1], y - c2[2]) < 1e-3 and c2[3] > r for c2 in circles):
+        gx, gy = math.floor(x * 100), math.floor(y * 100)
+        if any(math.hypot(x - c2[1], y - c2[2]) < 1e-3 and c2[3] > r for u in (-1, 0, 1) for v in (-1, 0, 1) for c2 in same.get((gx + u, gy + v), ())):
             continue  # concentric smaller circle (nozzle / shell thickness)
         n["vessel"] += 1
         h, why = _height_from_text(texts, _circle_pts(x, y, r), df.vessel_h, C.UNITS.get(st.units, 1.0))
@@ -786,6 +802,7 @@ def _network_filter(items, roles, el):
         if g is not main and len(g) >= 4 and score(g) >= .4 * size and {round(pipes[i].od, 3) for i in g} <= ods \
                 and len({round(math.degrees(math.atan2(pipes[i].y2 - pipes[i].y1, pipes[i].x2 - pipes[i].x1)) % 180 / 5) % 36 for i in g}) > 1:
             main = main + g
+    main = set(main)
     for i, it in enumerate(pipes):
         if i not in main and roles.get(it.layer, "auto") == "auto" and it.include:
             it.include = False

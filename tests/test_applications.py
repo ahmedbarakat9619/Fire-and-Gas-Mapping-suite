@@ -71,7 +71,7 @@ def test_toxic_gases_other_than_h2s_and_fluids_that_do_not_burn():
 def test_technology_and_height_follow_the_fluid():
     p = A.build("hydrogen", {"split": True})
     f, g = p.zones[0], p.zones[1]
-    assert "hydrogen" in PL.best_model(p, f, "fire") and PL.best_model(p, g, "gas").startswith("Catalytic")
+    assert R.FLAME_DETECTOR_LIBRARY[PL.best_model(p, f, "fire")].get("h2") and PL.best_model(p, g, "gas").startswith("Catalytic")
     assert PL.unsuitable(p, f, Detector(tag="X", kind="flame", model="Multi-spectrum IR (IR3)"))
     assert PL.unsuitable(p, g, Detector(tag="X", kind="point_gas", model="Point IR (catalytic-free)"))
     assert PL.mount_height(p, g, "gas")[0] > 5

@@ -236,7 +236,7 @@ function drawGrips(){ const it=gripItem(), quick=['pick','tpipe','pipe2e'].inclu
 
 // ---------------------------------------------------------------- tools
 const GUIDE={
- pan:'Drag to pan, wheel to zoom. Choose a tool on the left: <b>Pick inside</b> is the fastest way to trace a surface.',
+ pan:'Drag to pan, wheel to zoom. Choose a tool, then click on the drawing.',
  select:'Click an item (whole group; <kbd>Alt</kbd> = one item). Drag <b>left→right</b> = items fully inside, <b>right→left</b> = items touched. <kbd>Shift</kbd>/<kbd>Ctrl</kbd> add/remove · <kbd>Ctrl+A</kbd> all · <kbd>Ctrl+G</kbd> group · <kbd>M</kbd> move · <kbd>C</kbd> copy · <kbd>O</kbd> rotate · <kbd>Delete</kbd>.',
  tpipe:'<b>Click any line of a pipe</b> (edge or centre line): the whole run is followed through elbows, valves and flanges up to its ends / the header. Size and OD are read from the drawing. Z = "CL elevation".',
  cline:'Click a single-line pipe (centre line): it is followed up to the next branch (straight on through tees). Size from the "Size" list.',

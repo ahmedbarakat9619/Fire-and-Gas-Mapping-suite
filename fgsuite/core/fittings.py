@@ -57,9 +57,17 @@ def _groups(v, tol=NEAR):
     """Indices of equal values: [[i, ...], ...] in rising order."""
     if not len(v):
         return []
+    if len(v) == 1:
+        return [[0]]
     o = np.argsort(v, kind="stable")
-    cut = np.nonzero(np.diff(v[o]) > tol)[0] + 1
-    return [q.tolist() for q in np.split(o, cut)]
+    cut = (np.nonzero(np.diff(v[o]) > tol)[0] + 1).tolist()
+    o = o.tolist()
+    return [o[a:b] for a, b in zip([0] + cut, cut + [len(o)])]
+
+
+def _mean(v, q):
+    """Mean of v[q], the same figure numpy gives."""
+    return v[q[0]] if len(q) == 1 else float(np.mean([v[i] for i in q]))
 
 
 class _Local:
@@ -82,8 +90,11 @@ class _Local:
     def cross_lines(self):
         """[(s, [[k0, k1], ...])] of the lines across the axis."""
         A = self.cross
-        s = (A[:, 0] + A[:, 2]) / 2
-        return [(float(s[q].mean()), _union([(min(A[i, 1], A[i, 3]), max(A[i, 1], A[i, 3])) for i in q])) for q in _groups(s)]
+        if not len(A):
+            return []
+        s, lo, hi = (A[:, 0] + A[:, 2]) / 2, np.minimum(A[:, 1], A[:, 3]).tolist(), np.maximum(A[:, 1], A[:, 3]).tolist()
+        G, s = _groups(s), s.tolist()
+        return [(_mean(s, q), _union([(lo[i], hi[i]) for i in q])) for q in G]
 
 
 class Axis:
@@ -107,7 +118,8 @@ class Axis:
         # pairs of lines along: (width, s0, s1)
         A = L.along
         k = (A[:, 1] + A[:, 3]) / 2 - k0
-        G = [(float(k[q].mean()), _union([(A[i, 0], A[i, 2]) for i in q], .002)) for q in _groups(k)]
+        G, k, a0, a1 = _groups(k), k.tolist(), A[:, 0].tolist(), A[:, 2].tolist()
+        G = [(_mean(k, q), _union([(a0[i], a1[i]) for i in q], .002)) for q in G]
         up, dn = [q for q in G if q[0] > .006], [(-q[0], q[1]) for q in G if q[0] < -.006]
         self.strips = []
         for a, ia in up:
@@ -364,6 +376,8 @@ def on_axis(g, a, b, od, reach=1.5) -> list:
     t = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
     for _ in range(2):
         loc = _Local(g, a, t, -reach, L + reach)
+        if len(loc.cross) < 2 and len(loc.slope) < 2:            # neither the faces of a flange nor the cone of a valve
+            return []
         A = np.concatenate([loc.along, loc.slope[np.abs(loc.slope[:, 3] - loc.slope[:, 1]) < .06 * (loc.slope[:, 2] - loc.slope[:, 0])]])
         k, n = (A[:, 1] + A[:, 3]) / 2, A[:, 2] - A[:, 0]
         m = (np.abs(np.abs(k) - od / 2) < .06 * od + .004) & (A[:, 2] > 0) & (A[:, 0] < L)
@@ -376,8 +390,8 @@ def on_axis(g, a, b, od, reach=1.5) -> list:
             break
         a = (a[0] - t[1] * k0, a[1] + t[0] * k0)
         c = math.hypot(1, q)
-        t = ((t[0] - t[1] * q) / c, (t[1] + t[0] * q) / c)
-    ax = Axis(g, a, t, -reach, L + reach)
+        t, loc = ((t[0] - t[1] * q) / c, (t[1] + t[0] * q) / c), None
+    ax = Axis(g, a, t, -reach, L + reach, loc)
     return [ax.part(q) for q in ax.groups()]
 
 

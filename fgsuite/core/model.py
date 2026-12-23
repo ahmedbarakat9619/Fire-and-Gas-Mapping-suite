@@ -81,6 +81,11 @@ class Philosophy:
     toxic_action_ppm: float = 50.0
     zone_voting: str = "any"  # any: every detector that covers a point counts | own: only the detectors of the zone
     graded_buffer_m: float = 2.0  # EGPC 8.2.2.1: extend >= 2 m around major equipment
+    # flame detectors: how far beyond the range at the manufacturer's test fire a larger fire may be counted. 1 = never further;
+    # more only with the test report that shows it (flame_range_ref), see design_basis.range_cap
+    flame_range_max: float = 1.0
+    flame_range_ref: str = ""
+    flame_model: str = ""      # flame detector of the study, "" = refdata.DEFAULT_FLAME
     apply_egpc_relaxation: bool = True  # EGPC 8.5: A*/A acceptable at >= 80 %
     fire_actions: str = "Alarm, ESD, depressurisation, deluge"
     gas_actions: str = "Alarm, ESD/isolation, de-energise non-Ex equipment"
@@ -167,6 +172,7 @@ class Zone:
     hazards: str = "all"
     # graded volume: "equipment" = equipment + buffer (EGPC 8.2.2.1); "zone" = whole zone box minus null-zones
     graded_mode: str = "equipment"
+    buffer_m: Optional[float] = None       # graded distance round the equipment of this zone (None = the one of the study)
 
     def covers(self, hazard: str) -> bool:
         return self.hazards in ("all", "", None) or self.hazards == hazard
@@ -499,6 +505,8 @@ class Project:
         p.grid_res_m = float(d.get("grid_res_m", 1.0))
         p.d3d_settings = dict(d.get("d3d_settings", {}))
         p.streams = [_from_dict(Stream, x) for x in d.get("streams", [])]
+        if "flame_range_max" not in (d.get("philosophy") or {}) and any(x.kind == "flame" for x in p.detectors):
+            p.d3d_settings["range_changed"] = True         # said in the basis until the engineer has seen it: its coverage was made without a limit
         p.repaired = list(REPAIRED)
         if "streams" not in d and p.equipment:   # an older study: nothing is added to it on its own
             from .streams import infer
