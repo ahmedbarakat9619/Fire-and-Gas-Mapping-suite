@@ -19,6 +19,7 @@ const { chromium } = require('playwright');
   ok('what is missing is listed', await ev(() => document.querySelectorAll('#ef_todo li').length) === r.todo.length && r.todo.length > 3);
   await ev(() => { const c = P.effectiveness.find(c => c.id === WSX.eff.id); mark(); c.use_mapping_coverage = false; c.coverage = .95; commit({ render: false }); WSX.eff.update(); WSX.eff.calc() }); await wait(1200);
   r = await res(); ok('a typed coverage without a source gets no verdict', r.result === 'OPEN' && r.coverage_from === 'typed', r.result);
+  ok('more than the mapping shows is marked', r.mapped >= .95 || await ev(() => !!$('ef_over')), r.mapped);
   await p.fill('[data-f=coverage_ref]', 'CFD-7'); await p.press('[data-f=coverage_ref]', 'Tab'); await wait(1200);
   r = await res(); ok('with its source it does', r.result === 'PASS', [r.result, r.rrf]);
   await p.click('#ef_w details:has([data-f=t_allowed]) summary'); await p.fill('[data-f=t_detect]', '90'); await p.press('[data-f=t_detect]', 'Tab'); await wait(900); await p.fill('[data-f=t_allowed]', '60'); await p.press('[data-f=t_allowed]', 'Tab'); await wait(1200);

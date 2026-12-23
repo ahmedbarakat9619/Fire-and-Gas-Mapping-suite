@@ -14,7 +14,7 @@ from . import streams as ST
 from .ranking import HAZARDS, HAZARD_AR, HAZARD_EN, h2s_adjustment, h2s_equivalent, rank_zone
 
 STEPS = [  # id = workspace, title, sub-title, reference
-    ("project", "Basis of the study", "أساس الدراسة", "Philosophy, voting, set points, input documents", "الفلسفة والتصويت ونقاط الضبط والمدخلات", "EGPC §7.1, §9.1 · ISA Fig 2-1"),
+    ("project", "Basis of the study", "أساس الدراسة", "Philosophy, voting, set points, input documents", "الفلسفة والتصويت ونقاط الضبط والمستندات", "EGPC §7.1, §9.1 · ISA Fig 2-1"),
     ("plant", "Areas and equipment", "المناطق والمعدات", "Zones, equipment, leak sources", "المناطق والمعدات ومصادر التسريب", "EGPC §8.5-1,3,4 · ISA Fig 2-1,2"),
     ("ranking", "Risk and targets", "الخطورة والأهداف", "Hazard rank, grade, target coverage", "رتبة الخطر والدرجة وهدف التغطية", "EGPC §8.5-2, Annex C · ISA Fig 2-3…6"),
     ("layout", "Detectors and coverage", "الكواشف والتغطية", "Place, optimise, verify", "وزّع وحسّن وتحقق", "EGPC §8.5-5…8 · ISA Fig 2-7,8"),
@@ -51,8 +51,12 @@ def _basis(p: Project, add):
             f"الغاز السام مش داخل في الدراسة، لكن {_few(own)} سام في حد ذاته: مفيش حاجة هتنبّه الناس", "stream")
     have = [k for k, _, _ in R.REQUIRED_INPUTS if i.inputs_available.get(k)]
     n = len(R.REQUIRED_INPUTS)
-    add("ok" if len(have) == n else "warn", f"Input documents: {len(have)} of {n} available (each missing one is an assumption)",
-        f"المدخلات: {len(have)} من {n} متوفرة (كل ناقص يبقى افتراض)", "inputs", score=len(have) / n)
+    short, told = n - len(have), "input document" in " ".join(p.assumptions).lower()
+    if short:
+        add("warn", f"Missing documents: {short}, " + ("covered by an assumption" if told else "no assumption yet"),
+            f"مستندات ناقصة: {short}، " + ("متغطية بافتراض" if told else "من غير افتراض"), "inputs", score=len(have) / n)
+    else:
+        add("ok", f"Input documents: all {n} available", f"المستندات: الـ {n} كلهم متوفرين", "inputs", score=1)
     if ph.point_alarm_pct > 25 or ph.point_action_pct > 60 or ph.opgd_alarm_lelm > 1.25 or ph.opgd_action_lelm > 3:
         add("warn", "A gas set point is above the EGPC limit (25 / 60 %LEL, 1.25 / 3 LEL.m)", "نقطة ضبط غاز أعلى من حد EGPC (25 / 60 %LEL و 1.25 / 3 LEL.m)", "setpoints")
     if ph.flame_range_max > 1 and not ph.flame_range_ref.strip():
@@ -83,8 +87,8 @@ def _receptor(p):
 
 def _model(p: Project, add):
     from . import zone_rules as ZR
-    add("ok" if p.zones else "todo", f"Mapping zones: {len(p.zones)}", f"مناطق الـ Mapping: {len(p.zones)}", "zones")
-    add("ok" if p.equipment else "todo", f"Equipment: {len(p.equipment)}", f"المعدات: {len(p.equipment)}", "equipment")
+    add("ok" if p.zones else "todo", f"Mapping zones: {len(p.zones)}" if p.zones else "Draw the first zone", f"مناطق الـ Mapping: {len(p.zones)}" if p.zones else "ارسم أول منطقة", "zones")
+    add("ok" if p.equipment else "todo", f"Equipment: {len(p.equipment)}" if p.equipment else "Place the first equipment", f"المعدات: {len(p.equipment)}" if p.equipment else "حط أول معدة", "equipment")
     out = [e for e in p.equipment if not p.zone(e.zone_id)]
     if out and p.zones:
         t = _few([e.tag for e in out])
@@ -170,7 +174,7 @@ def _risk(p: Project, add, ranks):
             if r.grade == "A*":
                 qra = (p.isa.get("astar") or "").strip()
                 add("info" if qra else "warn", f"{z.name} / {HAZARD_EN[h]}: A* - more than 90 % and a risk study (QRA)" + (f": {qra}" if qra else ", write its number in the ISA check (step Justification)"),
-                    f"{z.name} / {HAZARD_AR[h]}: ‏A* — أكتر من 90% ودراسة خطورة (QRA)" + (f": {qra}" if qra else "، اكتب رقمها في مراجعة ISA (خطوة المبررات)"), "@just:isa")
+                    f"{z.name} / {HAZARD_AR[h]}: ‏A* — أكتر من 90% ودراسة خطورة (QRA)" + (f": {qra}" if qra else "، اكتب رقمها في مراجعة ISA (خطوة القرارات والافتراضات)"), "@just:isa")
     ask = p.d3d_settings.get("eq_review") or []
     if ask:
         add("warn", f"{len(ask)} shapes of the drawing still wait for yes or no: they may change the grade", f"لسه {len(ask)} شكل في الرسمة مستني أيوه أو لأ: ممكن يغيّر الدرجة", "@plant:review")
@@ -327,11 +331,8 @@ def _eff(p: Project, add, cov=None):
 
 
 def _just(p: Project, add, cov=None):
-    add("ok" if p.assumptions else "todo", f"Assumptions: {len(p.assumptions)}", f"الافتراضات: {len(p.assumptions)}", "assumptions")
-    miss = [k for k, _, _ in R.REQUIRED_INPUTS if not p.info.inputs_available.get(k)]
-    txt = " ".join(p.assumptions).lower()
-    if miss and "input document" not in txt:
-        add("warn", f"{len(miss)} missing input documents are not covered by an assumption", f"{len(miss)} مدخل ناقص مش متغطي بافتراض", "assume_inputs")
+    add("ok" if p.assumptions else "todo", f"Assumptions: {len(p.assumptions)}" if p.assumptions else "Write the first assumption",
+        f"الافتراضات: {len(p.assumptions)}" if p.assumptions else "اكتب أول افتراض", "assumptions")
     blank = [d.topic or "?" for d in p.decisions if not d.why]
     if blank:
         add("todo", f"Decision without a reason: {_few(blank)}", f"قرار من غير سبب: {_few(blank)}", "decisions")
@@ -340,16 +341,23 @@ def _just(p: Project, add, cov=None):
         rows = IC.check(p, cov)
         ask = IC.asks(rows)
         add("warn" if ask else "ok", f"ISA-TR84.00.07 check: {len(ask)} points only you can confirm" if ask else "ISA-TR84.00.07 check: every point is confirmed",
-            f"مراجعة ISA-TR84.00.07: فيه {len(ask)} نقطة محتاجة تأكيدك" if ask else "مراجعة ISA-TR84.00.07: كل النقط متأكدة", "isa", score=1 - len(ask) / max(len(rows), 1))
+            f"مراجعة ISA-TR84.00.07: {_points_ar(len(ask))} محتاجة تأكيدك" if ask else "مراجعة ISA-TR84.00.07: كل النقط متأكدة", "isa", score=1 - len(ask) / max(len(rows), 1))
 
 
 def _report(p: Project, add, cov=None):
     i = p.info
-    for k, en, ar in (("prepared_by", "Prepared by", "اسم المُعد"), ("doc_no", "Document number", "رقم المستند"), ("checked_by", "Checked by", "اسم المراجع")):
-        add("ok" if getattr(i, k) else "warn", en if getattr(i, k) else f"{en}: empty", ar if getattr(i, k) else f"{ar}: فاضي", k, score=1 if getattr(i, k) else 0)
+    cover = (("prepared_by", "prepared by", "المُعد"), ("doc_no", "document number", "رقم المستند"), ("checked_by", "checked by", "المراجع"))
+    empty = [c for c in cover if not getattr(i, c[0])]
+    add("warn" if empty else "ok", "Cover, still empty: " + ", ".join(c[1] for c in empty) if empty else "The cover is filled in",
+        "الغلاف ناقص: " + "، ".join(c[2] for c in empty) if empty else "بيانات الغلاف كاملة", empty[0][0] if empty else "doc_no", score=1 - len(empty) / len(cover))
     parts = deliverables(p, cov)
     done, gap = sum(1 for d in parts if d["ok"]), next((d for d in parts if not d["ok"]), None)
-    add("ok" if done == len(R.DELIVERABLES) else "todo", f"Report parts ready: {done} of {len(R.DELIVERABLES)}", f"أجزاء التقرير الجاهزة: {done} من {len(R.DELIVERABLES)}", f"@{gap['ws']}" if gap else "write", score=done / len(R.DELIVERABLES))
+    add("ok" if done == len(R.DELIVERABLES) else "todo", f"Missing in the report: {gap['en']}" if gap else f"Report parts: all {done} ready",
+        f"ناقص في التقرير: {gap['ar']}" if gap else f"أجزاء التقرير: الـ {done} كلهم جاهزين", f"@{gap['ws']}" if gap else "write", score=done / len(R.DELIVERABLES))
+
+
+def _points_ar(n: int) -> str:
+    return "نقطة" if n == 1 else "نقطتين" if n == 2 else f"{n} نقط" if n < 11 else f"{n} نقطة"
 
 
 def _few(tags, n=4):
