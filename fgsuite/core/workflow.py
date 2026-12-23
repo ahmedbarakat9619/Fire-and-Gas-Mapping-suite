@@ -366,7 +366,7 @@ def deliverables(p: Project, cov: dict | None = None) -> list[dict]:
         from .coverage import zone_detectors_for
         for h, r in rank_zone(p, q).items():
             c = (cov or {}).get(f"{q.id}|{h}")
-            if r.grade != "N/A" and (not zone_detectors_for(p, q, h) or c and c.get("verdict") == "FAIL"):
+            if r.grade != "N/A" and (not zone_detectors_for(p, q, h) or c and c.get("verdict") in ("FAIL", "-")):
                 maps = False
     ok = {"philosophy": True, "areas": z, "method": True, "targets": z and bool(p.equipment), "maps": maps, "zones": z, "layout": d, "table": d,
           "assumptions": bool(p.assumptions), "software": True, "references": True}

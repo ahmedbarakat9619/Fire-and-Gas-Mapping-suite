@@ -354,6 +354,9 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     n = len(pts)
     if n == 0:
         return [], []
+    from .ranking import rank_zone
+    if (rk := rank_zone(project, zone)[hazard]).strict and abs(target - rk.target) < 1e-9:
+        target += 1e-4                             # grade A* asks for more than its target
     solids = project_solids(project)
     extra = np.array([(s.x, s.y, s.z + (.5 if hazard == "fire" else 0)) for s in project.zone_leak_sources(zone.id)], float).reshape(-1, 3) \
         if leaks and hazard != "toxic" else np.zeros((0, 3))

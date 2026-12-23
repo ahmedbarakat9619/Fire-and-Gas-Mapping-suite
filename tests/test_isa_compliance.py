@@ -213,6 +213,7 @@ def test_b4_the_page_cannot_lose_the_layout_an_answer_belongs_to(tmp_path):
 def test_b4_gas_and_toxic_scenarios_of_one_zone_are_kept_apart():
     p, z = plant(hazards="all", gas_method="scenario", action_mode="alarm_only")
     p.equipment[0].h2s_ppm = 5000
+    p.detectors = [Detector(tag="GD-1", kind="point_gas", zone_id=z.id, x=10, y=10, z=3)]
     p.scenarios = [Scenario(zone_id=z.id, detected_1oon=True), Scenario(zone_id=z.id, hazard="toxic")]
     IC.confirm_scenarios(p, z.id)
     assert IC.scenario_result(p, z, "gas")[0] == 1 and IC.scenario_result(p, z, "toxic")[0] == 0
@@ -404,3 +405,73 @@ def test_coverage_is_one_number_for_the_two_kinds_of_voting():
     p.detectors = [Detector(tag=f"GD-{i}", kind="point_gas", zone_id=z.id, x=x, y=10, z=3) for i, x in enumerate((8, 12))]
     r = C.compute(p, z, "gas")
     assert r.f0 + r.f1 + r.f2 == pytest.approx(1) and r.cov_2oon <= r.cov_1oon and np.isfinite(r.cov_1oon)
+
+
+def _answered(n, **ph):
+    p, z = plant("A", gas_method="scenario", **ph)
+    p.detectors = [Detector(tag=f"GD-{i}", kind="point_gas", zone_id=z.id, x=5 + 5 * i, y=10, z=3) for i in range(n)]
+    p.scenarios = [Scenario(zone_id=z.id, detected_1oon=True, detected_2oon=True)]
+    IC.confirm_scenarios(p, z.id)
+    return p, z
+
+
+def test_b4_answers_do_not_make_detectors_that_are_not_there():
+    assert [IC.scenario_result(*_answered(n), "gas") for n in (0, 1, 2)] == [(0, 0), (1, 0), (1, 1)]
+
+
+@pytest.mark.parametrize("change", [
+    lambda p: setattr(p.philosophy, "point_action_pct", 80), lambda p: setattr(p.detectors[0], "alarm_high", 90), lambda p: setattr(p.philosophy, "coverage_basis", "alarm"),
+    lambda p: setattr(p.equipment[0], "pressure_psig", 99), lambda p: setattr(p.detectors[0], "x", 1)])
+def test_b4_an_answer_ends_with_what_it_rests_on(change):
+    p, z = _answered(2, coverage_basis="action")
+    assert IC.scenario_state(p, z, "gas") == "ok"
+    change(p)
+    assert IC.scenario_state(p, z, "gas") == "old"
+
+
+def test_b4_undo_does_not_make_an_old_answer_new():
+    import copy
+    p, z = _answered(2)
+    seen, moved = {}, copy.deepcopy(p)
+    moved.detectors[0].x = 1
+    IC.stamp_scenarios(p, moved, seen)
+    no = copy.deepcopy(moved)
+    no.scenarios[0].detected_2oon = False
+    IC.stamp_scenarios(moved, no, seen)
+    assert IC.scenario_state(no, z, "gas") == "ok", "a new answer belongs to the layout of now"
+    back = copy.deepcopy(moved)
+    back.scenarios[0].sig = ""
+    IC.stamp_scenarios(no, back, seen, undone=True)
+    assert IC.scenario_state(back, z, "gas") == "old"
+    gone = copy.deepcopy(moved)
+    gone.scenarios = []
+    IC.stamp_scenarios(moved, gone, seen)
+    IC.stamp_scenarios(gone, back, seen, undone=True)
+    assert IC.scenario_state(back, z, "gas") == "old"
+
+
+def test_two_zones_with_one_name_are_both_in_the_isa_table():
+    from fgsuite.core.report_content import isa_rows, summary_rows
+    p, z = plant("C")
+    p.zones.append(type(z)(**{**vars(z), "id": "other"}))
+    assert not any("not calculated" in r[3] for r in isa_rows(p, summary_rows(p)))
+
+
+def test_the_report_names_the_source_of_its_figures(tmp_path):
+    import docx
+    from fgsuite.core.report import build_report
+    p, z = _answered(2)
+    said = lambda: "\n".join(q.text for q in docx.Document(build_report(p, str(tmp_path / "r.docx"), False)).paragraphs)  # noqa: E731
+    t = said()
+    assert "scenarios that were modelled" in t and "preliminary calculation" not in t.split("Recommendations")[0]
+    p.detectors[0].x = 1
+    t = said()
+    assert "no valid coverage figure yet for: Z1" in t and "not sufficient yet" not in t
+
+
+def test_the_decision_table_shows_the_method_that_is_used():
+    from fgsuite.core.design_basis import recommend_method, used_method
+    p, _z = plant(gas_method="scenario")
+    d = used_method(p)
+    assert recommend_method(p).choice == "volumetric", "the advice itself does not change"
+    assert d.choice == "scenario" and "Chosen by the engineer" in d.why_en

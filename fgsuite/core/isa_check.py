@@ -91,7 +91,7 @@ def _cold(s):
     hand = [e.tag for e in s.p.equipment if e.tag in c and e.phase not in ("auto", "gas")]
     if hand:
         return "fail", f"set to liquid by hand, but it boils at {a:g} °C ambient: {_names(hand)}", f"متحددة سايل باليد، لكنها بتغلي عند {a:g} °م: {_names(hand)}", "@plant:equipment"
-    return ("ok", f"ranked as gas at {a:g} °C ambient: {_names(c)}", f"محسوبة غاز عند {a:g} °م: {_names(c)}", "@plant:equipment") if c else ("na", "no cold liquid", "مفيش سايل مبرّد", "")
+    return ("ok", f"ranked as gas at {a:g} °C ambient: {_names(c)}", f"محسوبة غاز عند {a:g} °م: {_names(c)}", "@plant:equipment") if c else ("na", "no liquid is kept below its boiling point", "مفيش سايل محفوظ تحت نقطة غليانه", "")
 
 
 @item("astar", "Annex A.8, Fig. A.10-A.12", "Grade A* asks for more than 90 %, for a further risk study (QRA) and for a stated availability and mitigation.",
@@ -321,20 +321,40 @@ def _review(s):
     return ("na", "", "", "") if not s.p.detectors else ("later" if s.p.info.phase == "feed" else "open", "no interval stated", "الفترة مش مكتوبة", "")
 
 
+def scenario_hazard(p: Project, z, q) -> str:
+    """The hazard a scenario is about: as said, else the one the zone is graded for, flammable gas first."""
+    if q.hazard:
+        return q.hazard
+    if not z.covers("gas"):
+        return "toxic"
+    if not z.covers("toxic"):
+        return "gas"
+    r = rank_zone(p, z)
+    return "toxic" if r["gas"].grade == "N/A" != r["toxic"].grade else "gas"
+
+
 def scenarios_of(p: Project, z, hazard: str) -> list:
-    main = "gas" if z.covers("gas") else "toxic"
-    return [q for q in p.scenarios if q.zone_id == z.id and (q.hazard or main) == hazard]
+    return [q for q in p.scenarios if q.zone_id == z.id and scenario_hazard(p, z, q) == hazard]
+
+
+def scenario_stamp(p: Project, z, hazard: str) -> str:
+    """What an answer "the detectors see this leak" depends on: the layout, the set points and the conditions of the source."""
+    import hashlib
+    from .coverage import set_point, zone_detectors_for
+    from .integrity import fingerprint
+    sp = sorted([d.kind, *(round(float(v), 4) + 0.0 for v in (d.x, d.y, d.z, set_point(p, d)[0]))] for d in zone_detectors_for(p, z, hazard))
+    src = sorted([str(e.fluid), *(round(float(v or 0), 2) + 0.0 for v in (e.pressure_psig, e.temp_c, e.h2s_ppm))] for e in p.zone_equipment(z.id))
+    return hashlib.sha1(repr((fingerprint(p, z, hazard), p.philosophy.basis(), sp, src)).encode()).hexdigest()[:16]
 
 
 def scenario_state(p: Project, z, hazard: str) -> str:
     """How far the scenarios can judge a hazard of a zone: "" (the study does not use them) | none | old | ok."""
-    from .integrity import fingerprint
     if p.philosophy.gas_method != "scenario" or hazard == "fire":
         return ""
     v = scenarios_of(p, z, hazard)
     if not v or sum(q.frequency * q.weight for q in v) <= 0:
         return "none"
-    now = fingerprint(p, z, hazard)
+    now = scenario_stamp(p, z, hazard)
     return "old" if any(q.sig != now for q in v) else "ok"         # without a stamp nobody said which layout was looked at
 
 
@@ -344,35 +364,38 @@ def scenarios_stale(p: Project, z) -> bool:
 
 
 def scenario_result(p: Project, z, hazard: str) -> tuple | None:
-    """(>= 1 detector, >= 2 detectors) of the scenarios of a zone, when the study is judged on them; None: nothing valid."""
+    """(>= 1 detector, >= 2 detectors) of the scenarios of a zone, when the study is judged on them; None: nothing valid. No answer
+    makes more detectors than there are."""
     if scenario_state(p, z, hazard) != "ok":
         return None
-    from .coverage import scenario_coverage
-    v = scenarios_of(p, z, hazard)
-    return scenario_coverage(v, "1ooN"), scenario_coverage(v, "2ooN")
+    from .coverage import scenario_coverage, zone_detectors_for
+    v, n = scenarios_of(p, z, hazard), len(zone_detectors_for(p, z, hazard))
+    return scenario_coverage(v, "1ooN") if n else 0.0, scenario_coverage(v, "2ooN") if n > 1 else 0.0
 
 
 def confirm_scenarios(p: Project, zone_id: str) -> None:
     """The engineer looked at the answers of a zone again and they hold for the layout as it is now."""
-    from .integrity import fingerprint
     z = p.zone(zone_id)
     for q in p.scenarios if z else []:
         if q.zone_id == zone_id:
-            q.sig = fingerprint(p, z, q.hazard or ("gas" if z.covers("gas") else "toxic"))
+            q.sig = scenario_stamp(p, z, scenario_hazard(p, z, q))
 
 
-def stamp_scenarios(old: Project, new: Project) -> None:
+def stamp_scenarios(old: Project, new: Project, seen: dict | None = None, undone: bool = False) -> None:
     """Remembers the layout an answer about a scenario was given for, at the moment the answer changes. The page does not hold the
-    stamps: those of ``old`` stay."""
-    from .integrity import fingerprint
+    stamps: those of ``old`` stay. ``seen`` keeps the stamps of earlier answers: one that comes back by undo is not a new answer."""
+    seen = {} if seen is None else seen
+    key = lambda q: (q.id, q.detected_1oon, q.detected_2oon, q.zone_id, q.hazard)  # noqa: E731
     was = {q.id: q for q in old.scenarios}
+    seen.update((key(q), q.sig) for q in old.scenarios)
     for q in new.scenarios:
         w, z = was.get(q.id), new.zone(q.zone_id)
-        same = w is not None and (w.detected_1oon, w.detected_2oon, w.zone_id, w.hazard) == (q.detected_1oon, q.detected_2oon, q.zone_id, q.hazard)
-        if same:
+        if w is not None and key(w) == key(q):
             q.sig = w.sig
+        elif undone:
+            q.sig = seen.get(key(q), "")
         elif z is not None and (w is not None or not q.sig):
-            q.sig = fingerprint(new, z, q.hazard or ("gas" if z.covers("gas") else "toxic"))
+            q.sig = scenario_stamp(new, z, scenario_hazard(new, z, q))
 
 
 def check(p: Project, cov: dict | None = None) -> list[dict]:
@@ -385,6 +408,8 @@ def check(p: Project, cov: dict | None = None) -> list[dict]:
             st = "open"
         elif ans and st in ("open", "later", "part"):
             st = "part" if i["key"] == "perimeter" else "ok"
+            if note.startswith("no "):             # "no interval stated" is not true beside the answer that states it
+                note = note_ar = ""
         out.append({"key": i["key"], "clause": i["clause"], "en": i["en"], "ar": i["ar"], "state": st, "note": note, "note_ar": note_ar, "at": at,
                     "ask": i["ask"][0], "ask_ar": i["ask"][1], "answer": ans})
     return out

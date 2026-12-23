@@ -50,6 +50,7 @@ class Study:
         self.lock = threading.RLock()
         self.pending_scan = None
         self.progress = {}
+        self.answers = {}         # stamps of earlier scenario answers, for undo
         self.cov_cache = {}
         self.lives = {}          # zone|hazard -> core.live.Live, what each detector sees is kept between two drags
         self.live_lock = threading.Lock()
@@ -76,6 +77,7 @@ class Study:
         infer(p)
         self.p, self.path, self.dirty = p, path, dirty
         self.cov_cache = {}
+        self.answers = {}
         self.pending_scan = None
 
     # ------------------------------------------------------------------ derived data
@@ -1134,7 +1136,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             return st.progress
         if path == "/study/project":  # whole project from the page
             was, st.p = st.p, Project.from_dict(d["project"])
-            stamp_scenarios(was, st.p)
+            stamp_scenarios(was, st.p, st.answers, bool(d.get("undone")))
             R.use_own(st.p.library)
             from ..core import streams as ST
             ch = ST.update(st.p)                   # what follows from the fluids and the pipes: the page takes it over

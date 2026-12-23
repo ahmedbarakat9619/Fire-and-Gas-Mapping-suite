@@ -16,7 +16,9 @@ from ..core import detect3d as D3
 from ..core import refdata as R
 from ..core.coverage import achieved, compute, scenario_coverage
 from ..core.design_basis import all_decisions
-from ..core.effectiveness import evaluate
+from ..core.effectiveness import case_coverage, evaluate
+from ..core.integrity import results_for, stale
+from ..core.isa_check import scenario_result, scenario_state
 from ..core.model import Detect3DResult, EffectivenessCase, Scenario, UserDecision
 from ..core.ranking import HAZARD_AR, HAZARDS, rank_zone
 from ..core.report import build_report, export_register_xlsx, verdict
@@ -527,13 +529,14 @@ class Detect3DPage(Page):
                     one, two = x.one_oo_n(), x.cov_2plus
                     val = two if vot.startswith("2") else one
                     src = f"Detect3D {x.d3d_version}".strip() + (f" — {x.d3d_zone}" if x.d3d_zone else f" ({x.method})")
-                    rows.append((z.name, HAZARD_AR[hz], src, one, two, vot, r.target,
-                                 r.min_acceptable, verdict(val, r.target, r.min_acceptable, r.strict)))
+                    old = stale(p, x)
+                    rows.append((z.name, HAZARD_AR[hz], src + (" - قديمة: التوزيع اتغير بعدها" if old else ""), one, two, vot, r.target,
+                                 r.min_acceptable, "-" if old else verdict(val, r.target, r.min_acceptable, r.strict)))
                 if with_builtin:
                     c = compute(p, z, hz)
                     val = achieved(p, c)
                     rows.append((z.name, HAZARD_AR[hz], "المحرك الداخلي (مبدئي)", c.cov_1oon, c.cov_2oon, vot,
-                                 r.target, r.min_acceptable, verdict(val, r.target, r.min_acceptable, r.strict)))
+                                 r.target, r.min_acceptable, "-" if scenario_state(p, z, hz) else verdict(val, r.target, r.min_acceptable, r.strict)))
         t = self.ct
         t.setRowCount(len(rows))
         fails = 0
@@ -553,6 +556,8 @@ class Detect3DPage(Page):
             self.advice.setText(f"✘ {fails} حالة غير مطابقة: عدّل التوزيع (إضافة/إعادة توجيه/نقل كواشف) في الخطوة 7 "
                                 "أو في Detect3D ثم أعد التحليل — ISA Figure 2: الخطوات 7-10 تكرارية. "
                                 "للمنشآت القائمة: الترتيب تعديل الزاوية ← تحريك بسيط ← إضافة (EGPC §7.2).")
+        elif any(q[8] == "-" for q in rows):
+            self.advice.setText("مفيش حكم لسه لبعض الحالات: النتيجة قديمة، أو الدراسة بتتحكم بالسيناريوهات.")
         else:
             self.advice.setText("✔ كل المناطق المحللة تحقق الأهداف.")
 
@@ -638,12 +643,8 @@ class EffectivenessPage(Page):
         z = p.zone(c.zone_id)
         if not z or not c.use_mapping_coverage:
             return None, "يدوي"
-        ph = p.philosophy
-        d3 = [x for x in p.d3d_results if x.zone_id == z.id and x.hazard == c.hazard]
-        if d3:
-            two = ph.two_oo_n()
-            return (d3[-1].cov_2plus if two else d3[-1].one_oo_n()), "Detect3D"
-        return achieved(p, compute(p, z, c.hazard)), "المحرك الداخلي"
+        src = "السيناريوهات" if scenario_result(p, z, c.hazard) else "Detect3D" if results_for(p, z.id, c.hazard) else "السيناريوهات" if scenario_state(p, z, c.hazard) else "المحرك الداخلي"
+        return case_coverage(p, c), src
 
     def _calc(self):
         c = self.et.current_obj() or (self.project.effectiveness[0] if self.project.effectiveness else None)
@@ -659,6 +660,9 @@ class EffectivenessPage(Page):
         self.ke.set("؟" if er.meets is None else f"{er.effectiveness:.1%}")
         self.kr.set(f"{'؟' if er.meets is None else format(er.rrf, '.1f')} / {er.required_rrf:.1f}")
         self.kv.set({"PASS": "مطابق ✔", "FAIL": "غير مطابق ✘"}.get(er.result, "مفيش حكم: " + (er.todo[0][1] if er.todo else "")), {"PASS": "#2e933c", "FAIL": "#d7263d"}.get(er.result, "#b7791f"))
+        if er.meets is None:
+            self.tree.setHtml(f"<p dir='rtl'>{er.todo[0][1] if er.todo else ''}</p>")
+            return
         rows = "".join(f"<tr><td>{b[0]}</td><td>{b[1]:.4f}</td><td>{b[1] * er.unmitigated:.2e}</td>"
                        f"<td style='color:{'#2e933c' if b[2] == 'Mitigated' else '#d7263d'}'>{b[2]}</td></tr>"
                        for b in er.branches)
@@ -668,7 +672,7 @@ class EffectivenessPage(Page):
             f"<p>PFDavg = sensor {er.pfd_sensor:.2e} + logic {er.pfd_logic:.2e} + final {er.pfd_final:.2e} = "
             f"<b>{er.pfd_total:.2e}</b></p>"
             f"<p>E = {er.coverage:.3f} × {er.availability:.4f} × {er.mitigation:.2f} = <b>{er.effectiveness:.4f}</b>; "
-            f"mitigated frequency = {c.unmitigated_freq:.2e} × (1 − E) = <b>{er.mitigated_freq:.2e}</b> /yr "
+            f"mitigated frequency = {er.unmitigated:.2e} × (1 − E) = <b>{er.mitigated_freq:.2e}</b> /yr "
             f"(tolerable {c.tolerable_freq:.2e})</p>"
             f"<table border='1' cellpadding='4' style='border-collapse:collapse'><tr><th>Branch</th><th>Probability</th>"
             f"<th>Frequency /yr</th><th>Outcome</th></tr>{rows}</table><ul>{notes}</ul></div>")

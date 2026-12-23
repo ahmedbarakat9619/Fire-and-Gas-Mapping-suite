@@ -91,6 +91,15 @@ def recommend_method(project: Project) -> Decision:
     return Decision("Gas mapping method", choice, en, ar, "EGPC §8.2 / ISA Annex B & E")
 
 
+def used_method(project: Project) -> Decision:
+    """What the engineer chose is what the study does; the advice of the program stays beside it."""
+    d, use = recommend_method(project), project.philosophy.gas_method
+    if use == d.choice:
+        return d
+    return Decision(d.topic, use, f"Chosen by the engineer. The program would suggest the {d.choice} method: {d.why_en}",
+                    f"اختيار المهندس. البرنامج كان هيقترح طريقة {d.choice}: {d.why_ar}", d.ref)
+
+
 def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     zr = rank_zone(project, zone)
     b = zone_basis(project, zone)
@@ -99,16 +108,18 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     fg = zr["fire"].grade
     if fg != "N/A":
         src = "user override" if zone.fire_rho_kw is not None else R.FIRE_RHO_JUSTIFICATION.get(fg, "")
-        cut = b.fire_range_free > b.fire_range_factor + 1e-9
+        opt = min(max(zone.optical, .05), 1.0)
+        cut = b.fire_range_free * opt > b.fire_range_factor + 1e-9
         ref = project.philosophy.flame_range_ref.strip()
         out.append(Decision(
             "Design-basis fire", f"{b.fire_rho_kw:g} kW RHO",
             f"Fire grade {fg}: {src} Detector ranges are scaled from the vendor 1 ft² n-heptane baseline "
             f"({R.BASELINE_FIRE_KW:g} kW) by sqrt(RHO/50) = x{b.fire_range_free:.2f} (calculated from the baseline as EGPC §8.3.1 asks; the square root is the inverse-square law)."
-            + (f" The range is limited to x{b.fire_range_factor:g} of the range the manufacturer has tested" + (f" ({ref})" if ref else "") + ": a longer one is calculated, not tested." if cut else ""),
+            + (f" The range is limited to x{b.fire_range_factor / opt:g} of the range the manufacturer has tested" + (f" ({ref})" if ref else "") + ": a longer one is calculated, not tested." if cut else "")
+            + (f" It is then taken x{opt:g} for the loss in fog, dust or sun at this place, so x{b.fire_range_factor:.2f} counts." if opt < 1 else ""),
             f"درجة الحريق {fg}: حجم الحريق التصميمي {b.fire_rho_kw:g} kW (ISA Table 5). مدى الكاشف يُحسب من مدى "
             f"المصنّع لحريق n-Heptane مساحة 1 قدم² (≈{R.BASELINE_FIRE_KW:g} kW) مضروباً في √(RHO/50) = {b.fire_range_free:.2f} "
-            "طبقاً لقانون التربيع العكسي للإشعاع (EGPC §8.3.1)." + (f" والمدى متحدد عند ×{b.fire_range_factor:g} من المدى اللي المصنّع اختبره." if cut else ""),
+            "طبقاً لقانون التربيع العكسي للإشعاع (EGPC §8.3.1)." + (f" والمدى متحدد عند ×{b.fire_range_factor / opt:g} من المدى اللي المصنّع اختبره." if cut else "") + (f" وبعدها مضروب في ×{opt:g} عشان الضباب أو التراب أو الشمس." if opt < 1 else ""),
             "ISA Table 5; EGPC §8.3.1", zn))
     gg = zr["gas"].grade
     if gg != "N/A":
@@ -340,7 +351,7 @@ def philosophy_decisions(project: Project) -> list[Decision]:
                             "is practically and economically difficult; >= 80 % is acceptable for A* and A grades.",
                             "ملاحظة EGPC §8.5: رغم أن الحسابات قد تتطلب 90%، فإن تحقيق ذلك صعب عملياً واقتصادياً؛ لذلك "
                             "يُقبل 80% كحد أدنى لدرجات A* و A.", "EGPC §8.5"))
-    out.append(recommend_method(project))
+    out.append(used_method(project))
     ign = project.d3d_settings.get("ignition_for_gas", True)
     out.append(Decision("Ignition adjustment for flammable gas rank", "Applied" if ign else "Not applied",
                         "EGPC Annex C Step 7 text omits the ignition adjustment for flammable gas, whereas EGPC "

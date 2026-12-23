@@ -36,6 +36,14 @@ const { chromium } = require('playwright');
   await p.click(`[data-act=shold][data-z="${z}"]`); await p.waitForFunction(z => Object.values(WSX.eff.sc[z] || {}).every(x => x.state === 'ok'), z); ok('they still hold: confirmed', true);
   await shot('scen'); await ev(() => { mark(); P.detectors.push({ ...P.detectors.find(d => d.kind !== 'flame') || { kind: 'toxic', model: '', pan_deg: 0, tilt_deg: 0 }, id: uid(), tag: 'XX-9', zone_id: P.scenarios[0].zone_id, kind: 'toxic', x: P.zones.find(q => q.id === P.scenarios[0].zone_id).x0 + 1, y: P.zones.find(q => q.id === P.scenarios[0].zone_id).y0 + 1, z: 1.5 }); commit({ render: false }); WSX.eff.calc() }); await wait(1500);
   ok('a new detector puts them out of date', (await sc()).includes('old'), await sc());
+  // typing while a slow calculation repaints the page: every digit stays where it was typed
+  await p.route('**/study/effectiveness', async r => { await wait(500); await r.continue() }); await p.route('**/study/project', async r => { sent++; await wait(300); await r.continue() });
+  let sent = 0; await ev(() => { if (!P.effectiveness.length) WSX.eff.add(); document.querySelectorAll('#ef_w details').forEach(d => d.open = true) }); const T = '#ef_w [data-f=t_allowed]', C = '#ef_w [data-f=consequence]', undo0 = await ev(() => UNDO.length);
+  for (const v of ['1234', '567']) { await ev(() => WSX.eff.calc()); await p.click(T); await p.keyboard.press('Control+a'); await wait(900); for (const c of v) { await p.keyboard.type(c); await wait(260) } await p.keyboard.press('Tab'); await wait(200); ok('typed ' + v, await ev(() => P.effectiveness.find(c => c.id === WSX.eff.id).t_allowed) === +v, await ev(() => P.effectiveness.find(c => c.id === WSX.eff.id).t_allowed)) }
+  sent = 0; await ev(() => WSX.eff.calc()); await p.click(C); await p.keyboard.press('Control+a'); await p.keyboard.type('Injury from a jet fire at the export pump', { delay: 60 }); await p.keyboard.press('Tab'); await wait(1500);
+  ok('text is whole', await ev(() => P.effectiveness.find(c => c.id === WSX.eff.id).consequence) === 'Injury from a jet fire at the export pump'); ok('few requests', sent < 5, sent); ok('one undo step for each field', await ev(() => UNDO.length) - undo0 === 3, [undo0, await ev(() => UNDO.length)]);
+  await wait(2000); await p.unroute('**/study/effectiveness'); await p.unroute('**/study/project');
+  ok('scenario tiles do not say Detect3D', await ev(() => { const q = graded().find(q => q.g && q.g.source === 'Scenarios'); return !!q && !covTile(q).includes('Detect3D') }));
   // auto study: Cancel can be seen, and brings everything back
   await p.route('**/api/state', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"open":true,"items":[],"info":{}}' }));
   await p.route('**/study/auto_cad', async r => { await wait(1500); await r.fulfill({ status: 200, contentType: 'application/json', body: '{"cancelled":true}' }) });

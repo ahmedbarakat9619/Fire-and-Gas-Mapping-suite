@@ -61,7 +61,7 @@ def well_bay_demo() -> Project:
         zone_id=cp.id, hazard="toxic", function_type="mitigative", unmitigated_freq=4e-4, tolerable_freq=3e-5,
         coverage=0.964, use_mapping_coverage=False, coverage_ref="ISA D.3 after three detectors are added, as printed there; the frequencies of its table add up to 95.1 %", sensor_ldu=2.0e-6, logic_pfd=4.4e-4, final_ldu=1e-7,
         mitigation_eff=0.97, mitigation_basis="Evacuation - quarterly drills, 97 % observed success (ISA D.3)",
-        mitigation_cat="3", mitigation_ref="drill records", availability_ref="calculated here from the failure rates of ISA D.3", consequence="Injury by inhalation of H2S in the compressor area",
+        mitigation_cat="3", mitigation_ref="drill records", availability_ref="calculated here from typical failure rates; ISA D.3 gives only the total", consequence="Injury by inhalation of H2S in the compressor area",
         freq_basis="ISA D.3", t_detect=10, t_logic=2, t_final=5, t_action=60, t_allowed=120, shared_with="none"))
     p.assumptions.append("Well bay wellheads idealised as 1 x 1 x 2.5 m blocks (ISA Annex D.1 simplification).")
     p.d3d_settings["sensor_arch"] = "1oo1"  # as in the worked example of ISA-TR84.00.07

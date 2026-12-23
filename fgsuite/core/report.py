@@ -225,23 +225,29 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     H1("Summary, Conclusions and Recommendations")
     n_det = {k: sum(1 for d in project.detectors if d.kind == k) for k in R.DETECTOR_KINDS}
     met = sum(1 for q in rows_ if q[7] in ("PASS", "MARGINAL"))
-    doc.add_paragraph(f"The study covers {len(project.zones)} mapping zones and {len(project.equipment)} equipment items of {info.facility or info.name}. "
-                      + (f"{len(rows_)} zone hazards are graded; {met} of them reach the target or the accepted minimum with "
+    doc.add_paragraph(f"The study covers {len(project.zones)} mapping zone{'s' if len(project.zones) != 1 else ''} and {len(project.equipment)} equipment item{'s' if len(project.equipment) != 1 else ''} of {info.facility or info.name}. "
+                      + (f"{len(rows_)} zone hazard{'s are' if len(rows_) != 1 else ' is'} graded; {met} of {len(rows_)} reach{'es' if met == 1 else ''} the target or the accepted minimum with "
                          + (", ".join(f"{v} {R.DETECTOR_KINDS[k].lower()}{'s' if v > 1 else ''}" for k, v in n_det.items() if v) or "no detectors") + "."
                          if rows_ else "Every hazard is tolerable without a fire and gas system (EGPC Table 1), so no detection is required."))
     if rows_:
         _table(doc, ["Zone", "Hazard", "Grade", "Target", f"Coverage {ph.target_voting()}", "Source", "Result"],
                [(z, HAZARD_EN[h], g, _pct(t), _pct(v), src, res) for z, h, g, t, src, v, _m, res in rows_], font=8)
     doc.add_paragraph("Conclusions").runs[0].bold = True
-    bad = [q for q in rows_ if q[7] not in ("PASS", "MARGINAL")]
-    doc.add_paragraph("All graded hazards reach their coverage target or the minimum accepted by EGPC §8.5." if rows_ and not bad else
+    bad, unknown = [q for q in rows_ if q[7] == "FAIL"], [q for q in rows_ if q[7] not in ("PASS", "MARGINAL", "FAIL")]
+    doc.add_paragraph("All graded hazards reach their coverage target or the minimum accepted by EGPC §8.5." if rows_ and not bad and not unknown else
                       "The coverage is not sufficient yet for: " + ", ".join(f"{q[0]} ({HAZARD_EN[q[1]].lower()}, {_pct(q[5])} of {_pct(q[3])})" for q in bad) + "." if bad
-                      else "No fire and gas detection is required for the risk defined in this study.", style="List Bullet")
+                      else "The coverage is not known for every graded hazard yet." if unknown else "No fire and gas detection is required for the risk defined in this study.", style="List Bullet")
+    if unknown:
+        doc.add_paragraph("There is no valid coverage figure yet for: " + ", ".join(f"{q[0]} ({HAZARD_EN[q[1]].lower()})" for q in unknown) + ".", style="List Bullet")
+    srcs = sum(1 for q in rows_ if q[4] == "Scenarios (entered)")
     src3 = sum(1 for q in rows_ if q[4] == "Detect3D")
     if rows_:
-        doc.add_paragraph(("All coverage figures come from Detect3D." if src3 == len(rows_) else
-                           f"{src3} of {len(rows_)} coverage figures come from Detect3D; the rest are the preliminary calculation of this suite.")
-                          if src3 else "All coverage figures are the preliminary calculation of this suite; no Detect3D result has been entered.", style="List Bullet")
+        own = sum(1 for q in rows_ if q[4].startswith("Suite"))
+        said = [t for n, t in ((src3, "Detect3D"), (srcs, "the scenarios that were modelled and answered by the engineer"), (own, "the preliminary calculation of this suite")) if n]
+        if said:
+            doc.add_paragraph((f"All coverage figures come from {said[0]}" if len(said) == 1 and not unknown else "The coverage figures come from: "
+                               + "; ".join(f"{t} ({n})" for n, t in ((src3, "Detect3D"), (srcs, "the scenarios that were modelled and answered by the engineer"), (own, "the preliminary calculation of this suite")) if n))
+                              + ("" if project.d3d_results else "; no Detect3D result has been entered") + ".", style="List Bullet")
     if any(r_.grade == "A*" for q in ranks.values() for r_ in q.values()):
         doc.add_paragraph("At least one hazard is grade A*: detection alone may not be sufficient, a quantitative risk assessment or additional prevention "
                           "should be considered (EGPC Table 1, Annex C).", style="List Bullet")

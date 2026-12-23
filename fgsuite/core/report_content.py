@@ -80,22 +80,30 @@ def summary_rows(project) -> list:
     return out
 
 
+def _keys(project, rows) -> list:
+    """"zone id|hazard" of every row of ``summary_rows``: two zones may have the same name."""
+    v = [f"{z.id}|{h}" for z in project.zones for h, r in rank_zone(project, z).items() if r.grade != "N/A"]
+    if len(v) == len(rows):
+        return v
+    ids = {z.name: z.id for z in project.zones}
+    return [f"{ids[q[0]]}|{q[1]}" for q in rows]
+
+
 def open_points(project, rows, d3d_stale: bool = False) -> list[dict]:
     """The points of the workflow guide that keep the study preliminary; ``rows`` from ``summary_rows``."""
     from .coverage import zone_detectors_for
     from .workflow import guide
-    ids, cov = {z.name: z for z in project.zones}, {}
-    for name, hz, _g, target, _s, val, _m, res in rows:
-        if zone_detectors_for(project, ids[name], hz):
-            cov[f"{ids[name].id}|{hz}"] = {"achieved": val, "target": target, "verdict": res}
+    cov = {}
+    for k, (_n, hz, _g, target, _s, val, _m, res) in zip(_keys(project, rows), rows):
+        if zone_detectors_for(project, project.zone(k.split("|")[0]), hz):
+            cov[k] = {"achieved": val, "target": target, "verdict": res}
     return guide(project, cov, d3d_stale)["open"]
 
 
 def isa_rows(project, rows) -> list:
     """The ISA check as rows of a table; ``rows`` from ``summary_rows``."""
     from .isa_check import STATE, check
-    ids = {z.name: z.id for z in project.zones}
-    cov = {f"{ids[n]}|{h}": {"achieved": v, "target": t, "verdict": res} for n, h, _g, t, _s, v, _m, res in rows if v is not None}
+    cov = {k: {"achieved": v, "target": t, "verdict": res} for k, (_n, _h, _g, t, _s, v, _m, res) in zip(_keys(project, rows), rows) if v is not None}
     return [(r["clause"], r["en"], STATE[r["state"]][0], "; ".join(x for x in (f"Reference: {r['answer']}" if r["answer"] else "", r["note"]) if x) or "-") for r in check(project, cov)]
 
 
@@ -140,9 +148,12 @@ def recommendations(project, rows) -> list[str]:
         out.append("After installation, check the kind, position, height and aim of every detector on site and calculate the coverage again with what was built (ISA §5.3)." + (f" Record: {done}." if done else ""))
         out.append("Repeat the mapping when equipment, enclosures, process conditions or occupancy change (management of change), and review it at a fixed interval (ISA §5.4, §5.5)"
                    + (f": {per}." if per else "; the interval is not stated yet."))
-    if any(r[4] != "Detect3D" for r in rows):
+    sc = [r for r in rows if r[4].startswith("Scenarios")]
+    if sc:
+        out.append(f"The verdict of {', '.join(dict.fromkeys(f'{r[0]} ({HAZARD_EN[r[1]].lower()})' for r in sc))} rests on the scenarios: keep the dispersion study with this document, and answer the scenarios again after any change of the detectors, set points or process conditions.")
+    if any(r[4].startswith("Suite") for r in rows):
         out.append("Verify the layout in Detect3D on the 60 % / 90 % 3D model before the detectors are purchased (ISA §5.2); the coverage in this revision is a preliminary calculation"
-                   + ("." if all(r[4] != "Detect3D" for r in rows) else " for the zones without a Detect3D result."))
+                   + ("." if all(r[4].startswith("Suite") for r in rows) else " where no other source is named."))
     heads = sorted({d.model for d in project.detectors if d.kind == "flame" and R.FLAME_DETECTOR_LIBRARY.get(d.model, {}).get("sens")})
     if heads:
         out.append(f"Set the sensitivity of the flame detectors as in this study ({', '.join(heads)}) and record it at commissioning. The data sheet gives the range for "
@@ -279,6 +290,9 @@ def blocks(project, images: list | None = None, include_screening_maps: bool = F
                    "their cone of vision, effective range for the design fire and line-of-sight obstruction by "
                    "equipment and piping; open-path gas detectors by the integrated concentration along the beam "
                    "through the design gas cloud; point gas detectors by their position inside the cloud."))
+    if project.philosophy.gas_method == "scenario":
+        B.append(("p", "Flammable and toxic gas are judged on scenarios: releases that were modelled outside this program (dispersion or CFD), each weighted with its "
+                       "frequency; the coverage is the share of them noticed by the detectors. The figures on the volume are given for information. Fire is assessed on the volume."))
     if project.null_zones:
         B.append(("p", "Parts of the zones where no release can occur are excluded from the graded volume (null-zones)."))
     if project.leak_sources:

@@ -13,6 +13,7 @@ to Detect3D, and so that the study can proceed in FEED before a 3D model exists.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -429,12 +430,12 @@ def zone_detectors_for(project: Project, zone: Zone, hazard: str) -> list:
     borders, and Detect3D counts all of them. A room is closed by walls the model may not hold, so only detectors standing in
     its plan count there. ``philosophy.zone_voting = "own"`` keeps the vote inside the zone."""
     kinds = KINDS_FOR[hazard]
-    out, basis, own_only = [], None, project.philosophy.zone_voting == "own"
+    out, basis, own_only, by_id = [], None, project.philosophy.zone_voting == "own", {z.id: z for z in project.zones}
     for d in project.detectors:
         if d.kind not in kinds:
             continue
         inside = zone.x0 <= d.x <= zone.x1 and zone.y0 <= d.y <= zone.y1
-        own = project.zone(d.zone_id) if d.zone_id else None
+        own = by_id.get(d.zone_id) if d.zone_id else None
         if own is not None and own.indoor and not zone.indoor:      # it hangs in a room: the walls keep the outside from it
             continue
         # a detector votes in its own zone, or in this zone when it is unassigned or assigned to a zone that does
@@ -453,10 +454,12 @@ def zone_detectors_for(project: Project, zone: Zone, hazard: str) -> list:
 
 def _distance_to(z: Zone, d: Detector) -> float:
     """From the detector (or the box around its beam) to the zone box."""
-    ends = [(d.x, d.y, d.z)] + ([(d.x2, d.y2, d.z2)] if d.kind == "opgd" else [])
-    lo, hi = np.min(ends, axis=0), np.max(ends, axis=0)
-    a, b = np.array([z.x0, z.y0, z.floor_z]), np.array([z.x1, z.y1, z.ceiling_z])
-    return float(np.linalg.norm(np.maximum(0, np.maximum(a - hi, lo - b))))
+    gap = 0.0                                  # plain numbers: asked for every detector and zone at every change
+    for p, q, a, b in ((d.x, d.x2, z.x0, z.x1), (d.y, d.y2, z.y0, z.y1), (d.z, d.z2, z.floor_z, z.ceiling_z)):
+        if d.kind != "opgd":
+            q = p
+        gap += max(0.0, a - max(p, q), min(p, q) - b) ** 2
+    return math.sqrt(gap)
 
 
 def leak_gas_reach(project: Project) -> list[tuple]:
