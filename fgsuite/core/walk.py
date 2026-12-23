@@ -222,8 +222,9 @@ def _near_lines(g, p, r, n=6):
     return [(float(d[k]), *map(float, S[k])) for k in np.argsort(d)[:n] if d[k] <= r]
 
 
-def _edge(g, s, gap, turn=32.0):
-    """The drawn edge a line belongs to: followed over its smooth bends and over small breaks, to both sides."""
+def _edge(g, s, gap, turn=32.0, corner=0.0):
+    """The drawn edge a line belongs to: followed over its smooth bends and over small breaks, to both sides. ``corner`` =
+    also round a sharp (mitred) corner where nothing else is drawn, when the line behind it is at least that long."""
     P = [(s[0], s[1]), (s[2], s[3])]
     lim = math.cos(math.radians(turn))
     for side in (1, 0):
@@ -232,7 +233,7 @@ def _edge(g, s, gap, turn=32.0):
             L = math.dist(a, b) or 1e-12
             t = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
             i = g._seg_grid.query(b[0] - gap, b[1] - gap, b[0] + gap, b[1] + gap)
-            best = None
+            best, turns = None, []
             for x1, y1, x2, y2 in g.segs[i].tolist():
                 for p, q in (((x1, y1), (x2, y2)), ((x2, y2), (x1, y1))):
                     l1, dx, dy = math.dist(p, q), p[0] - b[0], p[1] - b[1]
@@ -242,14 +243,23 @@ def _edge(g, s, gap, turn=32.0):
                     c = ((q[0] - p[0]) * t[0] + (q[1] - p[1]) * t[1]) / l1
                     s_end = (q[0] - b[0]) * t[0] + (q[1] - b[1]) * t[1]
                     joined = math.hypot(dx, dy) <= 2 * FINE
+                    if corner and joined and -.35 < c < lim:
+                        turns.append((l1, q))
                     if not (joined and c >= lim or c > .9995 and off <= FINE and -l1 < along <= gap and s_end > 1e-6):
                         continue
                     if best is None or (joined, c, l1) > best[0]:
                         best = ((joined, c, l1), q)
+            if best is None and len(turns) == 1 and turns[0][0] >= corner:
+                best = (None, turns[0][1])
             if best is None or any(math.dist(best[1], p) < 1e-6 for p in P):
                 break
             P.append(best[1]) if side else P.insert(0, best[1])
     return P
+
+
+def _turn(P, i):
+    a, b = (math.atan2(P[k + 1][1] - P[k][1], P[k + 1][0] - P[k][0]) for k in (i - 1, i))
+    return (math.degrees(b - a) + 180) % 360 - 180
 
 
 def _foot(P, p):
@@ -305,7 +315,7 @@ def pipe_between(g, p1, p2, r) -> dict:
     _, a, b, f1, f2 = best
     w = math.dist(f1, _foot([b[:2], b[2:]], f1)[1])
     gap = max(2 * FINE, min(.25 * w, .05))
-    P, Q = _edge(g, a, gap), _edge(g, b, gap)
+    P, Q = _edge(g, a, gap, corner=1.3 * w), _edge(g, b, gap, corner=1.3 * w)
     if _far(_mid(b[:2], b[2:]), P) < .3 * w or _far(_mid(a[:2], a[2:]), Q) < .3 * w:        # a round end joins both edges
         P, Q = _edge(g, a, gap, 3.0), _edge(g, b, gap, 3.0)
     if _dir(P, _foot(P, f1)[2])[0] * _dir(Q, _foot(Q, f2)[2])[0] + _dir(P, _foot(P, f1)[2])[1] * _dir(Q, _foot(Q, f2)[2])[1] < 0:
@@ -331,6 +341,12 @@ def pipe_between(g, p1, p2, r) -> dict:
             if end and abs((p[0] - f[0]) * t[0] + (p[1] - f[1]) * t[1]) > .05 * od + .002:
                 continue
             M.append((s if own else k, ((p[0] + f[0]) / 2, (p[1] + f[1]) / 2)))
+    sharp = lambda X: [i for i in range(1, len(X) - 1) if abs(_turn(X, i)) > 32]  # noqa: E731
+    for i in sharp(P):                                           # a mitred corner: from corner to corner
+        for j in sharp(Q):
+            h = math.radians(_turn(P, i)) / 2
+            if abs(_turn(P, i) - _turn(Q, j)) < 3 and abs(math.dist(P[i], Q[j]) - od / math.cos(h)) <= tol:
+                M.append((_len(P[:i + 1]), _mid(P[i], Q[j])))
     M.sort()
     s0 = _foot(P, f1)[2]
     path = [q for _, q in M]

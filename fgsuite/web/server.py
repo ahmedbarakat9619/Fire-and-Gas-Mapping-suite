@@ -634,10 +634,10 @@ def serve(port: int = 8765, workdir: str | None = None, open_browser: bool = Tru
         except Exception:  # noqa: BLE001
             pass
     srv = None
-    for p in range(port, port + 20):
+    for p in [*range(port, port + 20), 0]:                      # 0 = any port the system has left
         try:
             srv = _Server(("127.0.0.1", p), make_handler(st))
-            port = p
+            port = srv.server_address[1]
             break
         except OSError:
             continue

@@ -1,10 +1,15 @@
 """One part of a drawing is one answer: the same flange, valve or pipe from every point of it, from every tool and on every
 heading, through to the exported 3D model (synthetic drawing: tests/ui/make_piping.make_station)."""
+import json
 import math
+import os
+import subprocess
+from pathlib import Path
 
 import ezdxf
 import pytest
 
+from .test_browser_ui import needs_browser
 from .test_smart import MP, app, dxf, one  # noqa: F401
 
 
@@ -89,3 +94,20 @@ def test_the_line_reaches_the_exported_model(station, tmp_path):
             P = [tuple(v)[:3] for e in faces if e.dxftype() == "3DFACE" for v in (e.dxf.vtx0, e.dxf.vtx1, e.dxf.vtx2, e.dxf.vtx3)]
             near = [p for p in P if min(math.dist(p[:2], (i.x, i.y)), math.dist(tf.to_local(*p[:2]), (i.x, i.y))) < 1.0]
             assert near and max(p[2] for p in near) - min(p[2] for p in near) > .66
+
+
+@needs_browser
+def test_the_whole_way_of_a_drawing_in_the_page(tmp_path, monkeypatch):
+    from fgsuite.web import server
+    f, out = tmp_path / "station.dxf", tmp_path / "Chosen folder"
+    k = MP.make_station(str(f))
+    monkeypatch.setenv("FG_PICK_FOLDER", str(out))
+    srv, st, url = server.serve(int(os.environ.get("FGS_TEST_PORT", 8900)) + 47, str(tmp_path / "w"), open_browser=False, block=False)
+    try:
+        r = subprocess.run(["node", str(Path(__file__).parent / "ui" / "workflow.js"), url, str(f), str(out), json.dumps(k), os.environ.get("FGS_SHOTS", "")],
+                           capture_output=True, text=True, timeout=120)
+        print(r.stdout)
+        assert r.returncode == 0, "\n".join(x for x in r.stdout.splitlines() if not x.startswith("OK")) + r.stderr
+    finally:
+        srv.shutdown()
+        srv.server_close()
