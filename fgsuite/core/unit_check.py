@@ -135,8 +135,9 @@ def _pipe_lines(idx, units, turned=0.0):
         for step in (1, 2, 3):
             d, both = c[step:] - c[:-step], np.minimum(b[step:], b[:-step]) - np.maximum(a[step:], a[:-step])
             long = np.maximum(b[step:] - a[step:], b[:-step] - a[:-step])
-            d = np.where((both > .8 * long) & (d > 0) & (both > 5 * d), d, np.inf)       # long, beside each other, the same length
-            near[step:], near[:-step] = np.minimum(near[step:], d), np.minimum(near[:-step], d)
+            d = np.where((both > .8 * long) & (d > 1e-6 * long) & (both > 5 * d), d, np.inf)       # long, beside each other, the same length
+            near[step:] = np.minimum(near[step:], d)
+            near[:-step] = np.minimum(near[:-step], d)
         gaps.append(near[np.isfinite(near)])
     d = np.concatenate(gaps) if gaps else np.array([])
     if len(d) < 6:
@@ -149,7 +150,7 @@ def _pipe_lines(idx, units, turned=0.0):
         share[u] = (near.sum() / len(d), int(near.sum()))
     o = sorted(share, key=lambda u: -share[u][0])
     best, second = share[o[0]], share[o[1]] if len(o) > 1 else (0, 0)
-    return (o[0], best[0], len(d)) if best[1] >= 6 and best[0] > .35 and best[0] > 2 * second[0] else None
+    return (o[0], best[0], len(d)) if best[1] >= 8 and best[0] > (.8 if o[0] == "cm" else .55) and best[0] > 2 * second[0] else None
 
 
 def tagged(idx, turned: float = 0.0) -> list:

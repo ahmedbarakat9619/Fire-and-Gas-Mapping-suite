@@ -191,7 +191,7 @@ class Study:
 
     def coverage_all(self) -> dict:
         from ..core import placement as PL
-        from ..core.coverage import achieved, beam_blocked, result, zone_detectors_for
+        from ..core.coverage import KINDS_FOR, achieved, beam_blocked, result, zone_detectors_for
         from ..core.occlusion import project_solids
         from ..core.ranking import rank_zone
         from ..core.report import verdict
@@ -206,6 +206,7 @@ class Study:
                     continue
                 n = len(zone_detectors_for(p, z, hz))
                 row = {"zone": z.id, "hazard": hz, "grade": r.grade, "target": r.target, "min_acc": r.min_acceptable, "n": n,
+                       "own": sum(1 for q in p.detectors if q.zone_id == z.id and q.kind in KINDS_FOR[hz]),
                        "achieved": None, "cov1": None, "cov2": None, "verdict": "-", "gap": None}
                 if n:
                     cr = result(p, z, hz, sig)

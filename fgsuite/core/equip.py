@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import fittings as FT
+from .near import Near, Runs, around
 
 SURE, ASK = 0.5, 0.25
 PV = "Pressure vessel/reactor"
@@ -256,7 +257,7 @@ def box_dist(x, y, b):
 def pipes_at(box, runs, tol=.35) -> int:
     """Pipes with an end at the edge of a box (or in it) that do not go through it."""
     n = 0
-    for r in runs:
+    for r in around(runs, box, max(tol, .6 * getattr(runs, "max_od", 0)) + .01):
         d = [box_dist(*e, box) for e in _ends(r)]
         t = max(tol, .6 * r.od)
         n += (d[0] <= t) != (d[1] <= t)
@@ -266,7 +267,7 @@ def pipes_at(box, runs, tol=.35) -> int:
 def on_pipe(x, y, r, runs) -> bool:
     """A circle whose middle is on the axis of a pipe that goes on on both sides: the body of a valve, a branch, a flange."""
     side = set()
-    for p in runs:
+    for p in around(runs, (x, y, x, y), 3 * getattr(runs, "max_od", 0) + r + .1):
         a, b = _ends(p)
         L = math.dist(a, b)
         if L < 1e-6 or r > 1.7 * p.od + .05:
@@ -285,11 +286,13 @@ def on_pipe(x, y, r, runs) -> bool:
 
 def give_texts(shapes, texts, reach=1.5):
     """Every text goes to the smallest shape that holds it, else to the nearest one."""
+    near = Near([s.box for s in shapes])
     for t in texts:
-        if not (read_words(t[0]) or read_tag(t[0])[0] or _HARMLESS.search(str(t[0])) or len(str(t[0]).strip()) <= 3):
+        got = near.at(t[1], t[2], reach)
+        if not got or not (read_words(t[0]) or read_tag(t[0])[0] or _HARMLESS.search(str(t[0])) or len(str(t[0]).strip()) <= 3):
             continue
         best = None
-        for s in shapes:
+        for s in (shapes[i] for i in got):
             d = box_dist(t[1], t[2], s.box)
             if d <= reach:
                 q = (round(d, 2), (s.box[2] - s.box[0]) * (s.box[3] - s.box[1]))
@@ -357,22 +360,25 @@ def drawn_groups(lines, layers, blocks, handles, taken, runs, texts=()) -> list:
             w, h = q[2] - q[0], q[3] - q[1]
             if len(g) >= 4 and _fits(q, got[0][0]) and min(w, h) > .3 * max(w, h) and not held(q):   # a rail or a dimension on that layer is long and thin
                 out.append(Shape(q, layer=l))
-    edge = [r for r in runs]
+    edge, near_box, held_by = Runs(runs), Near(box), Near(taken + [s.box for s in out])
+    n0 = len(out)
+    by_edge = lambda i: any(_along(lines[i], r) for r in edge.around((*box[i][:2], *box[i][:2]), .6 * edge.max_od + .02))  # noqa: E731
     for t in texts:
         got = read_words(t[0]) or [(k, w, "") for k, w in read_tag(t[0])[1] if w >= .5]
-        if not got or any(box_dist(t[1], t[2], b) <= .5 for b in taken + [s.box for s in out]):
+        if not got or any(box_dist(t[1], t[2], b) <= .5 for b in [held_by.b[i] for i in held_by.at(t[1], t[2], .5)] + [s.box for s in out[n0:]]):
             continue
         k = got[0][0]
-        near = sorted((box_dist(t[1], t[2], b), i) for i, b in enumerate(box) if box_dist(t[1], t[2], b) <= 1.5 and max(b[2] - b[0], b[3] - b[1]) <= k.size[1])
+        near = sorted((box_dist(t[1], t[2], b), i) for i, b in ((i, box[i]) for i in near_box.at(t[1], t[2], 1.5)) if box_dist(t[1], t[2], b) <= 1.5 and max(b[2] - b[0], b[3] - b[1]) <= k.size[1])
         for _d, i in near[:6]:
-            if any(_along(lines[i], r) for r in edge):
+            if by_edge(i):
                 continue
             g, grown = box[i], True
             while grown and max(g[2] - g[0], g[3] - g[1]) <= k.size[1]:
                 grown = False
-                for j, b in enumerate(box):
+                for j in near_box.box(g, .03):
+                    b = box[j]
                     if _near(g, b, .03) and not (b[0] >= g[0] and b[1] >= g[1] and b[2] <= g[2] and b[3] <= g[3]) and max(b[2] - b[0], b[3] - b[1]) <= k.size[1] \
-                            and not any(_along(lines[j], r) for r in edge):
+                            and not by_edge(j):
                         g, grown = _hull([g, b]), True
             if _fits(g, k) and min(g[2] - g[0], g[3] - g[1]) > .15 and not held(g):
                 out.append(Shape(g))
@@ -403,7 +409,8 @@ def _over(a, b):
 def barrels(runs, g=None) -> list:
     """Runs that look like the barrel of a pig trap: wider than the pipe they continue, nothing goes on at the other end, a
     door wider than the barrel is drawn there and a kicker line comes in. The shape alone never makes it certain."""
-    out = []
+    out, runs = [], Runs(runs)
+    wide = runs.max_od
     for r in runs:
         a, b = _ends(r)
         L = math.dist(a, b)
@@ -411,9 +418,9 @@ def barrels(runs, g=None) -> list:
             continue
         an = math.atan2(b[1] - a[1], b[0] - a[0])
         for e, f in ((a, b), (b, a)):
-            small = [o for o in runs if o is not r and .4 * r.od < o.od < .9 * r.od and abs(math.sin(_angle(o) - an)) < .03
+            small = [o for o in around(runs, (*e, *e), 2.5 * r.od + .4) if o is not r and .4 * r.od < o.od < .9 * r.od and abs(math.sin(_angle(o) - an)) < .03
                      and min(math.dist(e, q) for q in _ends(o)) < 2.5 * r.od + .3 and _seg(e, *_ends(o)) < 2.5 * r.od + .3]
-            if not small or any(o is not r and _seg(f, *_ends(o)) < max(o.od, r.od) + .3 for o in runs):
+            if not small or any(o is not r and _seg(f, *_ends(o)) < max(o.od, r.od) + .3 for o in around(runs, (*f, *f), wide + .4)):
                 continue
             w, why = .2, [f"{r.nps} barrel behind a reducer from {small[0].nps}, dead end"]
             if g is not None:
@@ -421,7 +428,7 @@ def barrels(runs, g=None) -> list:
                 ax = FT.Axis(g, e, t, 0, L + 1.0)
                 if any(L - .4 * r.od <= s <= L + r.od and 1.08 * r.od < q < 2.2 * r.od for s, q, _f in ax.faces):
                     w, why = 1 - (1 - w) * .7, why + ["door drawn at its end"]
-            side = [o for o in runs if o is not r and o.od < .6 * r.od and any(.02 < _seg(q, a, b) < .5 * r.od + .3 for q in _ends(o)) and abs(math.sin(_angle(o) - an)) > .5]
+            side = [o for o in around(runs, _hull([(*a, *a), (*b, *b)]), .5 * r.od + .4) if o is not r and o.od < .6 * r.od and any(.02 < _seg(q, a, b) < .5 * r.od + .3 for q in _ends(o)) and abs(math.sin(_angle(o) - an)) > .5]
             if side:
                 w, why = 1 - (1 - w) * .8, why + ["kicker / balance line on it"]
             if len(why) == 3:                             # a wide dead end alone is just a header or a cut pipe
@@ -457,12 +464,15 @@ def leak_points(runs, circles, texts=(), g=None, found=()) -> list:
         grid.setdefault((math.floor(c[0]), math.floor(c[1])), []).append(i)
     near = lambda x, y: [C[i] for gx in (-1, 0, 1) for gy in (-1, 0, 1) for i in grid.get((math.floor(x) + gx, math.floor(y) + gy), ())]  # noqa: E731
     words = [(t[1], t[2], str(t[0]).strip()) for t in texts]
-    legs = [(p, a, b, L, .5 * p.od + .02) for p in runs if p.od > .08 for a, b in (_ends(p),) if (L := math.dist(a, b)) > .05]
+    thick = Runs(p for p in runs if p.od > .08 and math.dist(*_ends(p)) > .05)
+    said = Near([(q[0], q[1], q[0], q[1]) for q in words])
     for x, y, r, lay in C:
         if r > .11:
             continue                                      # the ball of a valve, a branch pipe
         host = None
-        for p, a, b, L, reach in legs:
+        for p in thick.around((x, y, x, y), .5 * thick.max_od + .03):
+            (a, b), reach = _ends(p), .5 * p.od + .02
+            L = math.dist(a, b)
             if r >= .3 * p.od or host is not None and p.od <= host[0].od:
                 continue
             k = _seg((x, y), a, b)
@@ -470,7 +480,7 @@ def leak_points(runs, circles, texts=(), g=None, found=()) -> list:
                 t = ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / L
                 if .0 < t < L:
                     host = (p, k)
-        say = next((t for tx, ty, t in words if math.hypot(tx - x, ty - y) < .8 and re.search(r"^(D|V)( ?\d.*)?$|\b(DRAIN|VENT|PT|PG|TT|TW|PIT|TIT|SAMPLE)\b|تصريف|تهوية", t.upper())), "")
+        say = next((t for tx, ty, t in (words[i] for i in said.at(x, y, .8)) if math.hypot(tx - x, ty - y) < .8 and re.search(r"^(D|V)( ?\d.*)?$|\b(DRAIN|VENT|PT|PG|TT|TW|PIT|TIT|SAMPLE)\b|تصريف|تهوية", t.upper())), "")
         N = near(x, y)
         same = [c for c in N if abs(c[2] - r) < .02 * r and .5 * r < math.hypot(c[0] - x, c[1] - y) < 20 * r]
         if len(same) >= 3 and r < .03:
@@ -547,10 +557,12 @@ def survey(s, items, runs, texts, g=None) -> list:
     more = drawn_groups(lines, pick(idx.layers), pick(idx.blocks), pick(idx.handles), [q.box for q in shapes if (q.box[2] - q.box[0]) * (q.box[3] - q.box[1]) > .05], runs, texts)
     tags = [(read_tag(t[0])[0], t[1], t[2]) for t in texts]
     tags = [t for t in tags if t[0]]
-    own = lambda b: {t[0] for t in tags if box_dist(t[1], t[2], b) <= .3}  # noqa: E731
+    at, near, runs = Near([(t[1], t[2], t[1], t[2]) for t in tags]), Near([q.box for q in shapes]), Runs(runs)
+    own = lambda b: {tags[i][0] for i in at.box(b, .31) if box_dist(tags[i][1], tags[i][2], b) <= .3}  # noqa: E731
+    first = len(shapes)
     for q in more:
         # lines that join items with tags of their own (a pipe between two pumps) are no equipment round them
-        named = [own(o.box) for o in shapes if o.item is not None and o.item.include and _over(o.box, q.box) > .8]
+        named = [own(o.box) for o in [shapes[i] for i in near.box(q.box)] + shapes[first:] if o.item is not None and o.item.include and _over(o.box, q.box) > .8]
         if len(set().union(*named)) > 1 and sum(1 for n in named if n) > 1:
             continue
         q.role, q.item = role(q.layer) if q.layer else "auto", None
@@ -563,11 +575,11 @@ def survey(s, items, runs, texts, g=None) -> list:
         q.on_pipe = q.round and on_pipe(x, y, (q.box[2] - q.box[0]) / 2, runs)
         judged.append((q, judge(q)))
     size = lambda b: (b[2] - b[0]) * (b[3] - b[1])  # noqa: E731
-    lost = set()
+    lost, near = set(), Near([q.box for q, _v in judged])
     for q, v in sorted(judged, key=lambda j: j[0].item is not None):
         if id(q) in lost:
             continue
-        inside = [(o, w) for o, w in judged if o is not q and o.item is not None and _over(o.box, q.box) > .8 and size(o.box) < .9 * size(q.box)]
+        inside = [(o, w) for o, w in (judged[i] for i in near.box(q.box)) if o is not q and o.item is not None and _over(o.box, q.box) > .8 and size(o.box) < .9 * size(q.box)]
         if q.item is None:
             # lines round several items with names of their own, or round nothing we know, take nothing away from them
             if v.conf < ASK or len({w.tag for _o, w in inside if w.tag and w.conf >= ASK} - {v.tag}) > (0 if v.tag else 1):
@@ -583,6 +595,9 @@ def survey(s, items, runs, texts, g=None) -> list:
                 o.item.include, o.item.note = False, "part of the equipment round it; " + o.item.note
     out = []
     df = s.d()
+    names = {}
+    for i in items:
+        names[i.name] = names.get(i.name, 0) + 1
     for q, v in judged:
         it = q.item
         if id(q) in lost or it is not None and it.note.startswith("part of"):
@@ -611,8 +626,10 @@ def survey(s, items, runs, texts, g=None) -> list:
         it.include = v.conf >= SURE
         if not it.include:
             it.note = f"{'check: is it equipment?' if v.conf >= ASK else 'not taken as equipment'} ({it.reason}) - {it.note}"
-        if v.tag and v.conf >= ASK and not any(i is not it and i.name == v.tag for i in items):
+        if v.tag and v.conf >= ASK and names.get(v.tag, 0) <= (it.name == v.tag):
+            names[it.name] = names.get(it.name, 1) - 1
             it.name = v.tag
+            names[v.tag] = names.get(v.tag, 0) + 1
         out.append((v, q.box, it))
     for r, w, why in barrels(runs, g):
         (ax, ay), (bx, by) = _ends(r)

@@ -31,6 +31,7 @@ import ezdxf
 from . import assets as AS
 from . import cad as C
 from . import geom_ops as GO
+from . import near as NR
 from . import numbers as N
 from . import piping as P
 from . import shapes as SH
@@ -523,21 +524,21 @@ def _recognise(s: Session, graph=None) -> dict:
                           include=inc, note=note, x1=round(x1, 4), y1=round(y1, 4), x2=round(x2, 4), y2=round(y2, 4),
                           z=round(z, 4), od=r.od, nps=r.nps))
     _network_filter(items, roles, el)
-    nv = 0
+    nv, lines = 0, NR.Runs(it for it in items if it.kind == "pipe")
     for g in rec.gaps:
         k = P.gap_kind(g)
         if k == "tee":
             continue
         x, y = g.point()
         z = df.pipe_cl_z
-        for it in items:
-            if it.kind == "pipe" and it.od == g.od and P.dist_point_run(x, y, _as_run(it)) < 0.05:
+        for it in lines.around((x, y, x, y), max(g.length, .05)):
+            if it.od == g.od and P.dist_point_run(x, y, _as_run(it)) < 0.05:
                 z = it.z
                 break
         a = math.radians(g.angle)
         along_x = abs(math.cos(a)) >= abs(math.sin(a))
         L, W = g.length, max(g.od * 1.6, 0.15)
-        host = [it for it in items if it.kind == "pipe" and it.od == g.od and P.dist_point_run(x, y, _as_run(it)) < g.length]
+        host = [it for it in lines.around((x, y, x, y), g.length) if it.od == g.od and P.dist_point_run(x, y, _as_run(it)) < g.length]
         v_inc = any(it.include for it in host) if host else True
         nv += 1
         items.append(Item(id=f"V{nv:03d}", kind="valve", cls="valve", name=f"V{nv:03d} {g.nps} {k}", include=v_inc,
@@ -587,7 +588,6 @@ def _recognise(s: Session, graph=None) -> dict:
     texts = all_texts
 
     # drop outlines that are just pipe bodies (two edges + end caps) or valve symbols
-    pipe_items = [it for it in items if it.kind == "pipe"]
     kept = []
     for lay, pts in polys:
         bb = _bbox(pts)
@@ -596,7 +596,7 @@ def _recognise(s: Session, graph=None) -> dict:
             continue
         if min(w, h) < 0.05:
             continue
-        if any(_is_pipe_body(pts, it) for it in pipe_items):
+        if any(_is_pipe_body(pts, it) for it in lines.around((*pts[0][:2], *pts[0][:2]), lines.max_od / 2 + .04)):
             continue
         kept.append((lay, pts))
     # nested outlines of the same class (wall inner face, equipment detail) -> keep the outer one
@@ -637,10 +637,12 @@ def _recognise(s: Session, graph=None) -> dict:
         n["border"] = n.get("border", 0) + 1
         items.append(Item(id=f"PL{n['border']:03d}", kind="prism", cls="structure", name=f"PL{n['border']:03d}", layer=lay, include=False,
                           note=f"{BORDER} on '{lay}': {why} (excluded)", pts=[[round(x, 4), round(y, 4)] for x, y in pts], z0=0.0, z1=.1))
-    for lay, pts in rest:
+    around, kept_as = NR.Near([_bbox(q[1]) for q in rest]), {}
+    for i, (lay, pts) in enumerate(rest):
         cls = _cls_for(role_of(lay))
-        if any(_cls_for(role_of(ol)) == cls and _inside(pts, op) for ol, op in outer):
+        if any(kept_as.get(j) == cls and _inside(pts, rest[j][1]) for j in around.at(*pts[0][:2])):
             continue
+        kept_as[i] = cls
         outer.append((lay, pts))
     for lay, pts in outer:
         cls = _cls_for(role_of(lay))
@@ -679,8 +681,8 @@ def _recognise(s: Session, graph=None) -> dict:
     s.found = found
     for c in EQ.leak_points(live, rec.circles, all_texts, graph, [(v, b) for v, b, _i in found]):
         z, best = df.pipe_cl_z, None
-        for it in items if not c.get("equipment") else ():
-            if it.kind == "pipe" and it.include:
+        for it in () if c.get("equipment") else lines.around((c["x"], c["y"]) * 2, 2.0) or lines:
+            if it.include:
                 d = P.dist_point_run(c["x"], c["y"], _as_run(it))
                 if best is None or d < best[0]:
                     best = (d, it)
@@ -760,13 +762,14 @@ def _network_filter(items, roles, el):
             parent[i] = parent[parent[i]]
             i = parent[i]
         return i
+    near = NR.Near([_bbox(NR.ends(p)) for p in pipes])
+    reach = max(p.od for p in pipes) + 2.6
     for i, a in enumerate(pipes):
-        for j in range(i + 1, n):
-            b = pipes[j]
-            tol = max(a.od, b.od) + 2.6   # valves, GOVs, IJs and fittings leave gaps up to ~2.5 m in the drawing
-            ea, eb = ((a.x1, a.y1), (a.x2, a.y2)), ((b.x1, b.y1), (b.x2, b.y2))
-            if any(_seg_dist(e, *eb) <= tol for e in ea) or any(_seg_dist(e, *ea) <= tol for e in eb):
-                parent[find(i)] = find(j)
+        for e in ((a.x1, a.y1), (a.x2, a.y2)):
+            for j in near.at(*e, reach):
+                b = pipes[j]              # valves, GOVs, IJs and fittings leave gaps up to ~2.5 m in the drawing
+                if j != i and find(i) != find(j) and _seg_dist(e, (b.x1, b.y1), (b.x2, b.y2)) <= max(a.od, b.od) + 2.6:
+                    parent[find(i)] = find(j)
     groups = {}
     for i, it in enumerate(pipes):
         groups.setdefault(find(i), []).append(i)

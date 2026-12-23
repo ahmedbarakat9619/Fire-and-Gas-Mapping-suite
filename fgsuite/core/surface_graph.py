@@ -476,14 +476,11 @@ class _Grid:
         cx1 = int(math.floor((x1 - self.ox) / self.h))
         cy0 = int(math.floor((y0 - self.oy) / self.h))
         cy1 = int(math.floor((y1 - self.oy) / self.h))
-        if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 4000:
+        if cx1 - cx0 >= len(self.keys):                       # wider than everything there is
             return np.unique(self.ids)
-        out = []
-        for cx in range(cx0, cx1 + 1):
-            lo = self.keys.searchsorted(cx * 1_000_003 + cy0, "left")
-            hi = self.keys.searchsorted(cx * 1_000_003 + cy1, "right")
-            if hi > lo:
-                out.append(self.ids[lo:hi])
+        col = np.arange(cx0, cx1 + 1, dtype=np.int64) * 1_000_003
+        lo, hi = self.keys.searchsorted(col + cy0, "left"), self.keys.searchsorted(col + cy1, "right")
+        out = [self.ids[a:b] for a, b in zip(lo.tolist(), hi.tolist()) if b > a]
         if raw:
             return out[0] if len(out) == 1 else np.concatenate(out) if out else np.zeros(0, np.int64)
         return np.unique(np.concatenate(out)) if out else np.zeros(0, np.int64)

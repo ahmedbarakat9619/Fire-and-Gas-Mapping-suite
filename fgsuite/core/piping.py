@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from . import numbers as N
 from .cad import ANNOTATION_TYPES, CadSettings, entity_in_window, flatten, read
+from .near import Near, of_points
 
 NPS_OD = {0.0213: '1/2"', 0.0334: '1"', 0.0483: '1-1/2"', 0.0603: '2"', 0.0889: '3"', 0.1143: '4"', 0.1683: '6"',
           0.2191: '8"', 0.2731: '10"', 0.3239: '12"', 0.3556: '14"', 0.4064: '16"', 0.4572: '18"', 0.508: '20"',
@@ -276,10 +277,15 @@ def _merge(runs, gap_min=0.2, gap_max=2.5):
         else:
             merged.append(Run(**r.__dict__))
     # a run fully contained in a parallel larger-OD run (inner lines of a thick pipe) is dropped
-    keep = []
+    keep, by = [], {}
+    for r in merged:                                  # sorted by angle, then by distance from the origin
+        by.setdefault(r.angle, []).append(r)
+    cls = {a: [o.cl for o in q] for a, q in by.items()}
+    top = max((r.od for r in merged), default=0.0) / 2 + .01
     for r in merged:
-        inside = any(o is not r and o.angle == r.angle and o.od > r.od and abs(o.cl - r.cl) < (o.od - r.od) / 2 + 1e-3
-                     and o.start - 0.05 <= r.start and r.end <= o.end + 0.05 for o in merged)
+        c, q = cls[r.angle], by[r.angle]
+        inside = any(o is not r and o.od > r.od and abs(o.cl - r.cl) < (o.od - r.od) / 2 + 1e-3
+                     and o.start - 0.05 <= r.start and r.end <= o.end + 0.05 for o in q[bisect_left(c, r.cl - top):bisect_right(c, r.cl + top)])
         if not inside:
             keep.append(r)
     return keep, gaps
@@ -343,11 +349,14 @@ def dist_point_run(x, y, r: Run) -> float:
 
 def attach_elevations(runs, elevations, max_dist: float = 2.0) -> dict:
     """Run index -> (centre-line Z, source text). Nearest run within max_dist; BOP/TOP converted with OD/2."""
-    out = {}
+    out, near = {}, Near([of_points(r.endpoints()) for r in runs])
     for e in elevations:
         if e.kind == "grade" or not runs:
             continue
-        i, r = min(enumerate(runs), key=lambda t: dist_point_run(e.x, e.y, t[1]))
+        got = near.at(e.x, e.y, max_dist)
+        if not got:
+            continue
+        i, r = min(((i, runs[i]) for i in got), key=lambda t: dist_point_run(e.x, e.y, t[1]))
         if dist_point_run(e.x, e.y, r) > max_dist:
             continue
         z = e.value_m + (r.od / 2 if e.kind == "bop" else -r.od / 2 if e.kind == "top" else 0.0)
