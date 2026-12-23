@@ -372,20 +372,50 @@ def beam_blocked(det: Detector, solids: Solids) -> bool:
     return bool(np.asarray(solids.inside(ends), bool).any() or solids.blocked(ends[0], ends[1:])[0])
 
 
+def _in_unit(kind: str, v, unit: str) -> float | None:
+    """A set point in LEL.m (open path), %LEL (point) or ppm (toxic); None when its unit cannot be read as that."""
+    u = "".join(c for c in (unit or "").lower() if c.isalnum() or c == "%").replace("lfl", "lel")
+    if v is None or v <= 0:
+        return None
+    if kind == "opgd":
+        return float(v) if u in ("", "lelm", "lelmeter", "lelmeters", "lelmetre", "lelmetres", "lelxm") else v / 100 if u in ("%lelm", "lel%m") else None
+    if kind == "point_gas":
+        return float(v) if u in ("", "%", "%lel", "lel%") or u == "lel" and v > 1 else v * 100.0 if u == "lel" else None
+    return float(v) if u in ("", "ppm", "ppmv") else v / 1000 if u == "ppb" else v * 1e4 if u in ("%", "vol%", "%vol", "%v") else None
+
+
+def set_point(project: Project, d: Detector) -> tuple:
+    """(set point the coverage is measured at, where it comes from): the detector's own one, else that of the study. "unit": it has one
+    of its own whose unit does not fit the detector, so the study's counts."""
+    ph, act = project.philosophy, project.philosophy.basis() == "action"
+    of = {"opgd": (ph.opgd_alarm_lelm, ph.opgd_action_lelm), "toxic": (ph.toxic_alarm_ppm, ph.toxic_action_ppm)}.get(d.kind, (ph.point_alarm_pct, ph.point_action_pct))[act]
+    raw = d.alarm_high if act else d.alarm_low
+    own = _in_unit(d.kind, raw, d.alarm_unit)
+    return (of, "study" if raw is None else "unit") if own is None else (own, "own" if abs(own - of) > 1e-9 else "study")
+
+
+def cloud_conc(project: Project) -> float:
+    """Concentration of the design cloud, in LEL."""
+    try:
+        return max(float(project.d3d_settings.get("cloud_conc_lel", 1.0) or 1.0), 0.0)
+    except (TypeError, ValueError):
+        return 1.0
+
+
 def detector_mask(project: Project, zone: Zone, det: Detector, hazard: str, pts: np.ndarray,
                   solids: Solids | None = None, basis=None) -> np.ndarray:
     """``basis``: the zone_basis of the zone, when the caller asks for many detectors."""
     b = basis or zone_basis(project, zone)
     if solids is None:
         solids = project_solids(project)
-    ph = project.philosophy
     if hazard == "fire" and det.kind == "flame":
         return flame_sees(det, pts, b.fire_range_factor, solids)
     if hazard == "gas" and det.kind == "point_gas":
+        if set_point(project, det)[0] > 100 * cloud_conc(project) + 1e-9:
+            return np.zeros(len(pts), bool)  # the cloud never gets as rich as the set point (ISA B.3.1)
         return point_sees(det, pts, b.gas_cloud_m, solids)
     if hazard == "gas" and det.kind == "opgd":
-        sp = ph.opgd_action_lelm if ph.basis() == "action" else ph.opgd_alarm_lelm
-        conc = float(project.d3d_settings.get("cloud_conc_lel", 1.0))
+        sp, conc = set_point(project, det)[0], cloud_conc(project)
         if beam_blocked(det, solids):
             return np.zeros(len(pts), bool)  # something solid stands in the beam: the pair is in fault, it detects nothing
         return opgd_sees(det, pts, b.gas_cloud_m, sp, conc)
@@ -427,6 +457,39 @@ def _distance_to(z: Zone, d: Detector) -> float:
     lo, hi = np.min(ends, axis=0), np.max(ends, axis=0)
     a, b = np.array([z.x0, z.y0, z.floor_z]), np.array([z.x1, z.y1, z.ceiling_z])
     return float(np.linalg.norm(np.maximum(0, np.maximum(a - hi, lo - b))))
+
+
+def leak_gas_reach(project: Project) -> list[tuple]:
+    """Release philosophy (ISA 4.4, Tables 2 and 3): for each confirmed leak source, the gas or toxic detectors that notice the design
+    cloud when it stands round it: [(LeakSource, hazard, [detector tags])]."""
+    from .ranking import rank_zone
+    out, solids = [], project_solids(project)
+    for hz in ("gas", "toxic"):
+        for s in project.leak_sources:
+            z = next((q for q in project.zones if q.covers(hz) and q.x0 <= s.x <= q.x1 and q.y0 <= s.y <= q.y1 and rank_zone(project, q)[hz].grade != "N/A"), None)
+            if not s.confirmed or z is None:
+                continue
+            pt, b = np.array([[s.x, s.y, s.z]], float), zone_basis(project, z)
+            out.append((s, hz, [d.tag for d in zone_detectors_for(project, z, hz) if detector_mask(project, z, d, hz, pt, solids, b)[0]]))
+    return out
+
+
+BREATHING_M = 1.5
+
+
+def perimeter_cover(project: Project, zone: Zone, hazard: str, step: float = 1.0) -> float:
+    """Perimeter philosophy: share of the edge of the zone where one detector notices the design cloud, at breathing height for toxic
+    gas and at the height of the detectors for flammable gas."""
+    ds = zone_detectors_for(project, zone, hazard)
+    if not ds:
+        return 0.0
+    z = zone.floor_z + BREATHING_M if hazard == "toxic" else sorted(d.z for d in ds)[len(ds) // 2]
+    z = min(max(z, zone.floor_z), zone.ceiling_z)
+    xs = np.linspace(zone.x0, zone.x1, max(2, int((zone.x1 - zone.x0) / step) + 1))
+    ys = np.linspace(zone.y0, zone.y1, max(2, int((zone.y1 - zone.y0) / step) + 1))
+    pts = np.array([(x, y, z) for y in (zone.y0, zone.y1) for x in xs] + [(x, y, z) for x in (zone.x0, zone.x1) for y in ys[1:-1]], float)
+    solids, b = project_solids(project), zone_basis(project, zone)
+    return float(np.any([detector_mask(project, zone, d, hazard, pts, solids, b) for d in ds], axis=0).mean())
 
 
 def leak_source_visibility(project: Project) -> list[tuple]:
@@ -482,7 +545,7 @@ def signature(project: Project) -> str:
     keep = {k: d[k] for k in ("zones", "equipment", "detectors", "obstacles", "null_zones", "pipe_runs", "fittings", "fluids", "philosophy",
                               "library", "grid_res_m")}
     keep["leaks"] = [[s.x, s.y, s.z, s.confirmed] for s in project.leak_sources]
-    keep["d"] = {k: project.d3d_settings.get(k) for k in ("ignition_for_gas", "cloud_conc_lel")}
+    keep["d"] = {k: project.d3d_settings.get(k) for k in ("ignition_for_gas", "cloud_conc_lel")} | {"ambient": project.info.ambient_c}
     return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()
 
 

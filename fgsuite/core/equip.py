@@ -16,6 +16,7 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from . import progress as PG
 from . import fittings as FT
 from . import label as LB
 from .near import Near, Runs, around
@@ -496,7 +497,7 @@ def leak_points(runs, circles, texts=(), g=None, found=()) -> list:
     add = lambda kind, x, y, conf, why: out.append({"kind": kind, "x": round(x, 3), "y": round(y, 3), "why": why, "conf": round(conf, 2)})  # noqa: E731
     # flanged joints and valves drawn on the pipes
     if g is not None and getattr(g, "_seg_grid", None) is not None:
-        for r in runs:
+        for r in PG.steps(list(runs), 60, 97, "joints and valves on the pipes"):
             a, b = _ends(r)
             if math.dist(a, b) < .02:
                 continue
@@ -563,10 +564,13 @@ def leak_points(runs, circles, texts=(), g=None, found=()) -> list:
         if v.kind and v.conf >= SURE and not v.harmless:
             out += of_equipment(v.kind.key, box, v.tag, v.conf)
     out.sort(key=lambda c: -c["conf"])
-    uniq = []
+    uniq, cells = [], {}                 # what is within .3 m lies in the cells round it
     for c in out:
-        if all(math.hypot(c["x"] - u["x"], c["y"] - u["y"]) > (.3 if c["kind"] != "flange" or u["kind"] not in ("flange", "valve") else .1) for u in uniq):
+        cx, cy = math.floor(c["x"] / .3), math.floor(c["y"] / .3)
+        if all(math.hypot(c["x"] - u["x"], c["y"] - u["y"]) > (.3 if c["kind"] != "flange" or u["kind"] not in ("flange", "valve") else .1)
+               for i in (-1, 0, 1) for j in (-1, 0, 1) for u in cells.get((cx + i, cy + j), ())):
             uniq.append(c)
+            cells.setdefault((cx, cy), []).append(c)
     return uniq
 
 
@@ -647,7 +651,7 @@ def survey(s, items, runs, texts, g=None, all_runs=None) -> list:
         shapes.append(q)
     give_texts(shapes, texts)
     judged, sheet = [], of_the_sheet(shapes, texts)
-    for k, q in enumerate(shapes):
+    for k, q in PG.steps(list(enumerate(shapes)), 48, 60, "equipment"):
         if k in sheet:
             judged.append((q, Verdict(conf=0.0, why=[sheet[k]])))
             continue

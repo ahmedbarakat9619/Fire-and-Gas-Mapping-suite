@@ -164,7 +164,9 @@ def _risk(p: Project, add, ranks):
             if r.overridden and not any(d.topic.startswith("Grade override") and h in d.topic and d.zone in (z.name, "") for d in p.decisions):
                 add("todo", f"{z.name} / {HAZARD_EN[h]}: grade set by hand without a written reason", f"{z.name} / {HAZARD_AR[h]}: الدرجة معدلة يدوي من غير سبب مكتوب", f"{z.id}|{h}")
             if r.grade == "A*":
-                add("info", f"{z.name} / {HAZARD_EN[h]}: A* - consider a QRA or prevention (Table 1, Annex C)", f"{z.name} / {HAZARD_AR[h]}: ‏A* — فكّر في QRA أو إجراء مانع", f"{z.id}|{h}")
+                qra = (p.isa.get("astar") or "").strip()
+                add("info" if qra else "warn", f"{z.name} / {HAZARD_EN[h]}: A* - more than 90 % and a risk study (QRA)" + (f": {qra}" if qra else ", write its number in the ISA check (step Justification)"),
+                    f"{z.name} / {HAZARD_AR[h]}: ‏A* — أكتر من 90% ودراسة خطورة (QRA)" + (f": {qra}" if qra else "، اكتب رقمها في مراجعة ISA (خطوة المبررات)"), "@just:isa")
     ask = p.d3d_settings.get("eq_review") or []
     if ask:
         add("warn", f"{len(ask)} shapes of the drawing still wait for yes or no: they may change the grade", f"لسه {len(ask)} شكل في الرسمة مستني أيوه أو لأ: ممكن يغيّر الدرجة", "@plant:review")
@@ -216,7 +218,8 @@ def _coverage(p: Project, add, ranks, cov):
         elif c.get("error"):
             add("todo", f"{nm_e}: not calculated. {c['error']}", f"{nm_a}: ما اتحسبتش. المنطقة أكبر من اللي ينفع يتحسب: راجع لو المقاسات اتكتبت بالمللي بدل المتر، أو قسّمها", ref)
         elif c.get("achieved") is None:
-            add("warn", f"{nm_e}: the graded volume is empty", f"{nm_a}: الحجم المصنّف فاضي", ref)
+            add("warn", *((f"{nm_e}: Detect3D gave no share for 2 or more detectors - import the whole coverage table", f"{nm_a}: ‏Detect3D ما ادّاش نسبة كاشفين أو أكتر — استورد جدول التغطية كله")
+                          if c.get("source") == "Detect3D" else (f"{nm_e}: the graded volume is empty", f"{nm_a}: الحجم المصنّف فاضي")), ref)
         elif c.get("source") == "Detect3D" and c["verdict"] == "FAIL":
             add("warn", f"{nm_e}: Detect3D gives only {c['achieved']:.0%} - \"Complete to the target\" adds the margin that is missing",
                 f"{nm_a}: ‏Detect3D طلّع {c['achieved']:.0%} بس — \"كمّل لحد الهدف\" بيزود الفرق الناقص", ref)      # the "todo" is at the Detect3D step
@@ -224,6 +227,11 @@ def _coverage(p: Project, add, ranks, cov):
             part = c["verdict"] == "MARGINAL"
             add("ok" if part or c["verdict"] == "PASS" else "todo", f"{nm_e}: {c['achieved']:.0%} of {c['target']:.0%}" + (" - accepted, EGPC §8.5" if part else "") + (" (Detect3D)" if c.get("source") == "Detect3D" else ""),
                 f"{nm_a}: ‏{c['achieved']:.0%} من {c['target']:.0%}" + (" — مقبول، EGPC §8.5" if part else ""), ref)
+        if h != "fire" and p.philosophy.gas_method == "scenario" and c is not None and c.get("source") != "Scenarios" and h == ("gas" if z.covers("gas") else "toxic"):
+            from .isa_check import scenarios_stale
+            old = scenarios_stale(p, z)
+            add("todo", f"{nm_e}: " + ("the layout changed after the scenarios were answered: answer them again" if old else "the scenario method is chosen but no scenario is entered (step Effectiveness)"),
+                f"{nm_a}: " + ("التوزيع اتغير بعد إجابات السيناريوهات: جاوبها تاني" if old else "الطريقة سيناريوهات ومفيش سيناريو مكتوب (خطوة الفعالية)"), "@eff")
         for t in (c or {}).get("blocked") or []:
             add("todo", f"{t}: something solid stands in the beam - move it or raise it", f"{t}: فيه جسم صلب في مسار الشعاع — حرّكه أو ارفعه", ref)
         if k2 and len(ds) == 1:
@@ -248,7 +256,7 @@ def _d3d(p: Project, add, ranks, stale, cov=None):
     old = [(z, h) for z, h in graded if (z, h) not in have and results_for(p, z.id, h, False)]
     for z, h in have:
         c = cov[f"{z.id}|{h}"]
-        if c["verdict"] == "FAIL":
+        if c["verdict"] == "FAIL" and c.get("source") == "Detect3D":
             add("todo", f"{z.name} / {HAZARD_EN[h]}: Detect3D gives {c['achieved']:.0%} of {c['target']:.0%} - improve the layout and run it again",
                 f"{z.name} / {HAZARD_AR[h]}: ‏Detect3D طلّع {c['achieved']:.0%} من {c['target']:.0%} — حسّن التوزيع وشغّله تاني", "import")
             w, own, his = c.get("whole"), c.get("suite"), c.get("hand")
@@ -286,18 +294,28 @@ def _eff(p: Project, add, cov=None):
         z = p.zone(c.zone_id)
         en, ar = f"{z.name if z else '-'} / {HAZARD_EN.get(c.hazard, c.hazard)}", f"{z.name if z else '-'} / {HAZARD_AR.get(c.hazard, c.hazard)}"
         cv = case_coverage(p, c, cov or {})
-        rrf = c.unmitigated_freq / max(c.tolerable_freq, 1e-30)
-        if cv is None and c.use_mapping_coverage:
-            add("info", f"{en}: needed RRF {rrf:.3g}", f"{ar}: ‏RRF المطلوب {rrf:.3g}", c.id)
-            continue
+        rrf = c.frequency() / max(c.tolerable_freq, 1e-30)
         r = evaluate(c, cv, study_arch(p))
-        add("ok" if r.meets else "warn", f"{en}: risk reduction {r.rrf:.3g} of {rrf:.3g}" + ("" if r.meets else " - not enough: raise the coverage, the availability or the action, or add another layer"),
-            f"{ar}: تقليل الخطورة {r.rrf:.3g} من {rrf:.3g}" + ("" if r.meets else " — مش كفاية: زوّد التغطية أو الإتاحة أو الإجراء، أو ضيف طبقة حماية تانية"), c.id)
+        if r.meets is None:
+            add("info" if cov is None else "warn", f"{en}: needed RRF {rrf:.3g}, no verdict - {r.todo[0][0]}", f"{ar}: ‏RRF المطلوب {rrf:.3g}، ومفيش حكم — {r.todo[0][1]}", c.id)
+        elif r.result == "OPEN":
+            add("warn", f"{en}: no verdict - {r.todo[0][0]}", f"{ar}: مفيش حكم — {r.todo[0][1]}", c.id)
+        else:
+            slow = r.meets is False and r.mitigated_freq <= c.tolerable_freq
+            add("ok" if r.meets else "warn", f"{en}: risk reduction {r.rrf:.3g} of {rrf:.3g}" + ("" if r.meets else f" - too slow: {r.response_s:g} s, allowed {c.t_allowed:g} s" if slow
+                                                                                                else " - not enough: raise the coverage, the availability or the action, or add another layer"),
+                f"{ar}: تقليل الخطورة {r.rrf:.3g} من {rrf:.3g}" + ("" if r.meets else f" — بطيء: {r.response_s:g} ث والمسموح {c.t_allowed:g} ث" if slow
+                                                                  else " — مش كفاية: زوّد التغطية أو الإتاحة أو الإجراء، أو ضيف طبقة حماية تانية"), c.id)
+        more = [t for t in r.todo if r.result != "OPEN" or t != r.todo[0]]
+        if more:
+            add("warn", f"{en}: {len(more)} entries still empty, e.g. {more[0][0]}", f"{ar}: {len(more)} خانة لسه فاضية، زي {more[0][1]}", c.id)
         if rrf > 10:
-            add("warn", f"{en}: needed RRF above 10 - IEC 61511 applies", f"{ar}: ‏RRF المطلوب أعلى من 10 — يطبق IEC 61511", c.id)
+            need = "" if not r.needed_cov else f" The coverage it needs is {r.needed_cov:.1%}, whatever the grade says"
+            add("warn", f"{en}: needed RRF above 10 - IEC 61511 applies, and the grades of Annex A are not meant for it.{need}",
+                f"{ar}: ‏RRF المطلوب أعلى من 10 — يطبق IEC 61511، ودرجات Annex A مش معمولة له." + ("" if not r.needed_cov else f" التغطية المطلوبة {r.needed_cov:.1%} مهما كانت الدرجة"), c.id)
 
 
-def _just(p: Project, add):
+def _just(p: Project, add, cov=None):
     add("ok" if p.assumptions else "todo", f"Assumptions: {len(p.assumptions)}", f"الافتراضات: {len(p.assumptions)}", "assumptions")
     miss = [k for k, _, _ in R.REQUIRED_INPUTS if not p.info.inputs_available.get(k)]
     txt = " ".join(p.assumptions).lower()
@@ -306,6 +324,12 @@ def _just(p: Project, add):
     blank = [d.topic or "?" for d in p.decisions if not d.why]
     if blank:
         add("todo", f"Decision without a reason: {_few(blank)}", f"قرار من غير سبب: {_few(blank)}", "decisions")
+    if p.zones and p.equipment:
+        from . import isa_check as IC
+        rows = IC.check(p, cov)
+        ask = IC.asks(rows)
+        add("warn" if ask else "ok", f"ISA-TR84.00.07 check: {len(ask)} points only you can confirm" if ask else "ISA-TR84.00.07 check: every point is confirmed",
+            f"مراجعة ISA-TR84.00.07: فيه {len(ask)} نقطة محتاجة تأكيدك" if ask else "مراجعة ISA-TR84.00.07: كل النقط متأكدة", "isa", score=1 - len(ask) / max(len(rows), 1))
 
 
 def _report(p: Project, add, cov=None):
@@ -342,16 +366,17 @@ def governing(p: Project, cov: dict | None) -> dict:
     """The coverage that decides, for every graded hazard: the valid Detect3D result where there is one (it comes from the full
     3D model), else the calculation of the suite. Screen, report, register and drawing all read this."""
     from .report import verdict
+    from .isa_check import scenario_result
     from .report_content import _result_for
     out = dict(cov or {})
     k2 = p.philosophy.two_oo_n()
     for z in p.zones:
         for h, r in rank_zone(p, z).items():
-            if r.grade == "N/A" or not results_for(p, z.id, h):
+            if r.grade == "N/A" or not (results_for(p, z.id, h) or scenario_result(p, z, h)):
                 continue
-            _src, one, two, _c0 = _result_for(p, z, h)
+            src, one, two, _c0 = _result_for(p, z, h)
             v = two if k2 else one
-            out[f"{z.id}|{h}"] = {**out.get(f"{z.id}|{h}", {}), "suite": out.get(f"{z.id}|{h}", {}).get("achieved"), "achieved": v, "target": r.target, "verdict": verdict(v, r.target, r.min_acceptable), "source": "Detect3D"}
+            out[f"{z.id}|{h}"] = {**out.get(f"{z.id}|{h}", {}), "suite": out.get(f"{z.id}|{h}", {}).get("achieved"), "achieved": v, "target": r.target, "verdict": verdict(v, r.target, r.min_acceptable, r.strict), "source": "Detect3D" if src == "Detect3D" else "Scenarios"}
     return out
 
 
@@ -362,7 +387,7 @@ def guide(p: Project, cov: dict | None = None, stale: bool = False) -> dict:
     steps, nxt = [], None
     run = {"project": lambda a: _basis(p, a), "plant": lambda a: _model(p, a), "ranking": lambda a: _risk(p, a, ranks),
            "layout": lambda a: _coverage(p, a, ranks, cov), "d3d": lambda a: _d3d(p, a, ranks, stale, cov), "eff": lambda a: _eff(p, a, cov),
-           "just": lambda a: _just(p, a), "report": lambda a: _report(p, a, cov)}
+           "just": lambda a: _just(p, a, cov), "report": lambda a: _report(p, a, cov)}
     for sid, en, ar, sen, sar, ref in STEPS:
         items: list = []
         run[sid](lambda lv, e, a, at="", score=None: items.append({"lv": lv, "en": e, "ar": a, "at": at, "score": score}))

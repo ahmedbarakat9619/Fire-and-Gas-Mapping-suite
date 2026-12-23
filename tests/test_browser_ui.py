@@ -77,3 +77,43 @@ def test_item_from_selected_drawing_lines(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@needs_browser
+def test_recognition_of_a_huge_drawing(tmp_path, monkeypatch):
+    """It asks for the part on the screen, tells how far it is, and Cancel changes nothing."""
+    import time
+
+    import ezdxf
+    from fgsuite.web import server
+    doc = ezdxf.new("R2018", setup=True)
+    doc.header["$INSUNITS"] = 6
+    m = doc.modelspace()
+    for i in range(900):
+        x, y = 14 * (i % 30), 3 * (i // 30)
+        for s in (-.11, .11):
+            m.add_line((x, y + s), (x + 10, y + s), dxfattribs={"layer": "PIPING"})
+    dxf = str(tmp_path / "many.dxf")
+    doc.saveas(dxf)
+    slow = server.State.report
+    monkeypatch.setattr(server.State, "report", lambda self, *a: (time.sleep(.12), slow(self, *a)))     # as slow as a huge one
+    srv, st, url = server.serve(int(os.environ.get("FGS_TEST_PORT", 8900)) + 1, str(tmp_path / "work"), open_browser=False, block=False)
+    try:
+        r = subprocess.run(["node", os.path.join(HERE, "ui", "long.js"), url, dxf, "100", os.environ.get("FGS_SHOTS", "")], capture_output=True, text=True, timeout=300)
+        print(r.stdout)
+        assert r.returncode == 0, "\n".join(x for x in r.stdout.splitlines() if not x.startswith("OK")) + r.stderr
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@needs_browser
+def test_the_isa_check_and_the_effectiveness_step(tmp_path):
+    from fgsuite.web import server
+    srv, _st, url = server.serve(0, str(tmp_path), open_browser=False, block=False)
+    try:
+        r = subprocess.run(["node", os.path.join(HERE, "ui", "isa.js"), url], capture_output=True, text=True, timeout=180)
+        assert r.returncode == 0 and "ALL OK" in r.stdout, r.stdout[-3000:] + r.stderr[-1500:]
+    finally:
+        srv.shutdown()
+        srv.server_close()

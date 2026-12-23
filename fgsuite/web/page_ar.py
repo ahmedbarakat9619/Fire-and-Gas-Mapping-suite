@@ -4,6 +4,18 @@ listed stays English, so a new text never breaks the page. The layout stays left
 
 # one per line: English = Arabic
 AR_T = """
+Suggest items on the screen only=اقترح اللي ظاهر على الشاشة بس
+The whole drawing=الرسمة كلها
+Only what is on the screen=اللي ظاهر على الشاشة بس
+This drawing is very large: recognising all of it can take a few minutes.=الرسمة دي كبيرة جدًا: التعرّف عليها كلها ممكن ياخد كام دقيقة.
+Recognising the drawing=بيتعرّف على الرسمة
+Cancelled: nothing was changed=اتلغى: مفيش حاجة اتغيّرت
+pipes=المواسير
+texts and levels=النصوص والمناسيب
+pipes that belong together=المواسير المتوصلة ببعض
+outlines=حدود الأشكال
+lines near each other=الخطوط القريبة من بعض
+joints and valves on the pipes=الوصلات والمحابس على المواسير
 as its fluid=زي المادة بتاعتها
 From lines=من الخطوط
 From drawing lines=من خطوط الرسمة

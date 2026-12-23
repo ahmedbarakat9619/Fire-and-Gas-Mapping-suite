@@ -369,10 +369,20 @@ def infer_units(width: float, height: float, declared: str = "", text_heights=()
 def entity_in_window(e, window) -> bool:
     if not window:
         return True
-    b = bbox.extents([e])
+    x0, y0, x1, y1 = window
+    idx, h = getattr(e.doc, "_fgs_index", None), e.dxf.get("handle", "")
+    if idx is not None and h:                    # measured when the drawing was opened: a line of it outside settles the question
+        r = idx.reach().get(h)
+        tol = 1e-6 * (1 + max(abs(v) for v in window))
+        if r is not None and (r[0] < min(x0, x1) - tol or r[2] > max(x0, x1) + tol or r[1] < min(y0, y1) - tol or r[3] > max(y0, y1) + tol):
+            return False
+        b = idx.extents.get(h)
+        if b is None:
+            b = idx.extents[h] = bbox.extents([e])
+    else:
+        b = bbox.extents([e])
     if not b.has_data:
         return False
-    x0, y0, x1, y1 = window
     return b.extmin.x >= min(x0, x1) and b.extmax.x <= max(x0, x1) and b.extmin.y >= min(y0, y1) and \
         b.extmax.y <= max(y0, y1)
 
@@ -662,8 +672,20 @@ class DrawingIndex:
         from collections import Counter
         prog = progress or (lambda pct, msg="": None)
         self.path = path
+        self.extents, self._reach = {}, None      # handle -> size of the whole entity, when it was asked for
         with no_gc():
             self._build(prog, np, Counter)
+        self.doc._fgs_index = self
+
+    def reach(self) -> dict:
+        """Handle of every entity with lines -> the box round these lines (a little less than the entity may cover)."""
+        if self._reach is None:
+            out = {}
+            for h, (x0, y0, x1, y1) in zip(self.handles, self.bbox.tolist()):
+                q = out.get(h)
+                out[h] = (x0, y0, x1, y1) if q is None else (min(q[0], x0), min(q[1], y0), max(q[2], x1), max(q[3], y1))
+            self._reach = out
+        return self._reach
 
     def _build(self, prog, np, Counter):
         path = self.path

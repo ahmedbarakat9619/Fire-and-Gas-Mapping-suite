@@ -56,6 +56,7 @@ class ProjectInfo:
     phase: str = "feed"  # feed | detailed | existing
     location: str = "onshore"  # onshore | offshore
     manned: str = "manned"  # manned | unmanned
+    ambient_c: float = 25.0  # a liquid kept below its boiling point counts as gas when this is above that point (ISA Fig. A.3)
     inputs_available: dict = field(default_factory=dict)  # key -> bool
     notes: str = ""
 
@@ -173,6 +174,9 @@ class Zone:
     # graded volume: "equipment" = equipment + buffer (EGPC 8.2.2.1); "zone" = whole zone box minus null-zones
     graded_mode: str = "equipment"
     buffer_m: Optional[float] = None       # graded distance round the equipment of this zone (None = the one of the study)
+    escape: str = ""                       # how long people need to get out, when it is worse than the occupancy says (keys of OCCUPANCY; ISA A.2)
+    optical: float = 1.0                   # share of the range of flame detectors left in the fog, dust or sun of this place (ISA B.2.2)
+    optical_note: str = ""                 # why
 
     def covers(self, hazard: str) -> bool:
         return self.hazards in ("all", "", None) or self.hazards == hazard
@@ -356,6 +360,7 @@ class Scenario:
     weight: float = 1.0  # conditional probability (e.g. wind direction)
     detected_1oon: bool = False
     detected_2oon: bool = False
+    sig: str = ""  # the layout the two answers belong to (integrity.fingerprint)
 
 
 @dataclass
@@ -373,8 +378,41 @@ class EffectivenessCase:
     logic_pfd: float = 4.4e-4
     final_ldu: float = 1.4e-6
     final_ti_h: float = 8760.0
-    mitigation_eff: float = 1.0
-    mitigation_basis: str = "Process isolation within design basis (ISA Annex C cat.1)"
+    mitigation_eff: float = 0.95
+    mitigation_basis: str = ""
+    mitigation_cat: str = ""       # ISA Annex C: "1" isolation | "2" active suppression | "3" evacuation or shelter
+    mitigation_ref: str = ""       # what confirms the value: test, drill record, study
+    coverage_ref: str = ""         # source of a typed coverage
+    availability_ref: str = ""     # what confirms the availability: prior use, standard, SIL calculation
+    # where the frequency comes from; with ``f_leak`` it is calculated: leak frequency x sources x ignition x presence
+    consequence: str = ""
+    freq_basis: str = ""
+    f_leak: Optional[float] = None
+    f_sources: Optional[float] = None
+    f_ignition: Optional[float] = None
+    f_presence: Optional[float] = None
+    # response time in seconds: from the start of the hazard to the end of the action, against what is allowed
+    t_detect: Optional[float] = None
+    t_logic: Optional[float] = None
+    t_final: Optional[float] = None
+    t_action: Optional[float] = None
+    t_allowed: Optional[float] = None
+    trip_mode: str = "de_energise"  # de_energise | energise (then power, wiring and utilities count too: support_pfd)
+    support_pfd: float = 0.0
+    shared_with: str = ""          # equipment shared with the control system or a SIF, "none" when there is none
+
+    def frequency(self) -> float:
+        """Per year, without the system: built up from its parts when the leak frequency is given."""
+        if not self.f_leak or self.f_leak <= 0:
+            return self.unmitigated_freq
+        f = self.f_leak
+        for v in (self.f_sources, self.f_ignition, self.f_presence):
+            f *= 1.0 if v is None else v
+        return f
+
+    def response_s(self) -> Optional[float]:
+        t = [v for v in (self.t_detect, self.t_logic, self.t_final, self.t_action) if v is not None]
+        return sum(t) if t else None
 
 
 @dataclass
@@ -427,6 +465,7 @@ class Project:
     background: dict = field(default_factory=dict)  # plot image: path, x0, y0, x1, y1
     grid_res_m: float = 1.0
     d3d_settings: dict = field(default_factory=dict)
+    isa: dict = field(default_factory=dict)  # what the engineer confirmed of ISA-TR84.00.07: key of isa_check.ITEMS -> reference
 
     # ------------------------------------------------------------------ helpers
     def zone(self, zid: str) -> Optional[Zone]:
@@ -504,6 +543,7 @@ class Project:
         p.background = dict(d.get("background", {}))
         p.grid_res_m = float(d.get("grid_res_m", 1.0))
         p.d3d_settings = dict(d.get("d3d_settings", {}))
+        p.isa = {str(k): str(v) for k, v in dict(d.get("isa") or {}).items()}
         p.streams = [_from_dict(Stream, x) for x in d.get("streams", [])]
         if "flame_range_max" not in (d.get("philosophy") or {}) and any(x.kind == "flame" for x in p.detectors):
             p.d3d_settings["range_changed"] = True         # said in the basis until the engineer has seen it: its coverage was made without a limit

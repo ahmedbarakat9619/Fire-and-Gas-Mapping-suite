@@ -26,6 +26,10 @@ def _pct(v):
 def _result_for(project, z, hz):
     """(source, >=1ooN, >=2ooN, cov0) preferring Detect3D results over the screening engine."""
     from .integrity import results_for
+    from .isa_check import scenario_result
+    sc = scenario_result(project, z, hz)
+    if sc:
+        return "scenarios", sc[0], sc[1], 1 - sc[0]
     d3 = results_for(project, z.id, hz)
     if d3:
         x = d3[-1]
@@ -44,11 +48,9 @@ def set_points(project, d) -> str:
         return "-"
     lo, hi, u = {"opgd": (ph.opgd_alarm_lelm, ph.opgd_action_lelm, "LEL.m"), "toxic": (ph.toxic_alarm_ppm, ph.toxic_action_ppm, "ppm")}.get(
         d.kind, (ph.point_alarm_pct, ph.point_action_pct, "% LEL"))
-    if d.alarm_low is not None:
-        lo = d.alarm_low
-    if d.alarm_high is not None:
-        hi = d.alarm_high
-    return f"{lo:g} / {hi:g} {d.alarm_unit or u}"
+    from .coverage import _in_unit
+    lo, hi = (_in_unit(d.kind, own, d.alarm_unit) or v for own, v in ((d.alarm_low, lo), (d.alarm_high, hi)))      # what the coverage is calculated with
+    return f"{lo:g} / {hi:g} {u}"
 
 
 def duty(project, d) -> str:
@@ -71,8 +73,8 @@ def summary_rows(project) -> list:
                 continue
             src, one, two, _c0 = _result_for(project, z, hz)
             val = two if ph.two_oo_n() else one
-            out.append((z.name, hz, r.grade, r.target, "Detect3D" if src == "Detect3D" else "Suite (preliminary)", val, r.min_acceptable,
-                        verdict(val, r.target, r.min_acceptable)))
+            out.append((z.name, hz, r.grade, r.target, {"Detect3D": "Detect3D", "scenarios": "Scenarios (entered)"}.get(src, "Suite (preliminary)"), val, r.min_acceptable,
+                        verdict(val, r.target, r.min_acceptable, r.strict)))
     return out
 
 
@@ -87,6 +89,34 @@ def open_points(project, rows, d3d_stale: bool = False) -> list[dict]:
     return guide(project, cov, d3d_stale)["open"]
 
 
+def isa_rows(project, rows) -> list:
+    """The ISA check as rows of a table; ``rows`` from ``summary_rows``."""
+    from .isa_check import STATE, check
+    ids = {z.name: z.id for z in project.zones}
+    cov = {f"{ids[n]}|{h}": {"achieved": v, "target": t, "verdict": res} for n, h, _g, t, _s, v, _m, res in rows if v is not None}
+    return [(r["clause"], r["en"], STATE[r["state"]][0], "; ".join(x for x in (f"Reference: {r['answer']}" if r["answer"] else "", r["note"]) if x) or "-") for r in check(project, cov)]
+
+
+REQ_HEAD = ("Zone / hazard", "Set points and voting", "Coverage", "PFD sensor / logic / final (architecture, test interval)", "Action", "Response / allowed, s", "Trip mode", "Shared equipment")
+
+
+def requirement_rows(project) -> list:
+    from .effectiveness import case_coverage, evaluate, study_arch
+    ph, arch, out = project.philosophy, study_arch(project), []
+    sp = {"fire": "-", "gas": f"point {ph.point_alarm_pct:g} / {ph.point_action_pct:g} %LEL, open path {ph.opgd_alarm_lelm:g} / {ph.opgd_action_lelm:g} LEL.m",
+          "toxic": f"{ph.toxic_alarm_ppm:g} / {ph.toxic_action_ppm:g} ppm"}
+    for c in project.effectiveness:
+        z, r = project.zone(c.zone_id), evaluate(c, case_coverage(project, c), arch)
+        need = "-" if r.needed_cov is None else "> 100 %" if r.needed_cov > 1 else f"{r.needed_cov:.0%}"
+        out.append((f"{z.name if z else '-'} / {HAZARD_EN.get(c.hazard, c.hazard)}", f"{sp.get(c.hazard, '-')}; alarm {ph.alarm_voting}, action {ph.action_voting}",
+                    f"{'not known' if r.meets is None else format(r.coverage, '.0%')}, needed {need}",
+                    f"{r.pfd_sensor:.1e} ({arch}, {c.sensor_ldu:.1e} /h, {c.sensor_ti_h / 730:.0f} months) / {r.pfd_logic:.1e} / {r.pfd_final:.1e} ({c.final_ldu:.1e} /h, {c.final_ti_h / 730:.0f} months)",
+                    {"fire": ph.fire_actions, "gas": ph.gas_actions, "toxic": ph.toxic_actions}.get(c.hazard, "-"),
+                    f"{'not stated' if r.response_s is None else format(r.response_s, 'g')} / {'not stated' if not c.t_allowed else format(c.t_allowed, 'g')}",
+                    "energise to trip" if c.trip_mode == "energise" else "de-energise to trip", c.shared_with.strip() or "not stated"))
+    return out
+
+
 def recommendations(project, rows) -> list[str]:
     """What still has to be done or watched, from the state of the study."""
     from .integrity import results_for
@@ -97,7 +127,16 @@ def recommendations(project, rows) -> list[str]:
     if bad:
         out.append(f"Improve the layout of {', '.join(bad)}: re-aim or add detectors, or justify a different design basis, until the minimum acceptable coverage is reached.")
     if any(r[7] == "MARGINAL" for r in rows):
-        out.append("The coverage of the zones marked MARGINAL is accepted under EGPC §8.5 (80 %); record the acceptance of the company for them.")
+        out.append("The coverage of the zones marked MARGINAL is accepted under EGPC §8.5 (80 %), which is below the target of ISA-TR84.00.07 for the grade; record the acceptance of the company for them.")
+    top = sorted({r[0] for r in rows if r[2] == "A*"})
+    if top:
+        qra = (project.isa.get("astar") or "").strip()
+        out.append(f"Grade A* ({', '.join(top)}) asks for a coverage above 90 % and for a further risk study (QRA) that also sets the availability and the mitigation (ISA Annex A.8). "
+                   + (f"Reference: {qra}." if qra else "No such study is named in this revision."))
+    if project.detectors:
+        done, per = (project.isa.get("asbuilt") or "").strip(), (project.isa.get("review") or "").strip()
+        out.append("After installation, check the kind, position, height and aim of every detector on site and calculate the coverage again with what was built (ISA §5.3)." + (f" Record: {done}." if done else ""))
+        out.append("Repeat the mapping after every change of the plant, and review it at a fixed interval (ISA §5.4, §5.5)" + (f": {per}." if per else "; the interval is not stated yet."))
     if any(r[4] != "Detect3D" for r in rows):
         out.append("Verify the layout in Detect3D on the 60 % / 90 % 3D model before the detectors are purchased (ISA §5.2); the coverage in this revision is a preliminary calculation"
                    + ("." if all(r[4] != "Detect3D" for r in rows) else " for the zones without a Detect3D result."))
@@ -282,6 +321,7 @@ def blocks(project, images: list | None = None, include_screening_maps: bool = F
     except Exception:  # noqa: BLE001
         pass
 
+    from .report import verdict
     B.append(("h1", "RESULTS AND INTERPRETATION"))
     rows = []
     for z in project.zones:
@@ -292,9 +332,9 @@ def blocks(project, images: list | None = None, include_screening_maps: bool = F
                 continue
             src, one, two, c0 = _result_for(project, z, hz)
             val = two if ph.two_oo_n() else one
-            res = "-" if val is None else ("Met" if val >= r.target else (
+            res = "-" if val is None else ("Met" if verdict(val, r.target, r.min_acceptable, r.strict) == "PASS" else (
                 "Accepted (>= minimum)" if r.min_acceptable and val >= r.min_acceptable else "Not met"))
-            rows.append([z.name, HAZARD_EN[hz], _pct(c0), _pct(one), _pct(two), f"{r.target:.0%}", res])
+            rows.append([z.name, HAZARD_EN[hz], _pct(c0), _pct(one), _pct(two), ("> " if r.strict else "") + f"{r.target:.0%}", res])
     B.append(("table", "Detector coverage results", ["Zone", "Hazard", "0ooN", ">= 1ooN", ">= 2ooN", "Target",
                                                      "Result"], rows, [1500, 1700, 1100, 1200, 1200, 1100, 1800]))
     for s in interpretation(project):
@@ -337,7 +377,7 @@ def blocks(project, images: list | None = None, include_screening_maps: bool = F
             val = two if ph.two_oo_n() else one
             if val is not None:
                 allz.append((z.name, hz, val, r.target, r.min_acceptable))
-    ok = all(v >= t or (m is not None and v >= m) for _, _, v, t, m in allz) if allz else False
+    ok = bool(allz) and not any(x[7] == "FAIL" for x in summary_rows(project))
     n = {k: sum(1 for d in project.detectors if d.kind == k) for k in ("flame", "opgd", "point_gas", "toxic")}
     parts = [f"{v} {R.DETECTOR_KINDS[k].lower()}{'s' if v > 1 else ''}" for k, v in n.items() if v]
     B.append(("p", f"The proposed layout comprises {', '.join(parts) if parts else 'no detectors'}."))

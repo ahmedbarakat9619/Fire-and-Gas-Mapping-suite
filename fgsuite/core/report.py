@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as _dt
 import os
 import tempfile
+from dataclasses import replace
 
 from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
@@ -18,10 +19,10 @@ from .integrity import results_for, stale
 from . import refdata as R
 from .coverage import achieved, graded_buffer, result
 from .design_basis import all_decisions, range_cap, zone_basis
-from .effectiveness import case_coverage, evaluate, study_arch
+from .effectiveness import MITIGATION, case_coverage, evaluate, study_arch
 from .model import Project
 from .plotting import save_layout, save_zone_map, save_zones
-from .report_content import aim, duty, open_points, recommendations, set_points, summary_rows
+from .report_content import REQ_HEAD, aim, duty, isa_rows, open_points, recommendations, requirement_rows, set_points, summary_rows
 from .ranking import HAZARD_EN, HAZARDS, rank_equipment, rank_zone
 
 NAVY = RGBColor(0x1F, 0x38, 0x64)
@@ -121,10 +122,11 @@ def _pct(v):
     return "-" if v is None else f"{v * 100:.1f} %"
 
 
-def verdict(value, target, min_acc):
+def verdict(value, target, min_acc, strict=False):
+    """``strict``: more than the target is asked, not the target itself (grade A*)."""
     if value is None or target is None:
         return "-"
-    if value >= target - 1e-9:
+    if value >= target - 1e-9 and not (strict and value <= target + 1e-9):
         return "PASS"
     if min_acc is not None and value >= min_acc - 1e-9:
         return "MARGINAL"
@@ -384,7 +386,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
             basis = {"fire": f"{b.fire_rho_kw:g} kW", "gas": f"{b.gas_cloud_m:g} m cloud",
                      "toxic": f"{b.toxic_cloud_m:g} m cloud"}[hz] if r.grade != "N/A" else "-"
             rows.append((z.name, HAZARD_EN[hz], f"{r.rank:g}" if r.grade != "N/A" else "-", r.governing_tag or "-",
-                         r.grade + (" (override)" if r.overridden else ""), _pct(r.target), _pct(r.min_acceptable),
+                         r.grade + (" (override)" if r.overridden else ""), r.target_text, _pct(r.min_acceptable),
                          basis))
     _table(doc, ["Zone", "Hazard", "Rank", "Governing item", "Grade", "Target", "Min. acceptable", "Design basis"],
            rows, font=7)
@@ -458,7 +460,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                 cr = result(project, z, hz)
                 val = achieved(project, cr)
                 rows.append((z.name, HAZARD_EN[hz], "Suite (preliminary)", _pct(cr.f0), _pct(cr.f1), _pct(cr.f2),
-                             _pct(cr.cov_1oon), _pct(cr.cov_2oon), _pct(r.target), verdict(val, r.target, r.min_acceptable)))
+                             _pct(cr.cov_1oon), _pct(cr.cov_2oon), r.target_text, verdict(val, r.target, r.min_acceptable, r.strict)))
                 img = save_zone_map(os.path.join(tmp, f"{z.id}_{hz}.png"), project, z, cr, hz,
                                     f"{z.name} - {HAZARD_EN[hz]} coverage (worst level, graded volume)")
                 maps.append((img, f"{z.name} - {HAZARD_EN[hz]}: 1ooN {cr.cov_1oon:.0%}, 2ooN {cr.cov_2oon:.0%}"))
@@ -469,8 +471,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                 src = (f"Detect3D {x.d3d_version}".strip() + (f" - {x.d3d_zone}" if x.d3d_zone else f" ({x.method})")
                        + (f", grade {x.grade} row" if x.grade else ""))
                 rows.append((z.name, HAZARD_EN[hz], src, _pct(x.cov_0), _pct(x.cov_1),
-                             _pct(x.cov_2plus), _pct(one), _pct(two), _pct(r.target),
-                             "OUT OF DATE" if stale(project, x) else verdict(val, r.target, r.min_acceptable)))
+                             _pct(x.cov_2plus), _pct(one), _pct(two), r.target_text,
+                             "OUT OF DATE" if stale(project, x) else verdict(val, r.target, r.min_acceptable, r.strict)))
     _table(doc, ["Zone", "Hazard", "Source", "0 det.", "1 det.", "2+ det.", "1ooN", "2ooN", "Target", "Result"],
            rows, font=7)
     doc.add_paragraph("PASS = target achieved; MARGINAL = below target but >= EGPC §8.5 minimum acceptable 80 % "
@@ -530,25 +532,40 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
             z = project.zone(c.zone_id)
             cov = case_coverage(project, c)
             er = evaluate(c, cov, study_arch(project))
+            known = er.meets is not None
             doc.add_heading(f"{z.name if z else '-'} - {HAZARD_EN.get(c.hazard, c.hazard)}", 2)
             _table(doc, ["Parameter", "Value"], [
                 ("Function type", c.function_type),
-                ("Unmitigated frequency", f"{c.unmitigated_freq:.2e} /yr"),
+                ("Consequence reduced", c.consequence.strip() or "not stated"),
+                ("Unmitigated frequency", f"{er.unmitigated:.2e} /yr" + (" = " + " x ".join(f"{v:g}" for v in (c.f_leak, c.f_sources, c.f_ignition, c.f_presence) if v is not None)
+                                                                        if c.f_leak else "") + f" - source: {c.freq_basis.strip() or 'not stated'}"),
                 ("Tolerable frequency", f"{c.tolerable_freq:.2e} /yr"),
                 ("Required RRF / effectiveness", f"{er.required_rrf:.1f} / {er.required_eff:.1%}"),
-                ("Detector coverage", f"{er.coverage:.1%}"),
+                ("Detector coverage", "not known" if not known else f"{er.coverage:.1%} - " + (
+                    f"typed, source: {c.coverage_ref.strip() or 'not stated'}; the mapping gives {_pct(case_coverage(project, replace(c, use_mapping_coverage=True)))}"
+                    if er.coverage_from == "typed" else "from the mapping of this study")),
+                ("Coverage this risk needs", "-" if er.needed_cov is None else "more than 100 %: not reachable" if er.needed_cov > 1 else f"{er.needed_cov:.1%}"),
                 ("PFDavg sensor / logic / final", f"{er.pfd_sensor:.2e} / {er.pfd_logic:.2e} / {er.pfd_final:.2e}"),
-                ("FGS safety availability", f"{er.availability:.2%}"),
-                ("Mitigation effectiveness", f"{er.mitigation:.0%} - {c.mitigation_basis}"),
-                ("FGS effectiveness", f"{er.effectiveness:.1%}"),
-                ("Achieved RRF", f"{er.rrf:.1f}"),
-                ("Mitigated frequency", f"{er.mitigated_freq:.2e} /yr"),
-                ("Result", "PASS" if er.meets else "FAIL"),
+                ("FGS safety availability", f"{er.availability:.2%} - confirmed by: {c.availability_ref.strip() or 'not stated'}"),
+                ("Mitigation effectiveness", f"{er.mitigation:.0%}" + (f" - {MITIGATION[c.mitigation_cat]}" if c.mitigation_cat in MITIGATION else "")
+                 + (f" - {c.mitigation_basis.strip()}" if c.mitigation_basis.strip() else "") + (f" - confirmed by: {c.mitigation_ref.strip() or 'not stated'}" if c.function_type == "mitigative" else "")),
+                ("FGS effectiveness", f"{er.effectiveness:.1%}" if known else "not known"),
+                ("Achieved RRF", f"{er.rrf:.1f}" if known else "not known"),
+                ("Mitigated frequency", f"{er.mitigated_freq:.2e} /yr" if known else "not known"),
+                ("Response time", "not stated" if er.response_s is None else f"{er.response_s:g} s" + (f", allowed {c.t_allowed:g} s" if c.t_allowed else ", allowed time not stated")),
+                ("Result", {"PASS": "PASS", "FAIL": "FAIL"}.get(er.result) or f"OPEN - no verdict: {er.todo[0][0]}"),
             ], widths=[6, 10])
-            _table(doc, ["Event tree branch", "Probability", "Outcome"],
-                   [(b[0], f"{b[1]:.4f}", b[2]) for b in er.branches], widths=[9, 3, 4])
+            if known:
+                _table(doc, ["Event tree branch", "Probability", "Outcome"],
+                       [(b[0], f"{b[1]:.4f}", b[2]) for b in er.branches], widths=[9, 3, 4])
             for n in er.notes:
                 doc.add_paragraph(n, style="List Bullet")
+            miss = er.todo[1:] if er.result == "OPEN" else er.todo
+            if miss:
+                doc.add_paragraph("Still to be stated for this function: " + "; ".join(t[0] for t in miss) + ".")
+        doc.add_heading("Performance requirements of the functions", 2)
+        doc.add_paragraph("Input to the safety requirements specification (ISA-TR84.00.07 §4.6.7, §4.6.11).")
+        _table(doc, list(REQ_HEAD), requirement_rows(project), font=7)
 
     # ------------------------------------------------------------------ 11 assumptions
     H1("Assumptions")
@@ -565,6 +582,12 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
     ]
     for a in base_assumptions + list(project.assumptions):
         doc.add_paragraph(a, style="List Bullet")
+
+    # ------------------------------------------------------------------ ISA check
+    H1("ISA-TR84.00.07 Compliance Check")
+    doc.add_paragraph("The requirements are given in the words of this program; the clause numbers refer to ISA-TR84.00.07-2018, which is guidance and not a mandatory standard.")
+    chk = isa_rows(project, summary_rows(project))
+    _table(doc, ["Clause", "Requirement", "State", "How it is met, or what is open"], chk, widths=[3, 6, 2, 6], font=7)
 
     # ------------------------------------------------------------------ 12 software
     H1("Software and Calculations")

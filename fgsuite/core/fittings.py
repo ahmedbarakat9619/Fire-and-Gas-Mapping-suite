@@ -11,6 +11,7 @@ the outlines are closed, cut by a centre line, by bolts or by a hand-wheel, nor 
 from __future__ import annotations
 
 import math
+from functools import cached_property
 
 import numpy as np
 
@@ -75,13 +76,13 @@ class _Local:
 
     def __init__(self, g, p, t, lo, hi, half=HALF):
         c = [(p[0] + t[0] * s - t[1] * k, p[1] + t[1] * s + t[0] * k) for s in (lo, hi) for k in (-half, half)]
-        i = g._seg_grid.query(min(q[0] for q in c), min(q[1] for q in c), max(q[0] for q in c), max(q[1] for q in c))
+        i = g._seg_grid.query(min(q[0] for q in c), min(q[1] for q in c), max(q[0] for q in c), max(q[1] for q in c), raw=True)
         S = g.segs[i]
         dx, dy, ex, ey = S[:, 0] - p[0], S[:, 1] - p[1], S[:, 2] - p[0], S[:, 3] - p[1]
         A = np.stack([dx * t[0] + dy * t[1], dy * t[0] - dx * t[1], ex * t[0] + ey * t[1], ey * t[0] - ex * t[1]], 1)
         A = np.where((A[:, 2] < A[:, 0])[:, None], A[:, [2, 3, 0, 1]], A)
         m = (A[:, 2] >= lo) & (A[:, 0] <= hi) & (np.minimum(A[:, 1], A[:, 3]) <= half) & (np.maximum(A[:, 1], A[:, 3]) >= -half)
-        A = A[m]
+        A = A[m][np.unique(i[m], return_index=True)[1]]            # the cells give a line more than once
         d = A[:, 2:] - A[:, :2]
         L = np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-12)
         cr, al = np.abs(d[:, 0]) <= SIN * L, np.abs(d[:, 1]) <= SIN * L
@@ -106,8 +107,7 @@ class Axis:
         # lines across: (s, width, drawn right through); the middle may be hidden behind something
         self.faces = []
         self.wide = L.cross_lines()
-        self.k0 = k0
-        self.slant = L.slope - [0, k0, 0, k0]                    # sloping lines of one side too
+        self.k0, self._loc = k0, L
         for s, iv in self.wide:
             left, right = [(b - k0, a < k0) for a, b in iv if b > k0], [(k0 - a, b > k0) for a, b in iv if a < k0]
             for w, full in left:
@@ -115,24 +115,34 @@ class Axis:
                 if m and w > .015:
                     v = min(m, key=lambda v: abs(v[0] - w))
                     self.faces.append((s, w + v[0], full and v[1]))
-        # pairs of lines along: (width, s0, s1)
-        A = L.along
+
+    @cached_property
+    def slant(self):
+        """The sloping lines, those of one side too."""
+        return self._loc.slope - [0, self.k0, 0, self.k0]
+
+    @cached_property
+    def strips(self):
+        """Pairs of lines along: [(width, s0, s1)]."""
+        A, k0 = self._loc.along, self.k0
         k = (A[:, 1] + A[:, 3]) / 2 - k0
         G, k, a0, a1 = _groups(k), k.tolist(), A[:, 0].tolist(), A[:, 2].tolist()
         G = [(_mean(k, q), _union([(a0[i], a1[i]) for i in q], .002)) for q in G]
         up, dn = [q for q in G if q[0] > .006], [(-q[0], q[1]) for q in G if q[0] < -.006]
-        self.strips = []
+        out = []
         for a, ia in up:
             for b, ib in dn:
                 if abs(a - b) <= .01 * (a + b) + .0012:
                     for u0, u1 in ia:
                         for v0, v1 in ib:
                             if min(u1, v1) - max(u0, v0) > .002:
-                                self.strips.append((a + b, max(u0, v0), min(u1, v1)))
-        self.strips.sort(key=lambda q: q[1])
-        # pairs of inclined lines: (s0, w0, s1, w1), s0 < s1
-        A = L.slope - np.array([0, k0, 0, k0])
-        self.raw = A
+                                out.append((a + b, max(u0, v0), min(u1, v1)))
+        return sorted(out, key=lambda q: q[1])
+
+    @cached_property
+    def slopes(self):
+        """Pairs of inclined lines: [(s0, w0, s1, w1)], s0 < s1."""
+        A = self.slant
         m = (A[:, 1] * A[:, 3] < 0) & (np.minimum(np.abs(A[:, 1]), np.abs(A[:, 3])) > .005)
         if m.any():                                              # a line of a bow tie drawn from corner to corner: two halves
             X = A[m]
@@ -140,14 +150,14 @@ class Axis:
             o = np.zeros(len(X))
             A = np.concatenate([A[~m], np.stack([X[:, 0], X[:, 1], c, o], 1), np.stack([c, o, X[:, 2], X[:, 3]], 1)])
         P, N = A[A[:, 1] + A[:, 3] > 0], A[A[:, 1] + A[:, 3] < 0]
-        self.slopes = []
         if len(P) and len(N):
             N = N[np.argsort(N[:, 0])] * np.array([1, -1, 1, -1])
             u, v = np.searchsorted(N[:, 0], P[:, 0] - .0025), np.searchsorted(N[:, 0], P[:, 0] + .0025, "right")
             i = np.repeat(np.arange(len(P)), v - u)
             j = np.arange(len(i)) - np.repeat(np.cumsum(v - u) - (v - u), v - u) + np.repeat(u, v - u)
             i = np.unique(i[np.abs(P[i] - N[j]).max(1) <= .0025])
-            self.slopes = [(q[0], 2 * abs(q[1]), q[2], 2 * abs(q[3])) for q in P[i].tolist()]
+            return [(q[0], 2 * abs(q[1]), q[2], 2 * abs(q[3])) for q in P[i].tolist()]
+        return []
 
     def cover(self, w, a, b, tol=.012):
         """Share of [a, b] where two edges w apart are drawn."""
@@ -228,7 +238,7 @@ class Axis:
 
     def _ball(self, a, b, W, most=.95):
         """Radius of a ball drawn between a and b (its chords have one centre on the axis)."""
-        A = self.raw
+        A = self.slant
         m = (A[:, 0] >= a - .02) & (A[:, 2] <= b + .02) & (np.abs(A[:, 1] - A[:, 3]) > 1e-9)
         A = A[m]
         if len(A) < 6:
@@ -327,6 +337,9 @@ class Axis:
 
     def welded(self):
         """Valves without flanges: the pipe narrows to a ball (or to a point, the bow tie) and widens again."""
+        A = np.abs(self.slant[:, [1, 3]])                        # both halves of a bow tie: a line that gets much narrower, or crosses the axis
+        if not ((A.min(1) < .85 * A.max(1) + .001) | (self.slant[:, 1] * self.slant[:, 3] < 0)).any():
+            return []
         dn = [(a, wa, b, wb) for a, wa, b, wb in self.slopes if wb < .85 * wa and _std(wa, .02)]
         up = [(a, wa, b, wb) for a, wa, b, wb in self.slopes if wa < .85 * wb and _std(wb, .02)]
         out = []

@@ -14,11 +14,12 @@ import re
 import threading
 import time
 import zlib
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import numpy as np
 
 from ..core import refdata as R
+from ..core.isa_check import stamp_scenarios
 from ..core.model import (Detector, Fitting, LeakSource, Obstacle, PipeRun, Project, UserDecision)
 from . import native
 
@@ -108,7 +109,7 @@ class Study:
                     shared.setdefault(e.id, {})[z.id] = rank_row(e, z)
         for e in p.equipment:
             z = p.zone(e.zone_id)
-            ph, why = determine_phase(e)
+            ph, why = determine_phase(e, p.info.ambient_c)
             row = {"phase": ph, "phase_why": why}
             if z:
                 row["rank"] = rank_row(e, z)
@@ -125,6 +126,11 @@ class Study:
         except Exception:  # noqa: BLE001
             method = None
         link = self.drawing_link()
+        try:
+            from ..core import isa_check as IC
+            isa = IC.check(p, self.known_coverage())
+        except Exception as ex:  # noqa: BLE001
+            isa = [{"key": "error", "clause": "", "en": str(ex), "ar": str(ex), "state": "open", "note": "", "note_ar": "", "at": "", "ask": "", "ask_ar": "", "answer": ""}]
         from ..core import placement as PL
         from ..core import workflow as WF
         from ..core.integrity import stale
@@ -132,7 +138,7 @@ class Study:
                         for hz in HAZ if z.covers(hz)} for z in p.zones}
         cov = self.known_coverage()
         return {"governs": {k: v for k, v in WF.governing(p, None).items()}, "gas_alt": {z.id: rank_zone(p, z, not ign)["gas"].grade for z in p.zones if z.covers("gas")}, "place": place, "guide": WF.guide(p, cov, link["results_stale"]), "coverage": cov, "d3d_stale": [i for i, x in enumerate(p.d3d_results) if stale(p, x)], "ranking": ranking, "basis": basis, "vertical": vert, "equipment": eq, "decisions": dec,
-                "drawing": link, "method": method, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
+                "drawing": link, "method": method, "isa": isa, "null_issues": ZR.null_zone_issues(p), "readiness": self.readiness(ranking)}
 
     def readiness(self, ranking) -> list:
         from ..core.integrity import results_for
@@ -208,7 +214,7 @@ class Study:
                 "flame_lib": R.FLAME_DETECTOR_LIBRARY, "default_flame": R.DEFAULT_FLAME, "user_flame": self.own_default().get("name", ""), "gas_lib": R.GAS_DETECTOR_LIBRARY,
                 "det_kinds": R.DETECTOR_KINDS, "det_kinds_ar": R.DETECTOR_KIND_AR,
                 "required_inputs": R.REQUIRED_INPUTS, "fluids": FL.names(self.p),
-                "min_setpoint": R.MIN_SETPOINT_BY_GAS, "egpc": R.EGPC, "isa": R.ISA,
+                "escape": {k: v[1] for k, v in R.ESCAPE.items()}, "escape_ar": R.ESCAPE_AR, "min_setpoint": R.MIN_SETPOINT_BY_GAS, "egpc": R.EGPC, "isa": R.ISA,
                 "native_dialogs": native.available(), "folder_dialog": native.has_folders()}
 
     def state(self, with_refs=False) -> dict:
@@ -256,7 +262,7 @@ class Study:
                     row["blocked"] = [q.tag for q in zone_detectors_for(p, z, hz) if q.kind == "opgd" and beam_blocked(q, solids)]
                     if cr.n_points:
                         v = achieved(p, cr)
-                        row.update(achieved=_r(v), cov1=_r(cr.cov_1oon), cov2=_r(cr.cov_2oon), verdict=verdict(v, r.target, r.min_acceptable),
+                        row.update(achieved=_r(v), cov1=_r(cr.cov_1oon), cov2=_r(cr.cov_2oon), verdict=verdict(v, r.target, r.min_acceptable, r.strict),
                                    gap=PL.gap(cr, need), whole=_r(cr.whole_box(need)) if z.graded_mode != "zone" and p.zone_equipment(z.id) else None)
                 out[f"{z.id}|{hz}"] = row
         self.cov_cache["all"] = (sig, out)
@@ -480,7 +486,7 @@ class Study:
         nz, ny, nx = g.shape
         r = rank_zone(p, z)[hz]
         val, n = q["achieved"], q["n"]
-        vd = verdict(val, r.target, r.min_acceptable) if val is not None else "-"
+        vd = verdict(val, r.target, r.min_acceptable, r.strict) if val is not None else "-"
         c1, c2 = q["cov1"], q["cov2"]
         gp = PL.gap(SimpleNamespace(grid=SimpleNamespace(graded=q["graded"], pts=g.pts), counts=q["counts"]), q["k"]) if n else None
         return {"zone": zid, "hazard": hz, "xs": [_r(v, 3) for v in g.xs], "ys": [_r(v, 3) for v in g.ys],
@@ -775,6 +781,7 @@ class Study:
 
         from ..core import cad_convert as K
         from ..core import cad_study as CS
+        from ..core import progress as PG
         p, proc = self.p, CS.ProcessData(**{k: v for k, v in d.items() if k in CS.ProcessData.__dataclass_fields__})
         mine = [i for i in sess.items if i.include and not i.candidate and i.kind not in K.REF_KINDS]
         if mine:
@@ -785,8 +792,9 @@ class Study:
             K.recognise(model, self._graph(sess))
             items = [i for i in model.items if i.include]
         pipes = bool(mine) and any(r.source == "drawing" for r in p.pipe_runs)
-        r = CS.auto_from_cad(p, proc, items, sess.roles, keep_pipes=pipes, texts=K.local_texts(sess, 10 ** 9), areas=K.drawn_areas(sess),
-                             found=None if mine else model.found, leaks=None if mine else model.leaks, graph=self._graph(sess))
+        with PG.to(None):                    # the study changes from here on: Cancel is over
+            r = CS.auto_from_cad(p, proc, items, sess.roles, keep_pipes=pipes, texts=K.local_texts(sess, 10 ** 9), areas=K.drawn_areas(sess),
+                                 found=None if mine else model.found, leaks=None if mine else model.leaks, graph=self._graph(sess))
         if not (r.equipment or r.runs):
             raise ValueError("No pipes or equipment were found in the drawing. Give the layers a role (piping / equipment) in the "
                              "Drawing workspace, or trace the equipment there, then try again.")
@@ -1116,7 +1124,8 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
         if path == "/study/progress":
             return st.progress
         if path == "/study/project":  # whole project from the page
-            st.p = Project.from_dict(d["project"])
+            was, st.p = st.p, Project.from_dict(d["project"])
+            stamp_scenarios(was, st.p)
             R.use_own(st.p.library)
             from ..core import streams as ST
             ch = ST.update(st.p)                   # what follows from the fluids and the pipes: the page takes it over
@@ -1202,7 +1211,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             for c in p.effectiveness:
                 cov = case_coverage(p, c)
                 er = evaluate(c, cov, d.get("arch") or study_arch(p))
-                out.append({"id": c.id, **{k: (v if not isinstance(v, float) else float(f"{v:.6g}"))
+                out.append({"id": c.id, "mapped": _r(case_coverage(p, replace(c, use_mapping_coverage=True)) if not c.use_mapping_coverage else cov), **{k: (v if not isinstance(v, float) else float(f"{v:.6g}"))
                                            for k, v in asdict(er).items()}})
             from ..core.coverage import scenario_coverage
             sc = {}
@@ -1351,7 +1360,8 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
                                  "window and origin).")
             if not p.cad:
                 p.cad = dict(drawing_state.s.settings)
-            return {"auto": st.auto_cad(drawing_state.s, d), **st.state()}
+            r = drawing_state.long(lambda: st.auto_cad(drawing_state.s, d))
+            return {"cancelled": True} if r is None else {"auto": r, **st.state()}
         if path == "/study/pick":  # native dialog helper for the page
             kind = d.get("kind", "open")
             flt = [tuple(x) for x in d.get("filters", [])] or None

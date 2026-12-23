@@ -553,7 +553,8 @@ def _pairs(keys, ids, n, small=8):
 
 
 class PlanarGraph:
-    def __init__(self, segs, snap: float = 0.01, gap: float = 0.05, close_gaps: bool = True):
+    def __init__(self, segs, snap: float = 0.01, gap: float = 0.05, close_gaps: bool = True, only_lines: bool = False):
+        """``only_lines``: which lines are near a place and nothing else (recognition needs no more, and it is much faster)."""
         S = np.asarray(segs, float).reshape(-1, 4)
         if len(S):
             S = S[np.hypot(S[:, 2] - S[:, 0], S[:, 3] - S[:, 1]) > snap * 0.25]
@@ -577,6 +578,8 @@ class PlanarGraph:
         self.h = h
         ids, keys = _cells_for_segments(S, h, self.ox, self.oy, max(snap, 1e-9))
         self._seg_grid = _Grid(ids, keys, h, self.ox, self.oy)
+        if only_lines:
+            return
         self._split(S, ids, keys)
         if close_gaps and gap > 0:
             self._close_gaps()

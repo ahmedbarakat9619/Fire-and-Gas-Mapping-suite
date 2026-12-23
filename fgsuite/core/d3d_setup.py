@@ -11,6 +11,7 @@ from .design_basis import zone_basis
 from .detect3d import Transform, num3
 from .model import Project
 from .ranking import rank_zone
+from .report_content import set_points
 
 CONE_R1 = round(math.sqrt(0.0929 / math.pi), 2)  # 1 ft2 pool fire -> 0.17 m radius
 CONE_H = 1.0
@@ -120,18 +121,10 @@ def items(project: Project) -> list[list]:
             rows.append(["Flame Detector", d.tag, d.model, "", _p(d.x, d.y, d.z), "", round(t.fwd_pan(d.pan_deg), 2),
                          round(t.fwd_tilt(d.tilt_deg), 2), "", "", f"Azimuth {conv_txt}; declination {tilt_txt}"])
         elif d.kind == "opgd":
-            lo = d.alarm_low if d.alarm_low is not None else ph.opgd_alarm_lelm
-            hi = d.alarm_high if d.alarm_high is not None else ph.opgd_action_lelm
             rows.append(["Open-Path Gas Detector", d.tag, "Combustible", "", _p(d.x, d.y, d.z), _p(d.x2, d.y2, d.z2),
-                         "", "", f"{lo:g} / {hi:g} LEL.m", "", ""])
+                         "", "", set_points(project, d), "", ""])
         elif d.kind in ("point_gas", "toxic"):
-            if d.kind == "toxic":
-                lo, hi, u, gas = ph.toxic_alarm_ppm, ph.toxic_action_ppm, "ppm", "Toxic"
-            else:
-                lo, hi, u, gas = ph.point_alarm_pct, ph.point_action_pct, "%LEL", "Combustible"
-            lo = d.alarm_low if d.alarm_low is not None else lo
-            hi = d.alarm_high if d.alarm_high is not None else hi
-            rows.append(["Point Gas Detector", d.tag, gas, "", _p(d.x, d.y, d.z), "", "", "", f"{lo:g} / {hi:g} {u}",
+            rows.append(["Point Gas Detector", d.tag, "Toxic" if d.kind == "toxic" else "Combustible", "", _p(d.x, d.y, d.z), "", "", "", set_points(project, d),
                          "", ""])
     # Targets at confirmed leak sources (cones: base outside solids, 1 m high)
     for s in project.leak_sources:

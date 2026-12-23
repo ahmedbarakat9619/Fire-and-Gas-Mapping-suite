@@ -478,7 +478,7 @@ class LayoutPage(Page):
             self.k_1.set(f"{c.cov_1oon:.1%}")
             self.k_2.set(f"{c.cov_2oon:.1%}")
             val = achieved(self.project, c)
-            vd = verdict(val, r.target, r.min_acceptable)
+            vd = verdict(val, r.target, r.min_acceptable, r.strict)
             self.k_v.set(VERDICT_AR.get(vd, vd), {"PASS": "#2e933c", "MARGINAL": "#f08c00", "FAIL": "#d7263d"}.get(vd))
             b = zone_basis(self.project, z)
             basis = {"fire": f"حريق {b.fire_rho_kw:g} kW (المدى ×{b.fire_range_factor:.2f})",

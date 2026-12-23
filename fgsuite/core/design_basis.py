@@ -52,7 +52,7 @@ def zone_basis(project: Project, zone: Zone) -> ZoneBasis:
     cloud = zone.gas_cloud_m or R.GAS_CLOUD_BY_CONGESTION[zone.congestion]
     tox = zone.toxic_cloud_m or R.TOXIC_CLOUD_DEFAULT
     free = fire_range_factor(rho)
-    return ZoneBasis(rho, cloud, tox, min(free, range_cap(project)), free)
+    return ZoneBasis(rho, cloud, tox, min(free, range_cap(project)) * min(max(zone.optical, .05), 1.0), free)
 
 
 def recommend_method(project: Project) -> Decision:

@@ -8,7 +8,8 @@ window.addEventListener('unhandledrejection',e=>{ const r=e.reason; if(r&&r.erro
 async function reportState(){ const t=JSON.stringify({version:S&&S.version,error:$('errt').textContent,mode,view,items:S&&S.items?S.items.length:0,agent:navigator.userAgent},null,1); try{ await navigator.clipboard.writeText(t); toast('Copied (no drawing data inside)')}catch(e){ toast(t)} }
 
 // ================================================================ progress while a drawing opens
-let PRT=null; function progOn(txt){ $('prog').style.display='flex'; $('progt').textContent=txt; $('progb').style.width='2%'; clearInterval(PRT); PRT=setInterval(async()=>{ try{ const j=await (await fetch('/api/progress')).json(); if(j.pct<100){ $('progb').style.width=j.pct+'%'; $('progt').textContent=txt+(j.msg?' - '+j.msg:'')} }catch(e){} },300)}
+let PRT=null; function progOn(txt){ $('prog').style.display='flex'; $('progt').textContent=txt; $('progb').style.width='2%'; $('progx').style.display='none'; $('progx').disabled=false; clearInterval(PRT); PRT=setInterval(async()=>{ try{ const j=await (await fetch('/api/progress')).json(); if(j.pct<100){ $('progb').style.width=j.pct+'%'; $('progt').textContent=tr(txt)+(j.msg?' - '+tr(j.msg):''); $('progx').style.display=j.can_stop?'':'none'} }catch(e){} },300)}
+function progStop(){ $('progx').disabled=true; fetch('/api/cancel',{method:'POST',body:'{}'}).catch(()=>{})}
 function progOff(){ clearInterval(PRT); $('prog').style.display='none'}
 { const a=openPath,b=upload,c=loadSession; openPath=async()=>{ progOn('Opening the drawing'); try{ await a()}catch(e){} finally{progOff()} }; upload=async i=>{ if(!i.files[0]) return; progOn('Opening '+i.files[0].name); try{ await b(i)}catch(e){} finally{ progOff(); i.value=''} }; loadSession=async()=>{ progOn('Loading the session'); try{ await c()}catch(e){} finally{progOff()} } }
 

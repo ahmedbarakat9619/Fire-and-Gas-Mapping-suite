@@ -37,6 +37,11 @@ let busyN=0; function busy(on){busyN+=on?1:-1;$('busy').style.display=busyN>0?'b
 async function api(path,body,quiet){ busy(true); try{ const r=await fetch(path,body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
     const j=await r.json(); if(!r.ok||j.error){ if(!quiet) { if(j.trace) console.warn(j.trace); toast(LANG==='ar'&&j.error_ar||j.error||'Error','err')}; throw j} return j } finally{busy(false)} }
 function toast(t,kind){ const e=document.createElement('div'); e.className='toast '+(kind||''); e.textContent=t; const h=$('toasts'); while(h.querySelectorAll('.toast:not(.ask):not(.err):not(.busy)').length>1) h.querySelector('.toast:not(.ask):not(.err):not(.busy)').remove(); h.appendChild(e); if(kind!=='busy') setTimeout(()=>e.remove(),kind==='err'?9000:3200); return e}
+// a step that can take minutes (a very large drawing): how far it is, and Cancel
+async function longApi(path,body,label){ const e=toast(label,'busy'); e.classList.add('ask'); e.innerHTML=`<div class="lt"></div><div class="askb"><button>${L('Cancel','إلغاء')}</button></div>`; const w=e.querySelector('.lt'), b=e.querySelector('button'); w.textContent=label; b.hidden=true;
+  b.onclick=()=>{ b.disabled=true; fetch('/api/cancel',{method:'POST',body:'{}'}).catch(()=>{})};
+  const t=setInterval(async()=>{ try{ const j=await (await fetch('/api/progress')).json(); if(j.can_stop) w.textContent=label+' '+j.pct+'%'; b.hidden=!j.can_stop}catch(x){} },400);
+  try{ return await api(path,body)} finally{ clearInterval(t); e.remove()} }
 function setStudy(j){ if(j.project){P=j.project; ZSIG=zoneSig()} if(j.derived) D=j.derived; if(j.refs) REF=j.refs; if('path' in j) PATH=j.path; if('dirty' in j) DIRTY=j.dirty; header()}
 function header(){ syncHz(); $('ptitle').textContent=(P&&P.info.name)||'F&G Mapping Suite'; $('ppath').textContent=PATH||L('not saved yet','لم يُحفظ بعد');
   const st=$('stale'); if(st) st.style.display=D&&D.drawing&&D.drawing.results_stale?'':'none';

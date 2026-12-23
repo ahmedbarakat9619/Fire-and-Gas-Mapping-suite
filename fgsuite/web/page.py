@@ -347,7 +347,7 @@ input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{u
 <footer id="sbar"></footer>
 </div>
 <div id="ntf"></div><div id="pop"></div><div id="cmenu"></div><div id="dlg" class="mdl"></div><div id="pal" class="mdl"></div>
-<div id="prog"><div><span id="progt"></span><div class="bar"><div id="progb"></div></div></div></div>
+<div id="prog"><div><span id="progt"></span><div class="bar"><div id="progb"></div></div><button id="progx" style="display:none;margin-top:12px" onclick="progStop()">Cancel</button></div></div>
 <div id="errb"><span id="errt"></span><button onclick="reportState()">Copy details</button><button onclick="location.reload()">Reload</button><button onclick="this.parentElement.style.display='none'">Close</button></div>
 <div id="toast"></div>
 <div id="closed"><div>The tool is closed and your work is saved.<br><span style="font-size:13px;color:#c7ced6">You can close this browser tab.</span></div></div>

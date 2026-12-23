@@ -528,12 +528,12 @@ class Detect3DPage(Page):
                     val = two if vot.startswith("2") else one
                     src = f"Detect3D {x.d3d_version}".strip() + (f" — {x.d3d_zone}" if x.d3d_zone else f" ({x.method})")
                     rows.append((z.name, HAZARD_AR[hz], src, one, two, vot, r.target,
-                                 r.min_acceptable, verdict(val, r.target, r.min_acceptable)))
+                                 r.min_acceptable, verdict(val, r.target, r.min_acceptable, r.strict)))
                 if with_builtin:
                     c = compute(p, z, hz)
                     val = achieved(p, c)
                     rows.append((z.name, HAZARD_AR[hz], "المحرك الداخلي (مبدئي)", c.cov_1oon, c.cov_2oon, vot,
-                                 r.target, r.min_acceptable, verdict(val, r.target, r.min_acceptable)))
+                                 r.target, r.min_acceptable, verdict(val, r.target, r.min_acceptable, r.strict)))
         t = self.ct
         t.setRowCount(len(rows))
         fails = 0
@@ -652,14 +652,14 @@ class EffectivenessPage(Page):
             return
         cov, src = self._cov_for(c)
         er = evaluate(c, cov, self.arch.currentText())
-        self.kc.set(f"{er.coverage:.1%}")
+        self.kc.set("؟" if er.meets is None else f"{er.coverage:.1%}")
         self.kc.l.setText(f"التغطية ({src})")
         self.ka.set(f"{er.availability:.2%}")
         self.km.set(f"{er.mitigation:.0%}")
-        self.ke.set(f"{er.effectiveness:.1%}")
-        self.kr.set(f"{er.rrf:.1f} / {er.required_rrf:.1f}")
-        self.kv.set("مطابق ✔" if er.meets else "غير مطابق ✘", "#2e933c" if er.meets else "#d7263d")
-        rows = "".join(f"<tr><td>{b[0]}</td><td>{b[1]:.4f}</td><td>{b[1] * c.unmitigated_freq:.2e}</td>"
+        self.ke.set("؟" if er.meets is None else f"{er.effectiveness:.1%}")
+        self.kr.set(f"{'؟' if er.meets is None else format(er.rrf, '.1f')} / {er.required_rrf:.1f}")
+        self.kv.set({"PASS": "مطابق ✔", "FAIL": "غير مطابق ✘"}.get(er.result, "مفيش حكم: " + (er.todo[0][1] if er.todo else "")), {"PASS": "#2e933c", "FAIL": "#d7263d"}.get(er.result, "#b7791f"))
+        rows = "".join(f"<tr><td>{b[0]}</td><td>{b[1]:.4f}</td><td>{b[1] * er.unmitigated:.2e}</td>"
                        f"<td style='color:{'#2e933c' if b[2] == 'Mitigated' else '#d7263d'}'>{b[2]}</td></tr>"
                        for b in er.branches)
         notes = "".join(f"<li>{n}</li>" for n in er.notes)

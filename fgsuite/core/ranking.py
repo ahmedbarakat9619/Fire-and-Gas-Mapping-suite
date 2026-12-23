@@ -24,13 +24,16 @@ HAZARD_EN = {"fire": "Fire", "gas": "Flammable gas", "toxic": "Toxic gas"}
 HAZARD_AR = {"fire": "الحريق", "gas": "الغاز القابل للاشتعال", "toxic": "الغاز السام"}
 
 
-def determine_phase(eq: Equipment) -> tuple[str, str]:
-    """ISA Fig A.3 rule. Returns (phase, reason)."""
+def determine_phase(eq: Equipment, ambient_c: float = 25.0) -> tuple[str, str]:
+    """ISA Fig A.3 rule. Returns (phase, reason). A liquid that is kept cold boils as soon as it gets out: it is a gas here when the
+    ambient temperature is above its boiling point."""
     if eq.phase != "auto":
         return eq.phase, "User-selected phase."
     T, fp, nbp = eq.temp_c, eq.flash_point_c, eq.nbp_c
     if nbp is not None and T > nbp:
         return "gas", f"T={T:g}°C > NBP={nbp:g}°C -> Gas (ISA Fig A.3)."
+    if nbp is not None and ambient_c > nbp:
+        return "gas", f"T={T:g}°C < NBP={nbp:g}°C, but ambient {ambient_c:g}°C is above it: a cold liquid that boils when released -> Gas (ISA Fig A.3)."
     if fp is not None and T < fp:
         return "stable_liquid", f"T={T:g}°C < FP={fp:g}°C -> Stable liquid (ISA Fig A.3)."
     if fp is not None and nbp is not None and fp <= T <= nbp:
@@ -98,8 +101,10 @@ def rank_equipment(eq: Equipment, zone: Zone, ignition_for_gas: bool = True, pro
         if R.EQUIPMENT_BASE_FREQUENCY.get(t, 0) > base_f:
             base_f, as_type = R.EQUIPMENT_BASE_FREQUENCY[t], t
     occ_adj, occ_lbl = R.OCCUPANCY[zone.occupancy]
+    if zone.escape in R.ESCAPE and R.ESCAPE[zone.escape][0] > occ_adj:          # the worse of the two counts (ISA A.2)
+        occ_adj, occ_lbl = R.ESCAPE[zone.escape][0], f"{occ_lbl}; the way out governs: {R.ESCAPE[zone.escape][1]}"
     ign_adj, ign_lbl = R.IGNITION[zone.ignition]
-    phase, phase_reason = determine_phase(eq)
+    phase, phase_reason = determine_phase(eq, project.info.ambient_c if project is not None else 25.0)
     base_c = R.PHASE_CONSEQUENCE[phase]
     p_adj, p_lbl = pressure_adjustment(eq.pressure_psig)
     cong_adj, cong_lbl = R.CONGESTION[zone.congestion]
@@ -183,6 +188,15 @@ class ZoneRank:
     rank: float
     governing_tag: str
     overridden: bool = False
+
+    @property
+    def strict(self) -> bool:
+        """A* asks for more than 90 %, A for 90 % (ISA Fig. A.10, A.12, A.14)."""
+        return self.grade == "A*"
+
+    @property
+    def target_text(self) -> str:
+        return "-" if self.target is None else f"{'> ' if self.strict else ''}{self.target * 100:.1f} %"
 
 
 def rank_zone(project: Project, zone: Zone, ign_gas: bool | None = None) -> dict:

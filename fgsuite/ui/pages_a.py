@@ -357,7 +357,7 @@ class ZonesPage(Page):
             Col("x", "X", "float", width=50), Col("y", "Y", "float", width=50),
             Col("length", "الطول", "float", width=50), Col("width", "العرض", "float", width=50),
             Col("height", "الارتفاع", "float", width=55), Col("elevation", "منسوب", "float", width=55),
-            Col("_ph", "الطور المحدد", "ro", getter=lambda e: determine_phase(e)[0], width=110),
+            Col("_ph", "الطور المحدد", "ro", getter=lambda e: determine_phase(e, self.project.info.ambient_c)[0], width=110),
         ], factory=self._new_eq, add_label="➕ معدة جديدة", height=260)
         self.ot = DataTable([
             Col("name", "العائق", width=160), Col("x", "X", "float", width=60), Col("y", "Y", "float", width=60),

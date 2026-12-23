@@ -15,7 +15,7 @@ from .design_basis import zone_basis
 from .model import Detector, NullZone, Project
 from .occlusion import project_solids
 
-SEEN = ("kind", "x", "y", "z", "pan_deg", "tilt_deg", "range_m", "hfov", "vfov", "edge_factor", "x2", "y2", "z2")
+SEEN = ("kind", "x", "y", "z", "pan_deg", "tilt_deg", "range_m", "hfov", "vfov", "edge_factor", "x2", "y2", "z2", "alarm_low", "alarm_high", "alarm_unit")
 KEEP = 600      # masks kept
 
 
@@ -32,7 +32,7 @@ class Live:
         rows = [d, [[e.x, e.y, e.length, e.width, e.height, e.elevation, e.solid, e.zone_id, e.fluid, e.h2s_ppm, e.tox_gas, e.eq_type, e.pressure_psig,
                      e.temp_c, e.phase, e.nbp_c, e.flash_point_c] for e in p.equipment],
                 [asdict(o) for o in p.obstacles], [asdict(o) for o in p.pipe_runs], [asdict(o) for o in p.fittings], [asdict(o) for o in p.fluids],
-                asdict(p.philosophy), p.grid_res_m, p.d3d_settings.get("cloud_conc_lel"), p.d3d_settings.get("ignition_for_gas"),
+                asdict(p.philosophy), p.grid_res_m, p.d3d_settings.get("cloud_conc_lel"), p.d3d_settings.get("ignition_for_gas"), p.info.ambient_c,
                 [z.grade_override for z in p.zones if z.id == zid], [[z.id, z.hazards] for z in p.zones], hz]
         return hashlib.sha1(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()
 

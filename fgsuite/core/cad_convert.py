@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field
 
 import ezdxf
 
+from . import progress as PG
 from . import assets as AS
 from . import cad as C
 from . import geom_ops as GO
@@ -500,7 +501,9 @@ def _recognise(s: Session, graph=None) -> dict:
     # ---- piping: only on piping + auto layers
     pst = C.CadSettings.from_dict(st.to_dict())
     pst.skip_layers = [l for l, r in roles.items() if r not in ("piping", "auto")]
+    PG.tell(2, "pipes")
     rec = P.recognise(doc, pst)
+    PG.tell(14, "texts and levels")
     # elevation texts usually sit on text / annotation layers: read them from every layer that is not hidden
     tf0 = st.transform()
     all_texts = []
@@ -535,6 +538,7 @@ def _recognise(s: Session, graph=None) -> dict:
         items.append(Item(id=f"P{i + 1:03d}", kind="pipe", cls="pipe", name=f"P{i + 1:03d} {r.nps}", layer=r.layer,
                           include=inc, note=note, x1=round(x1, 4), y1=round(y1, 4), x2=round(x2, 4), y2=round(y2, 4),
                           z=round(z, 4), od=r.od, nps=r.nps))
+    PG.tell(20, "pipes that belong together")
     _network_filter(items, roles, el)
     nv, lines = 0, NR.Runs(it for it in items if it.kind == "pipe")
     for g in rec.gaps:
@@ -561,7 +565,7 @@ def _recognise(s: Session, graph=None) -> dict:
     tf = st.transform()
     polys, circles, texts = [], [], []
     loose = []  # (layer, (x1,y1), (x2,y2)) straight pieces for loop finding
-    for e in doc.modelspace():
+    for e in PG.steps(list(doc.modelspace()), 24, 32, "outlines", 2000):
         lay = e.dxf.get("layer", "0")
         if role_of(lay) not in outline_roles + ("annotation", "piping"):
             continue
@@ -612,6 +616,8 @@ def _recognise(s: Session, graph=None) -> dict:
             continue
         kept.append((lay, pts))
     # nested outlines of the same class (wall inner face, equipment detail) -> keep the outer one
+    said = NR.Near([(t[1], t[2], t[1], t[2]) for t in texts])
+    words_in = lambda pts: [texts[i] for i in said.box(_bbox(pts))]  # noqa: E731
     kept.sort(key=lambda t: -abs(_area(t[1])))
     outer = []
     n = {"equipment": 0, "building": 0, "structure": 0, "vessel": 0, "wall": 0}
@@ -620,7 +626,7 @@ def _recognise(s: Session, graph=None) -> dict:
     def ring(lay, pts, closed, why, cls="structure"):
         """A thin wall along the outline (bund, or a room with equipment in it) instead of a block that hides what it holds."""
         n["wall"] += 1
-        h, src = _height_from_text(texts, pts, df.structure_h if cls == "structure" else df.building_h, C.UNITS.get(st.units, 1.0)) if len(pts) > 2 else (1.0, "")
+        h, src = _height_from_text(words_in(pts), pts, df.structure_h if cls == "structure" else df.building_h, C.UNITS.get(st.units, 1.0)) if len(pts) > 2 else (1.0, "")
         it = AS.create("bund" if cls == "structure" else "wall_solid", {"h": round(h, 3)}, z=0.0, path=pts, closed=closed)[0]
         it.id = it.name = f"WL{n['wall']:03d}"
         it.layer, it.cls, it.note, it.conf, it.rec_type = lay, cls, f"{why}; {src}", .8, it.asset
@@ -641,7 +647,7 @@ def _recognise(s: Session, graph=None) -> dict:
     for lay, pts in ways:
         ring(lay, pts, False, f"wall along the line on '{lay}'")
     boxes = NR.Near([_bbox(q[1]) for q in rest])         # only what stands in the box of an outline can stand in the outline
-    said, rings = NR.Near([(t[1], t[2], t[1], t[2]) for t in texts]), NR.Near([(c[1], c[2], c[1], c[2]) for c in big])
+    rings = NR.Near([(c[1], c[2], c[1], c[2]) for c in big])
     borders = []
     for lay, pts in rest:
         if _cls_for(role_of(lay)) == "equipment":
@@ -667,7 +673,7 @@ def _recognise(s: Session, graph=None) -> dict:
         cls = _cls_for(role_of(lay))
         n[cls] += 1
         h = {"equipment": df.equipment_h, "building": df.building_h, "structure": df.structure_h}[cls]
-        h, why = _height_from_text(texts, pts, h, C.UNITS.get(st.units, 1.0))
+        h, why = _height_from_text(words_in(pts), pts, h, C.UNITS.get(st.units, 1.0))
         pre = {"equipment": "EQ", "building": "BLD", "structure": "ST"}[cls]
         inc, sus = True, ""
         if id(pts) in asked:
@@ -690,16 +696,18 @@ def _recognise(s: Session, graph=None) -> dict:
         if any(math.hypot(x - c2[1], y - c2[2]) < 1e-3 and c2[3] > r for u in (-1, 0, 1) for v in (-1, 0, 1) for c2 in same.get((gx + u, gy + v), ())):
             continue  # concentric smaller circle (nozzle / shell thickness)
         n["vessel"] += 1
-        h, why = _height_from_text(texts, _circle_pts(x, y, r), df.vessel_h, C.UNITS.get(st.units, 1.0))
+        h, why = _height_from_text(words_in(_circle_pts(x, y, r)), _circle_pts(x, y, r), df.vessel_h, C.UNITS.get(st.units, 1.0))
         items.append(Item(id=f"VS{n['vessel']:03d}", kind="vcyl", cls="vessel", name=f"VS{n['vessel']:03d}",
                           layer=lay, note=f"circle r={r:.2f} m on '{lay}'; {why}", x=round(x, 4), y=round(y, 4),
                           r=round(r, 4), z0=0.0, z1=round(h, 3)))
     from . import equip as EQ
     from . import recognise_map
+    PG.tell(36, "equipment")
     recognise_map.tag(s, items)           # proposed library type, confidence and reason
     live = [r for r, it in zip(rec.runs, [i for i in items if i.kind == "pipe"]) if it.include]
     if graph is None and live:
-        graph = build_trace_graph(s, df.trace_snap, df.trace_gap, "snap")
+        PG.tell(42, "lines near each other")
+        graph = SG.PlanarGraph(trace_segments(s, "snap"), snap=df.trace_snap, gap=df.trace_gap, only_lines=True)
     found = EQ.survey(s, items, live, all_texts, graph, rec.runs)
     s.found = found
     for c in EQ.leak_points(live, rec.circles, all_texts, graph, [(v, b) for v, b, _i in found]):
@@ -718,8 +726,10 @@ def _recognise(s: Session, graph=None) -> dict:
         if it.id in sloped:
             it.kind, it.path = "run", sloped[it.id]
             it.z = it.path[0][2]
-    for q in leaks + [i for i in items if i.kind == "valve"]:
-        host = min((i for i in items if i.id in sloped and i.include), default=None,
+    falls = [i for i in items if i.id in sloped and i.include]
+    by = NR.Near([_bbox(i.path) for i in falls])
+    for q in leaks + [i for i in items if i.kind == "valve"] if falls else ():
+        host = min((falls[k] for k in by.at(q.x, q.y, .6)), default=None,
                    key=lambda i: math.dist((q.x, q.y), SH.nearest_on_path(i.path, q.x, q.y)[1][:2]))
         if host is not None and math.dist((q.x, q.y), SH.nearest_on_path(host.path, q.x, q.y)[1][:2]) < .6:
             q.z = LV.z_at(host.path, q.x, q.y)
@@ -1267,11 +1277,26 @@ def _next_id(used, pre):
     return f"{pre}{n}"
 
 
-def suggest(s: Session) -> dict:
-    """Old automatic recognition as CANDIDATES: the user's own items and confirmed leaks are kept."""
-    keep = [it for it in s.items if not it.candidate]
-    keep_leaks = [l for l in s.leaks if l.confirmed or l.kind == "user" or l.parent or leak_state(l) == "rejected"]
-    res = recognise(s)
+def suggest(s: Session, area=None, graph=None) -> dict:
+    """What the program recognises, as CANDIDATES: the user's own items and confirmed leaks are kept.
+    ``area`` (x0, y0, x1, y1 in local metres): only what lies in it; the candidates outside it stay."""
+    was = s.items, s.leaks, s.settings.get("window"), getattr(s, "found", [])
+    out = lambda x, y: area is not None and not (area[0] <= x <= area[2] and area[1] <= y <= area[3])  # noqa: E731
+    mid = lambda it: (lambda P: (sum(q[0] for q in P) / len(P), sum(q[1] for q in P) / len(P)) if P else (0, 0))(it.footprint())  # noqa: E731
+    keep = [it for it in s.items if not it.candidate or out(*mid(it))]
+    keep_leaks = [l for l in s.leaks if l.confirmed or l.kind == "user" or l.parent or leak_state(l) == "rejected" or out(l.x, l.y)]
+    try:
+        if area is not None:
+            tf, w = s.cad_settings().transform(), was[2]
+            q = [tf.to_drawing(x, y) for x in area[::2] for y in area[1::2]]
+            b = [min(p[0] for p in q), min(p[1] for p in q), max(p[0] for p in q), max(p[1] for p in q)]
+            s.settings["window"] = [max(b[0], min(w[0], w[2])), max(b[1], min(w[1], w[3])), min(b[2], max(w[0], w[2])), min(b[3], max(w[1], w[3]))] if w else b
+        res = recognise(s, graph if area is None else None)
+    except BaseException:                                       # cancelled or failed: everything is as before
+        s.items, s.leaks, s.found = was[0], was[1], was[3]
+        raise
+    finally:
+        s.settings["window"] = was[2]
     used = {it.id for it in keep}
     new = []
     for it in s.items:

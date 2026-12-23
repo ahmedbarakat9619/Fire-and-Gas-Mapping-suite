@@ -22,7 +22,7 @@ function todoHtml(){ const s=S.settings, its=S.items.filter(i=>!i.candidate), pr
 { const f=noProps; noProps=function(){ return SIMP.on&&S&&S.open&&!selItems().length&&!leakSel.size&&!zoneSel?todoHtml():f()} }
 $('noprops').addEventListener('click',e=>{ const b=e.target.closest('[data-td]'); if(!b) return; const k=b.dataset.td; if(k==='unit') return askOpen()?askDrawing():framePop($('t_file')); if(k==='auto') return suggestRun(); if(k==='prop') return sideTab('prop'); if(k==='yes') return propYes(S.items.filter(i=>i.candidate).map(i=>i.id)).then(()=>{ sel.clear(); leftW(0); renderTable(); draw()}); if(k==='go') toStudy()});
 // the proposals are counted in the list; their panel opens when it is asked for
-{ const f=suggestRun; suggestRun=async function(){ const l=PREF.left; await f(); if(SIMP.on&&!l&&S&&S.open){ sel.clear(); leftW(0); renderTable(); draw()}} }
+{ const f=suggestRun; suggestRun=async function(a){ const l=PREF.left; await f(a); if(SIMP.on&&!l&&S&&S.open){ sel.clear(); leftW(0); renderTable(); draw()}} }
 { const f=loadGeo; loadGeo=async function(...a){ const r=await f(...a); if(SIMP.on&&S&&S.open) renderList(); return r} }
 { const f=railSync; railSync=function(){ f(); quickSync()} }
 { const f=shellSync; shellSync=function(){ f(); if(EMBED){ const was=document.body.classList.contains('nodrw'), now=!(S&&S.open); if(was!==now){ document.body.classList.toggle('nodrw',now); setTimeout(()=>{ resize(); if(!now) fit()},0)}} } }

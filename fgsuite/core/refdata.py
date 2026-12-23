@@ -52,6 +52,13 @@ OCCUPANCY = {
     "moderate": (-1.0, "Moderate occupancy (routine rounds) ~10% / egress 3-10 min"),
     "high": (0.0, "High occupancy (>30%) / muster + TR, 10-30 min protection"),
 }
+# the time to get out read on its own (ISA A.2: occupancy and escape are looked at separately, the worse one counts)
+ESCAPE = {
+    "rare": (-2.0, "rapid escape 1-3 min"),
+    "moderate": (-1.0, "egress 3-10 min"),
+    "high": (0.0, "muster and temporary refuge, 10-30 min"),
+}
+ESCAPE_AR = {"rare": "هروب سريع 1-3 دقائق", "moderate": "إخلاء 3-10 دقائق", "high": "تجمع + ملجأ مؤقت 10-30 دقيقة"}
 OCCUPANCY_AR = {
     "rare": "نادر (< 15 دقيقة/يوم ≈ 1%) — هروب سريع 1-3 دقائق",
     "moderate": "متوسط (جولات تشغيل روتينية ≈ 10%) — إخلاء 3-10 دقائق",

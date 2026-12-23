@@ -476,6 +476,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
         goal = min(goal + max(target - cov(cn), 0) + .002, 1.0)     # the sample was kinder than the whole grid
         chosen, val = solve(goal, [chosen])
     # in the order of their gain: the engineer may stop earlier
+    full = [see(c, pts) for c in chosen]                 # of the last choice, which may be newer than the last check
     order, cn, history, rest = [], base_all, [(0, cov(base_all))], list(range(len(chosen)))
     while rest:
         b = max(rest, key=lambda i: (float((np.minimum(cn + full[i], voting_k) - np.minimum(cn, voting_k)).sum()) / (2.5 if chosen[i].kind == "opgd" else 1)))

@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlparse
 from ..core import assets as AS
 from ..core import cad_convert as K
 from ..core import levels as LV
+from ..core import progress as PG
 from .page import PAGE
 from .app_page import APP_PAGE
 from . import geo_api as GA
@@ -48,6 +49,7 @@ class State:
         self.study.drawing_state = self
         self.pending = ""
         self.progress = {"pct": 100, "msg": ""}  # of the drawing being opened (read by /api/progress)
+        self.stop = False        # Cancel was pressed: the long step ends at its next report
         self.export_sig = ""
         self.last_ping = time.time()
         self.app_mode = False    # launched as the desktop app: exit when the window has been closed for a while
@@ -187,6 +189,23 @@ class State:
             except Exception:  # noqa: BLE001 - moved or damaged file: the tool stays empty
                 self.s = None
         return self.s
+
+    def report(self, pct, msg=""):
+        """Progress of the long step that runs now; ends it when Cancel was pressed."""
+        if self.stop:
+            raise PG.Stopped
+        self.progress = {"pct": min(99, round(pct)), "msg": msg, "can_stop": True}
+
+    def long(self, work):
+        """``work()`` with progress and Cancel; None = cancelled, nothing was changed."""
+        self.stop = False
+        try:
+            with PG.to(self.report):
+                return work()
+        except PG.Stopped:
+            return None
+        finally:
+            self.stop, self.progress = False, {"pct": 100, "msg": ""}
 
     def open(self, path: str):
         self.flush()
@@ -401,6 +420,9 @@ def make_handler(st: State):
                     return self._json({"snap": g.snap_point(float(d["x"]), float(d["y"]), float(d["r"]),
                                                             tuple(last) if last else None,
                                                             tuple(d.get("kinds") or K.SG.SNAP_KINDS)), "ready": True})
+                if u.path == "/api/cancel":      # no lock: the step that is to stop holds it
+                    st.stop = True
+                    return self._json({"ok": True})
                 if u.path == "/api/dwg":
                     return self._json(st.make_dwg(json.loads(self._body() or b"{}").get("files") or []))
                 if u.path in GA.FAST:
@@ -533,7 +555,10 @@ def make_handler(st: State):
                             raise ValueError("Select one surface to split.")
                         GA.EO.run(s, "split", [it.id], {"path": [d["a"], d["b"]]})
                     elif u.path == "/api/suggest":
-                        res = K.suggest(s)
+                        a = d.get("area")
+                        res = st.long(lambda: K.suggest(s, [float(v) for v in a] if a else None))
+                        if res is None:
+                            return self._json({"cancelled": True})
                         st.autosave()
                         out = st.summary()
                         out["recognition"] = res

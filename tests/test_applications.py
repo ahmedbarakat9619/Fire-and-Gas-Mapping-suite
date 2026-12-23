@@ -151,7 +151,7 @@ def test_effectiveness_case_that_misses_its_risk_reduction_is_a_finding():
     st = next(s for s in guide(p, {f"{z.id}|fire": {"achieved": .8, "verdict": "PASS", "target": .8}})["steps"] if s["id"] == "eff")
     assert st["state"] == "warn" and "not enough" in st["items"][0]["en"]
     st = next(s for s in guide(p, {f"{z.id}|fire": {"achieved": .97, "verdict": "PASS", "target": .9}})["steps"] if s["id"] == "eff")
-    assert st["state"] == "ok"
+    assert st["items"][0]["lv"] == "ok" and "still empty" in st["items"][1]["en"], "the figures do, the rest of ISA 4.6 is still to be written"
 
 
 def test_auto_study_from_a_drawing_with_single_line_pipe_tank_and_pump(tmp_path):

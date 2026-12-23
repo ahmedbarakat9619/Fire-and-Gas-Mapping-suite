@@ -167,8 +167,8 @@ def _style_header(ws, ncol):
 
 
 def detector_rows(project: Project) -> list[dict]:
+    from .report_content import set_points
     t = Transform.for_handover(project.d3d_settings)
-    ph = project.philosophy
     zn = {z.id: z.name for z in project.zones}
     rows = []
     for d in project.detectors:
@@ -184,11 +184,11 @@ def detector_rows(project: Project) -> list[dict]:
         elif d.kind == "opgd":
             X2, Y2, Z2 = t.fwd_xyz(d.x2, d.y2, d.z2)
             row.update(x2=round(X2, 3), y2=round(Y2, 3), z2=round(Z2, 3),
-                       setpoint=f"{ph.opgd_alarm_lelm}/{ph.opgd_action_lelm} LEL.m")
+                       setpoint=set_points(project, d))
         elif d.kind == "point_gas":
-            row.update(setpoint=f"{ph.point_alarm_pct}/{ph.point_action_pct} %LEL")
+            row.update(setpoint=set_points(project, d))
         elif d.kind == "toxic":
-            row.update(setpoint=f"{ph.toxic_alarm_ppm}/{ph.toxic_action_ppm} ppm")
+            row.update(setpoint=set_points(project, d))
         rows.append(row)
     return rows
 

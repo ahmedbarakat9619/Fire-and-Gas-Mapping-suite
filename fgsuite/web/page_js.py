@@ -95,9 +95,13 @@ function refreshSide(){
 async function setRole(l,r){ snapshot(); S.roles[l]=r; await saveLayers()}
 // layer edits are drawn at once; the trace graph is rebuilt when a tool needs it
 async function saveLayers(){ invalidateGraph(); draw(); renderLayers(); await setSettings({roles:S.roles,locked:S.locked||[]}); renderLayers(); if(!['select','pan'].includes(mode)) ensureGraph().catch(()=>{})}
-async function suggestRun(){ if(!S||!S.open) return toast('Open a DXF first',true); snapshot(); await flushSave();
-  await api('/api/settings',{defaults:{pipe_cl_z:+$('df_pipe_cl_z').value,min_vessel_r:+$('df_min_vessel_r').value}}); toast('Suggesting ...');
-  const j=await api('/api/suggest',{}); setState(j); const r=j.recognition;
+// a very large drawing: the whole of it takes minutes, what is on the screen seconds
+const HUGE=60000, onScreen=()=>[wx(0),wy(H()),wx(W()),wy(0)];
+async function suggestRun(area){ if(!S||!S.open) return toast('Open a DXF first',true);
+  if(!area&&view!=='3d'&&((S.info||{}).n_entities||0)>HUGE){ const v=await new Promise(res=>{ const all=['The whole drawing',()=>res(null)], win=['Only what is on the screen',()=>res(onScreen())]; notify('This drawing is very large: recognising all of it can take a few minutes.',{id:'huge',kind:'w',sticky:true,closed:()=>res(false),actions:[win,all]})}); if(v===false) return; area=v}
+  snapshot(); await flushSave();
+  await api('/api/settings',{defaults:{pipe_cl_z:+$('df_pipe_cl_z').value,min_vessel_r:+$('df_min_vessel_r').value}}); progOn('Recognising the drawing');
+  let j; try{ j=await api('/api/suggest',area?{area}:{})} finally{ progOff()} if(j.cancelled) return toast('Cancelled: nothing was changed'); setState(j); const r=j.recognition;
   $('recsum').innerHTML=Object.entries(r).map(([k,v])=>`${k}: <b>${v}</b>`).join(' · '); sideTab('prop'); toast(r.candidates+' candidates - accept the good ones in the Proposals panel')}
 // the folder dialog opens at the last folder; null = cancelled, undefined = no dialog on this computer (the typed folder is used)
 async function pickOut(){ let j; try{ j=await (await fetch('/study/pick',{method:'POST',body:JSON.stringify({kind:'folder',title:tr('Choose the folder for the export files'),initial:S.last_folder||S.out_dir})})).json()}catch(e){ return undefined} return !j.native?undefined:j.path||null}
