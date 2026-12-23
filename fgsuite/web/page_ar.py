@@ -669,6 +669,10 @@ Default pipe CL (m)=منسوب المواسير الافتراضي (م)
 Fix it=صلّح
 Repair=إصلاح
 Confirm all=أكّد الكل
+Confirm=أكّد
+Open the folder=افتح الفولدر
+Copy the path=انسخ المسار
+Path copied=المسار اتنسخ
 Select all=حدد الكل
 Select the drawing lines=حدد خطوط الرسمة
 connected run=الخط المتصل
@@ -1029,6 +1033,11 @@ AR_P = [
     [r"^Matched two parallel lines (\d+) mm apart = no standard size.*$", "خطين متوازيين بينهم $1 مم، مش مقاس قياسي"], [r"^Matched two parallel lines (\d+) mm apart = (.+?) (?:->|→) .*$", "خطين متوازيين بينهم $1 مم = $2"],
     [r"^Matched ([\d.]+) m gap in both pipe edges.*?(?:->|→) (.+?)(?: candidate)?$", "فتحة $1 م في خطين الماسورة: {2}"], [r"^Matched circular closed line Ø([\d.]+)m.*?(?:->|→) (.+?)(?: candidate)?$", "دايرة قطرها $1 م: {2}"],
     [r"^Matched (?:rectangular |long thin )?closed outline ([\d.]+ x [\d.]+) m.*?(?:->|→) (.+?)(?: candidate)?$", "شكل مقفول $1 م: {2}"], [r"^recognised: (.+)$", "اتعرّف عليه: {1}"],
+    [r"^(\d+) legs/bends$", "$1 جزء"], [r"^(\d+) reducers?$", "$1 مسلوب"], [r"^(\d+ (?:valve|flange|reducer)s?), (\d+ .+)$", "{1} و {2}"],
+    [r"^(\d+) leak proposals? \(valves/flanges\) in the Leak sources tab$", "نقط تسريب مقترحة: $1"],
+    [r"^Export finished, all DXF checks passed\. Folder: (.+)$", "التصدير خلص وكل فحوصات الـ DXF سليمة. الفولدر: $1"],
+    [r"^Export finished, but a DXF check found a problem: see Setup, step 7\. Folder: (.+)$", "التصدير خلص، بس فحص الـ DXF لقى مشكلة: بص في Setup خطوة 7. الفولدر: $1"],
+    [r"^layer name says '(.+)'$", "اسم الطبقة: $1"], [r"^CL (.+?) m: joins (\S+)$", "المحور $1 م، راكبة على $2"],
     [r"^The file says: (.+)$", "الملف نفسه مكتوب فيه: $1"],
     [r"^(.+?): (\d+) points are needed$", "{1}: محتاج $2 نقط"], [r"^Uploading (.+)$", "بيرفع $1"], [r"^Distance (.+)$", "المسافة $1"],
     [r"^No closed area here: the lines are open\. The nearest gap is (.+?) - click its mark to bridge it\.$",
