@@ -15,7 +15,7 @@ def _r(v):
 
 
 def fingerprint(p: Project, z: Zone, hazard: str) -> str:
-    from .coverage import cloud_conc, project_solids, set_point, source_basis, zone_detectors_for
+    from .coverage import cloud_conc, project_solids, rated_equipment, set_point, source_basis, zone_detectors_for
     from .streams import pipe_boxes
     b, ph = zone_basis(p, z), p.philosophy
     size = {"fire": b.fire_range_factor, "gas": b.gas_cloud_m, "toxic": b.toxic_cloud_m}[hazard]
@@ -39,8 +39,10 @@ def fingerprint(p: Project, z: Zone, hazard: str) -> str:
     blob = [box, nulls, z.graded_mode, eqs, _r(ph.graded_buffer_m if z.buffer_m is None else z.buffer_m), _r(size), limits, sorted(dets, key=str), sorted(solids, key=str)]
     if hazard == "gas" and cloud_conc(p) != 1:
         blob.append(_r(cloud_conc(p)))
-    if hazard == "gas" and (src := source_basis(p, z, "gas")):       # graded round the release sources, not round everything
+    if src := source_basis(p, z, hazard):                             # graded round the release sources, not round everything
         blob.append(sorted([_r(v) for v in q[2]] for q in src))
+    elif out := rated_equipment(p, z, hazard)[1]:                     # items without a grade of their own are not graded
+        blob.append(["out", sorted([_r(v) for v in (e.x, e.y, e.elevation, e.length, e.width, e.height)] for e in out)])
     return hashlib.sha1(json.dumps(blob).encode()).hexdigest()[:16]
 
 

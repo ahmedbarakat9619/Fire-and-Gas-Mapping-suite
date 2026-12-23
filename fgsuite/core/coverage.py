@@ -93,7 +93,7 @@ class TooBig(ValueError):
 
 
 def build_grid(project: Project, zone: Zone, res: float | None = None, solids: Solids | None = None, hazard: str = "") -> Grid:
-    """``hazard``: what is mapped; it matters for a zone of all hazards, where gas may be graded round its release sources only."""
+    """``hazard``: what is mapped; it matters for a zone of all hazards, where each may be graded round its own release sources only."""
     res = res if res and res > 0 else project.grid_res_m if project.grid_res_m and project.grid_res_m > 0 else 1.0
     n = max((zone.x1 - zone.x0) / res, 1) * max((zone.y1 - zone.y0) / res, 1) * max((zone.ceiling_z - zone.floor_z) / res, 1)
     if n > MAX_POINTS:
@@ -137,16 +137,66 @@ WELDED = "Single welded pipe segment"
 
 
 def release_wanted(project: Project, zone: Zone, hazard: str = "") -> bool:
-    """The release philosophy counts for flammable gas in this zone (ISA 4.4 Table 2, EGPC Table B2). In a closed room gas collects
-    wherever it comes from, and a zone set to "whole zone" is graded whole."""
-    return (hazard or zone.hazards) == "gas" and project.philosophy.gas_philosophy == "release" and not zone.indoor and zone.graded_mode != "zone"
+    """The volume of this hazard is graded round its release sources. Gas: the release philosophy (ISA 4.4 Table 2, EGPC Table B2); in a
+    closed room gas collects wherever it comes from. Fire: it burns where the fuel comes out, so ``philosophy.fire_basis`` says whether the
+    welded pipe between the sources is watched as well (ISA B.5.1 items 3, 4, 7 leave that to the project). A zone set to "whole zone" is
+    graded whole. Without ``hazard``: every hazard of the zone is."""
+    if zone.graded_mode == "zone":
+        return False
+    h, ph = hazard or zone.hazards or "all", project.philosophy
+    if h == "all":
+        return not project.toxic_on() and release_wanted(project, zone, "fire") and release_wanted(project, zone, "gas")
+    return ph.fire_basis == "sources" if h == "fire" else h == "gas" and ph.gas_philosophy == "release" and not zone.indoor
 
 
-def release_points(project: Project, zone: Zone) -> list:
-    """[(name, kind, box)] of the places of a zone where gas can come out: the confirmed leak sources, the flanged joints and valves of
-    the model that nobody has decided on, and equipment (pumps, vessels ...: their seals and nozzles). A welded pipe is none."""
+def rated_equipment(project: Project, zone: Zone, hazard: str = "") -> tuple[list, list]:
+    """(items that count, items left out) of a zone: performance targets are assigned item by item (ISA A.1-A.8, D.2; EGPC Annex C), and what has no
+    grade of its own - water, nitrogen, a rank below 0.5 - has no volume to watch. When no item has one, a grade the engineer typed is for all."""
+    from .ranking import rank_equipment
+    E = project.zone_equipment(zone.id)
+    if zone.graded_mode == "zone" or not E:
+        return E, []
+    want = [hazard] if hazard else [h for h in ("fire", "gas", "toxic") if zone.covers(h)]
+    ign = project.d3d_settings.get("ignition_for_gas", True)
+    inn = {e.id for e in E if any(q.applicable and q.grade != "N/A" for h, q in rank_equipment(e, zone, ign, project).items() if h in want)}
+    return ([e for e in E if e.id in inn], [e for e in E if e.id not in inn]) if inn else (E, [])
+
+
+def _phase(project: Project, q) -> tuple[bool, str]:
+    """(it burns, phase) of what comes out of a leak source or a fitting."""
+    from .fluids import FP_NBP, flammable, get as fluid
+    from .model import Equipment
+    from .ranking import determine_phase
+    from .streams import get
+    s, name = get(project, q.stream), getattr(q, "fluid", "")
+    if s is None or name and name != s.fluid and not q.stream:
+        name = name or (s.fluid if s else "")
+        fp, nbp = FP_NBP.get(name, (None, None))
+        e = Equipment(fluid=name, temp_c=s.temp_c if s else 25.0, flash_point_c=fp, nbp_c=nbp)
+    else:
+        e = Equipment(fluid=s.fluid, temp_c=s.temp_c, flash_point_c=s.flash_point_c, nbp_c=s.nbp_c)
+    return flammable(fluid(project, e.fluid)), determine_phase(e, project.info.ambient_c)[0]
+
+
+def release_points(project: Project, zone: Zone, hazard: str = "") -> list:
+    """[(name, kind, box)] of the places of a zone where fuel can come out: the confirmed leak sources, the flanged joints and valves of
+    the model that nobody has decided on, and equipment (pumps, vessels ...: their seals and nozzles). A welded pipe is none, drawn or typed. A liquid that
+    burns runs down: for fire its box reaches the floor of the zone (ISA B.5.1 items 5 and 9)."""
+    from .ranking import determine_phase
     from .streams import pipe_boxes
-    out = [(s.tag or s.kind, "leak", (s.x, s.y, s.z, s.x, s.y, s.z)) for s in project.zone_leak_sources(zone.id)]
+    hz, floor = hazard or (zone.hazards if zone.hazards in ("fire", "gas", "toxic") else ""), zone.floor_z
+
+    def leak(q, name, kind, b):
+        if hz != "toxic":
+            burns, ph = _phase(project, q)
+            if not burns or hz == "gas" and ph == "stable_liquid":
+                return
+            if hz != "gas" and ph != "gas":
+                b = (*b[:2], min(b[2], floor), *b[3:])
+        out.append((name, kind, b))
+    out: list = []
+    for s in project.zone_leak_sources(zone.id):
+        leak(s, s.tag or s.kind, "leak", (s.x, s.y, s.z, s.x, s.y, s.z))
     known = project.leak_sources                      # also the refused and the open ones: the engineer has them in hand
     for f in project.fittings:
         a = (f.asset or {}).get("params") or {}
@@ -154,11 +204,13 @@ def release_points(project: Project, zone: Zone) -> list:
             continue
         r = max(f.lx, f.ly) / 2 + .5
         if not any(math.hypot(s.x - f.x, s.y - f.y) <= r for s in known):
-            out.append((f.name, "flange", (f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2, f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2)))
-    for e in project.zone_equipment(zone.id):
+            leak(f, f.name, "flange", (f.x - f.lx / 2, f.y - f.ly / 2, f.z - f.lz / 2, f.x + f.lx / 2, f.y + f.ly / 2, f.z + f.lz / 2))
+    for e in rated_equipment(project, zone, hazard)[0]:
         b = (e.x, e.y, e.elevation, e.x + e.length, e.y + e.width, e.elevation + e.height)
-        if pipe_boxes(project, e, zone) is not None or e.eq_type == WELDED and any(b[0] - .2 <= s.x <= b[3] + .2 and b[1] - .2 <= s.y <= b[4] + .2 for s in known):
+        if pipe_boxes(project, e, zone) is not None or e.eq_type == WELDED:
             continue
+        if hz in ("", "fire") and determine_phase(e, project.info.ambient_c)[0] != "gas":
+            b = (*b[:2], min(b[2], floor), *b[3:])
         out.append((e.tag, "item", b))
     out = [(re.sub(r" \((valve|pipe|flange)\)$", "", n.replace("[drw] ", "")), k, b) for n, k, b in out]
     return [q for q in out if q[2][5] >= zone.floor_z - graded_buffer(project, zone) and q[2][2] <= zone.ceiling_z + graded_buffer(project, zone)]
@@ -167,25 +219,25 @@ def release_points(project: Project, zone: Zone) -> list:
 def source_basis(project: Project, zone: Zone, hazard: str = "") -> list:
     """The release points that define the graded volume, [] where the volume round all equipment and pipes is graded. Without a single
     known source nothing can be placed near one, so then it is the volume as well."""
-    return release_points(project, zone) if release_wanted(project, zone, hazard) else []
+    return release_points(project, zone, hazard) if release_wanted(project, zone, hazard) else []
 
 
 def graded_words(project: Project, zone: Zone, hazard: str = "") -> str:
     if zone.graded_mode == "zone":
         return "Whole zone box"
     n = len(source_basis(project, zone, hazard))
-    return f"{n} release sources + {graded_buffer(project, zone):g} m (release philosophy)" if n else f"Equipment + {graded_buffer(project, zone):g} m"
+    return f"{n} release sources + {graded_buffer(project, zone):g} m" if n else f"Equipment + {graded_buffer(project, zone):g} m"
 
 
 def item_boxes(project: Project, zone: Zone, hazard: str = "") -> list:
-    """The box of each item of a zone; the pipes leg by leg, not the rectangle round all of them. Gas under the release philosophy:
-    the boxes of the release sources."""
+    """The box of each item of a zone; the pipes leg by leg, not the rectangle round all of them. Where the volume follows the release
+    sources: their boxes."""
     from .streams import pipe_boxes
     src = source_basis(project, zone, hazard)
     if src:
         return [q[2] for q in src]
     out = []
-    for e in project.zone_equipment(zone.id):
+    for e in rated_equipment(project, zone, hazard)[0]:
         out += pipe_boxes(project, e, zone) or [(e.x, e.y, e.elevation, e.x + e.length, e.y + e.width, e.elevation + e.height)]
     return out
 

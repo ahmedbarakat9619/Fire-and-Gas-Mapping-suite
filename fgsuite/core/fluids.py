@@ -70,6 +70,9 @@ BUILTIN = {
     "NGL": (58.0, 1.6, None, False, True, "Ethane to pentane mixture, flashes when it leaks"),
     "Molten sulphur": (256.5, 3.3, None, False, False, "H2S dissolved in it collects over the liquid: enter its content"),
     "Acetylene": (26.04, 2.5, None, False, False, "Not seen by most hydrocarbon IR heads: use catalytic detectors"),
+    "Nitrogen": (28.01, None, None, False, False, "Does not burn: no fire or gas target. Lack of oxygen in a closed place is another check"),
+    "Air": (28.96, None, None, False, False, "Does not burn: no fire or gas target"),
+    "Water / steam": (18.02, None, None, False, False, "Does not burn: no fire or gas target"),
 }
 
 # typical flash point and normal boiling point, deg C (starting values: the MSDS of the project governs, EGPC §9.1-7)
@@ -81,7 +84,7 @@ FP_NBP = {
     "Lube / thermal oil": (200, 350), "Glycol (TEG)": (166, 285), "Glycol (MEG)": (111, 197), "Lean amine": (127, 247), "Rich amine": (-188, -160), "Acid gas": (-82, -60),
     "NGL": (-80, -30), "Molten sulphur": (168, 445), "Hydrogen": (-253, -253), "Acetylene": (-18, -84),
     "NH3": (None, -33), "H2S": (-82, -60), "Cl2": (None, -34), "SO2": (None, -10), "CO": (-191, -191), "HCl": (None, -85),
-    "CO2": (None, -78),
+    "CO2": (None, -78), "Nitrogen": (None, -196), "Air": (None, -194), "Water / steam": (None, 100),
 }
 
 
@@ -120,7 +123,7 @@ def zone_fluids(project, zone) -> list[FluidProps]:
     out, seen = [], set()
     for n in [e.fluid for e in project.zone_equipment(zone.id)] + [s.fluid for s in project.zone_leak_sources(zone.id)]:
         fp = get(project, n) if n else None
-        if fp and fp.name not in seen:
+        if fp and (fp.toxic or flammable(fp)) and fp.name not in seen:      # water or nitrogen beside the process says nothing about its gas
             seen.add(fp.name)
             out.append(fp)
     return out

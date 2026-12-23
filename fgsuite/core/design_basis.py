@@ -268,7 +268,27 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
                             "release are excluded as null-zones.",
                             "الحجم المُصنّف هو صندوق المنطقة كاملاً (كتعريف Detect3D)، مع استبعاد الأجزاء التي لا يوجد بها "
                             "مصدر تسريب كـ Null-zones.", "EGPC 8.2.2.1", zn))
-    from .coverage import graded_buffer, release_wanted, source_basis
+    from .coverage import graded_buffer, rated_equipment, release_wanted, source_basis
+    fire = source_basis(project, zone, "fire") if zone.covers("fire") and fg != "N/A" else []
+    if fire:
+        names = ", ".join(q[0] for q in fire[:12]) + (f" +{len(fire) - 12}" if len(fire) > 12 else "")
+        out.append(Decision("Graded volume for fire", f"{len(fire)} release sources + {graded_buffer(project, zone):g} m",
+                            f"A fire is looked for where fuel can come out ({names}), not along the welded pipe between them. A single welded pipe segment stands on the equipment list of "
+                            "ISA A.1 and EGPC Annex C with the lowest likelihood (1): it still counts in the ranking of the zone, and ISA B.5.1 leaves the choice of the monitored equipment and "
+                            "its boundary to the project. To be confirmed by the engineer; where pipe can fail for another reason (corrosion, impact, vibration) mark a leak source there.",
+                            f"بندوّر على الحريق عند الأماكن اللي الوقود ممكن يخرج منها ({names})، مش على طول الماسورة الملحومة. الماسورة الملحومة موجودة في جدول ISA A.1 وEGPC Annex C "
+                            "بأقل احتمال (1): لسه داخلة في تصنيف المنطقة، وISA B.5.1 سايبة اختيار المعدات المراقبة وحدودها للمشروع. المهندس يأكد ده؛ ولو فيه ماسورة ممكن تتخرم لسبب تاني "
+                            "(تآكل، خبطة، اهتزاز) حدد عندها مصدر تسريب.", "ISA A.1, B.5.1 (3, 4, 7), D.2; EGPC Annex C", zn))
+    elif zone.covers("fire") and fg != "N/A" and release_wanted(project, zone, "fire"):
+        out.append(Decision("Graded volume for fire", "Volume round all equipment and pipes", "No release source is marked in this zone yet, so the whole volume is graded until there is one.",
+                            "لسه مفيش مصدر تسريب متحدد في المنطقة دي، فالحجم كله بيتحسب لحد ما يتحدد.", "ISA B.5.1 (3)", zn))
+    for hz in ("fire", "gas", "toxic"):
+        left = rated_equipment(project, zone, hz)[1] if zone.covers(hz) and zr[hz].grade != "N/A" else []
+        if left:
+            t = ", ".join(e.tag for e in left[:12]) + (f" +{len(left) - 12}" if len(left) > 12 else "")
+            out.append(Decision(f"Items without a {'gas' if hz == 'gas' else 'toxic gas' if hz == 'toxic' else 'fire'} target", t, "Their own rank gives no grade (the content does not carry this hazard, or the rank is "
+                                "below 0.5), so no volume is graded round them. They still block the view.", "تصنيفها لوحدها مش بيدي درجة (المحتوى مالوش الخطر ده، أو الرقم أقل من 0.5)، فمفيش حجم محسوب حواليها. "
+                                "بس لسه بتحجب الرؤية.", "ISA A.8, D.2; EGPC Annex C step 8", zn))
     src = source_basis(project, zone, "gas") if zone.covers("gas") and zr["gas"].grade != "N/A" else []
     if src:
         names = ", ".join(q[0] for q in src[:12]) + (f" +{len(src) - 12}" if len(src) > 12 else "")

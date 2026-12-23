@@ -143,6 +143,22 @@ def _release(s):
         ("ok", f"the design cloud is noticed at every confirmed source ({len(v)})", f"السحابة بتتلاحظ عند كل الـ {len(v)} مصدر", "@layout")
 
 
+@item("fire_places", "A.1, B.5.1 (3, 4, 7), D.2", "The equipment and the leak sources watched for fire are named, with the boundary round them.",
+      "المعدات ومصادر التسريب اللي بنراقبها للحريق متحددة، ومعاها المسافة حواليها.", ("Why the welded pipe is not watched for fire", "ليه الماسورة الملحومة مش متراقبة للحريق"))
+def _fire_places(s):
+    from .coverage import release_wanted, source_basis
+    z = s.has("fire")
+    if not z:
+        return "na", "no fire zone", "مفيش منطقة حريق", ""
+    none = [q for q in z if release_wanted(s.p, q, "fire") and not source_basis(s.p, q, "fire")]
+    if none:
+        return "part", f"no leak source or equipment known in {_names(none)}: the whole volume is graded", f"مفيش مصدر تسريب أو معدة معروفة في {_names(none)}: الحجم كله محسوب", "@plant:leak_sources"
+    use = [q for q in z if source_basis(s.p, q, "fire")]
+    if use and any(r.include for r in s.p.pipe_runs):
+        return "part", f"graded round the sources, not along the welded pipe: {_names(use)}", f"محسوب حوالين المصادر، مش على طول الماسورة الملحومة: {_names(use)}", "@layout"
+    return "ok", "every item with a fire grade is graded" if not use else f"graded round the sources: {_names(use)}", "كل حاجة ليها درجة حريق محسوبة" if not use else f"محسوب حوالين المصادر: {_names(use)}", "@layout"
+
+
 @item("migration", "4.4 Table 2, B.5.2", "Release philosophy: gas that the wind carries away from the sources is thought of (ignition sources, people, air intakes nearby).",
       "فلسفة كشف التسريب: الغاز اللي الهوا بياخده بعيد عن المصدر محسوب حسابه (مصادر اشتعال، ناس، مآخذ هوا قريبة).",
       ("What lies downwind, and the perimeter detection or why none is needed", "إيه الموجود في اتجاه الهوا، وكواشف الحدود أو ليه مش محتاجينها"))
@@ -161,7 +177,7 @@ def _migration(s):
       "في الهوا الطلق: التوزيع ماشي مع الريح السايدة، وبرضه نافع لما الريح تهدى.")
 def _wind(s):
     from . import wind as WD
-    z = [(q, h) for h in ("gas", "toxic") for q in s.has(h) if WD.release_points(s.p, q) and WD.wanted(s.p, q, h)]
+    z = [(q, h) for h in ("gas", "toxic") for q in s.has(h) if WD.release_points(s.p, q, h) and WD.wanted(s.p, q, h)]
     if not z:
         off = WD.settings(s.p)["use"] == "off" and any(not q.indoor for h in ("gas", "toxic") for q in s.has(h))
         return ("open", "the wind is switched off for this study: say why", "الريح مقفولة في الدراسة دي: اكتب ليه", "@layout") if off else \

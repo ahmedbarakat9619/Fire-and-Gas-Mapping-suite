@@ -58,6 +58,7 @@ def test_a_room_and_a_whole_zone_stay_whole(zone):
 
 def test_toxic_and_fire_do_not_follow_the_gas_choice():
     p = line()
+    p.philosophy.fire_basis = "all"
     p.zones[0].hazards = "all"
     assert C.source_basis(p, p.zones[0], "gas") and not C.source_basis(p, p.zones[0], "toxic") and not C.source_basis(p, p.zones[0], "fire")
 

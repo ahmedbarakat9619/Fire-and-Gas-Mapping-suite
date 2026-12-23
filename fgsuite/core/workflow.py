@@ -192,7 +192,7 @@ def _coverage(p: Project, add, ranks, cov):
         return add("info" if ready else "todo", "No graded hazard, so no coverage target" if ready else "Needs zones and equipment first",
                    "مفيش خطر متصنف، فمفيش هدف تغطية" if ready else "محتاج مناطق ومعدات الأول", "@ranking" if ready else "@plant:" + ("equipment" if p.zones else "zones"))
     from . import zone_rules as ZR
-    from .coverage import zone_detectors_for
+    from .coverage import release_wanted, zone_detectors_for
     from .isa_check import scenario_state
     from .occlusion import project_solids
     k2 = p.philosophy.two_oo_n()
@@ -204,6 +204,9 @@ def _coverage(p: Project, add, ranks, cov):
         elif z.hazards == "all" and len(hz) > 1 and any(v.z1 - v.z0 < .75 * (z.ceiling_z - z.floor_z) for h in hz if h != "fire" for v in [ZR.gas_vertical(p, z, hazard=h)]):
             add("warn", f"{z.name} maps every hazard in one height, so gas is graded where it does not go: make one zone per hazard",
                 f"{z.name} بتحسب كل الأخطار في ارتفاع واحد، فالغاز بيتحسب في أماكن مش بيوصلها: اعمل منطقة لكل خطر", f"split:{z.id}")
+        elif z.hazards == "all" and len(hz) > 1 and any(r.include for r in p.pipe_runs) and len({release_wanted(p, z, h) for h in hz}) > 1:
+            add("warn", f"{z.name} looks for its hazards in different volumes, but Detect3D knows one volume per zone: make one zone per hazard",
+                f"{z.name} بتدوّر على كل خطر في حجم مختلف، وDetect3D بيعرف حجم واحد للمنطقة: اعمل منطقة لكل خطر", f"split:{z.id}")
     solids = project_solids(p)
     for d in p.detectors:
         inside = [n for n in (solids.buried(q) for q in [(d.x, d.y, d.z)] + ([(d.x2, d.y2, d.z2)] if d.kind == "opgd" else [])) if n]

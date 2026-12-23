@@ -99,7 +99,10 @@ class Study:
             basis[z.id] = {"fire_rho_kw": b.fire_rho_kw, "gas_cloud_m": b.gas_cloud_m, "toxic_cloud_m": b.toxic_cloud_m,
                            "fire_range_factor": _r(b.fire_range_factor, 3), "fire_range_free": _r(b.fire_range_free, 3),
                            "gas_sources": [q[0] for q in COV.source_basis(p, z, "gas")] if z.covers("gas") else [],
-                           "gas_release": z.covers("gas") and COV.release_wanted(p, z, "gas")}
+                           "gas_release": z.covers("gas") and COV.release_wanted(p, z, "gas"),
+                           "fire_sources": [q[0] for q in COV.source_basis(p, z, "fire")] if z.covers("fire") else [],
+                           "fire_known": len(COV.release_points(p, z, "fire")) if z.covers("fire") and p.philosophy.fire_basis == "all" else 0,
+                           "left": {h: [e.tag for e in COV.rated_equipment(p, z, h)[1]] for h in HAZ if z.covers(h) and zr[h].grade != "N/A"}}
             try:
                 vr = ZR.fire_vertical(p, z) if z.hazards == "fire" else ZR.gas_vertical(p, z)
                 vert[z.id] = {"z0": vr.z0, "z1": vr.z1, "basis": vr.basis, "why_en": vr.why_en, "why_ar": vr.why_ar, "hall": ZR.high_hall(p, z) if z.hazards == "gas" else None}
@@ -243,6 +246,7 @@ class Study:
 
     def coverage_all(self) -> dict:
         from ..core import placement as PL
+        from ..core import wind as WD
         from ..core.coverage import KINDS_FOR, TooBig, achieved, beam_blocked, result, zone_detectors_for
         from ..core.occlusion import project_solids
         from ..core.ranking import rank_zone
@@ -271,12 +275,14 @@ class Study:
                         v = achieved(p, cr)
                         row.update(achieved=_r(v), cov1=_r(cr.cov_1oon), cov2=_r(cr.cov_2oon), verdict=verdict(v, r.target, r.min_acceptable, r.strict),
                                    gap=PL.gap(cr, need), whole=_r(cr.whole_box(need)) if z.graded_mode != "zone" and p.zone_equipment(z.id) else None)
+                    if cr.n_points and v >= r.target - 1e-9:       # the average is there: does it hide a group of sources?
+                        row["low_parts"] = [q["names"] for q in WD.sub_zones(p, z, hz, cr) if q["achieved"] < r.target - 1e-9]
                 out[f"{z.id}|{hz}"] = row
         self.cov_cache["all"] = (sig, out)
         return out
 
     def auto_layout(self, d: dict) -> dict:
-        """Detectors for every graded zone hazard that has not reached its target yet: technology and height from the fluid,
+        """Detectors for every graded zone hazard that has not reached its target yet, or has a sub-zone that has not: technology and height from the fluid,
         voting and target from the philosophy, unless ``d`` says otherwise.
 
         ``only``: list of "zone|hazard". ``types``: gas detectors to use, "point" | "beam" | "both" | "compare" (all three are laid
@@ -306,7 +312,7 @@ class Study:
             if g and g["verdict"] == "FAIL" and r["achieved"] is not None and not goal:      # Detect3D sees less than the suite: aim higher by that difference
                 t = round(min(max(r["target"], r["achieved"] + r["target"] - g["achieved"]), .98 if r["achieved"] < .97 else 1.0), 3)      # above that the last points have to come from somewhere too
                 todo.append({**r, "target": t, "min_acc": t})
-            elif fresh or goal or d.get("exact") or r["verdict"] != "PASS":
+            elif fresh or goal or d.get("exact") or r["verdict"] != "PASS" or r.get("low_parts"):
                 todo.append(r)
         w = copy.deepcopy(p)  # the proposal grows here: what is placed for one zone counts in the next one
         if fresh:
@@ -500,12 +506,10 @@ class Study:
         vd = verdict(val, r.target, r.min_acceptable, r.strict) if val is not None else "-"
         c1, c2 = q["cov1"], q["cov2"]
         gp = PL.gap(SimpleNamespace(grid=SimpleNamespace(graded=q["graded"], pts=g.pts), counts=q["counts"]), q["k"]) if n else None
-        wind, parts, why = None, [], []
-        if hz != "fire":
-            from ..core import wind as WD
-            wind = WD.coverage(p, z, hz, q["votes"])
-            parts = WD.sub_zones(p, z, hz, SimpleNamespace(grid=SimpleNamespace(graded=q["graded"], pts=g.pts), counts=q["counts"]))
-            why = WD.factors(p, z, hz) if detectors is None and nulls is None else None      # while something is dragged the page keeps the last list
+        from ..core import wind as WD
+        wind = WD.coverage(p, z, hz, q["votes"]) if hz != "fire" else None
+        parts = WD.sub_zones(p, z, hz, SimpleNamespace(grid=SimpleNamespace(graded=q["graded"], pts=g.pts), counts=q["counts"]))
+        why = WD.factors(p, z, hz) if detectors is None and nulls is None else None      # while something is dragged the page keeps the last list
         return {"wind": wind, "parts": parts, "why": why, "zone": zid, "hazard": hz, "xs": [_r(v, 3) for v in g.xs], "ys": [_r(v, 3) for v in g.ys],
                 "zs": [_r(v, 3) for v in g.zs], "nx": nx, "ny": ny, "cells": q["cells"], "level": level,
                 "cov_1oon": _r(c1), "cov_2oon": _r(c2), "f0": _r(1 - c1 if n else 0), "achieved": _r(val),

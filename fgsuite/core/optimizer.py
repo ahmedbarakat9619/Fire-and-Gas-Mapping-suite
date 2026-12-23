@@ -21,7 +21,7 @@ import numpy as np
 from . import fluids as F
 from . import refdata as R
 from . import wind as WIND
-from .coverage import beam_blocked, build_grid, detector_mask, source_basis, zone_detectors_for
+from .coverage import beam_blocked, build_grid, detector_mask, release_points, source_basis, zone_detectors_for
 from .design_basis import zone_basis
 from .occlusion import project_solids
 from .model import Detector, Project, Zone
@@ -426,11 +426,11 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     if (rk := rank_zone(project, zone)[hazard]).strict and abs(target - rk.target) < 1e-9:
         target += 1e-4                             # grade A* asks for more than its target
     solids = project_solids(project)
-    extra = np.array([(s.x, s.y, s.z + (.5 if hazard == "fire" else 0)) for s in project.zone_leak_sources(zone.id)], float).reshape(-1, 3) \
+    extra = np.array([(q[0], q[1], q[5] + (.5 if hazard == "fire" else 0)) for _n, k, q in release_points(project, zone, hazard) if k == "leak"], float).reshape(-1, 3) \
         if (leaks or source_basis(project, zone, hazard)) and hazard != "toxic" else np.zeros((0, 3))     # near the sources: none is left out
     pick = np.sort(np.random.default_rng(3).choice(n, MAX_PTS, replace=False)) if n > 1.5 * MAX_PTS else np.arange(n)
     gone, blow_w, _who = WIND.outcomes(project, zone, hazard) if hazard != "fire" else (np.zeros((0, 3)), np.zeros(0), [])     # the cloud of every source in every wind
-    split = [m for _n, _b, m in WIND.pieces(project, zone, hazard, pts[pick]) if m.any()] if hazard != "fire" else []       # sub-zones: none is left behind
+    split = [m for _n, _b, m in WIND.pieces(project, zone, hazard, pts[pick]) if m.any()]       # sub-zones: none is left behind
     split = split if len(split) > 1 else []
     must_blow = len(gone) > 0 and WIND.settings(project)["use"] == "target"
     some = np.concatenate([pts[pick], extra, gone])
@@ -454,7 +454,7 @@ def optimise(project: Project, zone: Zone, hazard: str, template: Detector, targ
     while hazard != "fire" and quality != "fast" and len(cands) < 150 and spacing > 1.6:      # a small place: finer from the start
         spacing /= 2
         cands = _candidates(project, zone, hazard, template, spacing, beams, levels)
-    if not cands or max_new < 1 or not exact and cov(base_all) >= target and not len(extra) and not must_blow:
+    if not cands or max_new < 1 or not exact and cov(base_all) >= target and not len(extra) and not must_blow and all(cov(base_all[pick][m]) >= target for m in split):
         return [], [(0, cov(base_all))]
     pitch = float(project.d3d_settings.get("beam_pitch_m") or BEAM_PITCH)
     # two detectors on one spot are blinded by the same obstruction and are no independent vote

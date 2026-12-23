@@ -497,6 +497,8 @@ def _zones_around(project, proc, box, win, suffix, toxic, res, mode):
                     ceiling_z=6.0, occupancy=proc.occupancy, ignition=proc.ignition, congestion=proc.congestion,
                     hazards=hazard, graded_mode=mode)
     fz, gz = zone("Fire Zone", "fire"), zone("Gas Zone", "gas")
+    if project.philosophy.fire_basis == "sources":
+        fz.graded_mode = "equipment"
     if project.philosophy.gas_philosophy == "release":
         gz.graded_mode = "equipment"                  # graded round the sources, however full the place is
     for e in project.equipment:

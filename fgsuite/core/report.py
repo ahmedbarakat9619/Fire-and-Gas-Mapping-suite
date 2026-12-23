@@ -304,8 +304,8 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
         ("Point gas set points", f"{ph.point_alarm_pct:g} % LEL / {ph.point_action_pct:g} % LEL", "EGPC Table A2"),
         ("Open path set points", f"{ph.opgd_alarm_lelm:g} / {ph.opgd_action_lelm:g} LEL.m", "EGPC Table A2"),
         *([("Toxic set points", f"{ph.toxic_alarm_ppm:g} / {ph.toxic_action_ppm:g} ppm", "EGPC §8.3.3")] if tox_on else []),
-        ("Graded volume", f"Equipment + {ph.graded_buffer_m:g} m" + (f"; flammable gas in the open air: release sources + {ph.graded_buffer_m:g} m"
-                          if any(source_basis(project, z, "gas") for z in project.zones if z.covers("gas")) else ""), "EGPC §8.2.2.1" + (", Table B2; ISA 4.4" if ph.gas_philosophy == "release" else "")),
+        ("Graded volume", "; ".join([f"Equipment + {ph.graded_buffer_m:g} m"] + [f"{t}: release sources + {ph.graded_buffer_m:g} m" for h, t in (("fire", "fire"), ("gas", "flammable gas in the open air"))
+                          if any(source_basis(project, z, h) for z in project.zones if z.covers(h))]), "EGPC §8.2.2.1; ISA B.5.1" + (", 4.4; EGPC Table B2" if ph.gas_philosophy == "release" else "")),
         ("A*/A acceptance", ">= 80 % (EGPC relaxation)" if ph.apply_egpc_relaxation else "Full target", "EGPC §8.5"),
     ], widths=[5, 6, 6])
     if not tox_on:
@@ -349,7 +349,7 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                  "Confirmed" if x.confirmed else "Proposed - to be confirmed") for x in project.leak_sources], font=7)
     zrows = [(z.name, {"all": "Fire & gas", "fire": "Fire only", "gas": "Gas only", "toxic": "Toxic only"}[z.hazards],
               f"({z.x0:g}, {z.y0:g}, {z.floor_z:g}) - ({z.x1:g}, {z.y1:g}, {z.ceiling_z:g})",
-              "Zone box minus null-zones" if z.graded_mode == "zone" else graded_words(project, z) + (f"; gas: {graded_words(project, z, 'gas')}" if z.hazards == "all" and source_basis(project, z, "gas") else ""))
+              "Zone box minus null-zones" if z.graded_mode == "zone" else graded_words(project, z) if z.hazards != "all" else "; ".join(f"{h}: {graded_words(project, z, h)}" for h in ("fire", "gas", "toxic") if ranks[z.id][h].grade != "N/A") or graded_words(project, z))
              for z in project.zones]
     H2("Mapping zone extents")
     _table(doc, ["Zone", "Type", "Extent (m)", "Graded volume"], zrows, font=7)
@@ -493,12 +493,12 @@ def build_report(project: Project, path: str, include_builtin_maps: bool = True,
                       "(A*/A only); FAIL = layout to be modified (add / re-aim / relocate detectors) and re-verified."
                       + (" OUT OF DATE = the zone, the detectors, the solids or the target size changed after this Detect3D result was "
                          "imported; it does not count until Detect3D is run again." if any(stale(project, x) for x in project.d3d_results) else ""))
-    gas_rows = [(z, hz, result(project, z, hz)) for z in project.zones for hz in ("gas", "toxic") if include_builtin_maps and ranks[z.id][hz].grade != "N/A"]
+    gas_rows = [(z, hz, result(project, z, hz)) for z in project.zones for hz in ("fire", "gas", "toxic") if include_builtin_maps and ranks[z.id][hz].grade != "N/A"]
     if gas_rows:
         from . import wind as WD
-        H2("Basis of the number and the places of the gas detectors")
-        doc.add_paragraph("Each factor below enters the calculation. A welded pipe is no release source by itself; where the philosophy is release detection, the graded "
-                          "volume follows the flanged joints, valves, seals and other sources that were confirmed or drawn. The completeness of that list is for the engineer to confirm.")
+        H2("Basis of the number and the places of the detectors")
+        doc.add_paragraph("Each factor below enters the calculation. A welded pipe is no release source by itself; where the volume is graded round the sources, it "
+                          "follows the flanged joints, valves, seals, equipment and other sources that were confirmed or drawn. The completeness of that list is for the engineer to confirm.")
         for z, hz, cr in gas_rows:
             _table(doc, [f"{z.name} - {HAZARD_EN[hz]}", "Value", "Reference"], [(f["en"], f["value_en"], f["ref"]) for f in WD.factors(project, z, hz)], widths=[4, 9, 4], font=7)
         winds = [(z, hz, w) for z, hz, _cr in gas_rows if (w := WD.coverage(project, z, hz))]

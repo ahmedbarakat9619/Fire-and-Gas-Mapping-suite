@@ -30,7 +30,7 @@ The requirements are paraphrased in the words of this project; the text of the d
 | B.4 | Scenario coverage: frequency-weighted share of modelled releases that are detected. | The share is calculated and judged; which plume is detected is entered from the CFD study |
 | B.4.1 | Fire scenarios: heat or flame geometry against the detectors. | Left to the engineer (fire geometry, spill area, poisons) |
 | B.4.2 | Gas scenarios with leak size, direction and wind. | `core/wind.py`: every source in 16 winds and in calm, with the direction of the opening; the cloud keeps the design size, leak size and dilution are not modelled |
-| B.5.1-9 | Drainage and spill area taken into account. | Left to the engineer (fire geometry, spill area, poisons) |
+| B.5.1-9 | Drainage and spill area taken into account. | A liquid source is graded down to the floor of the zone; how far the pool runs and the drains are left to the engineer |
 | B.5.1-13 | Prevailing wind and calm conditions considered for the first layout. | Left to the engineer (fire geometry, spill area, poisons) |
 | B.5.1-16 | Off-axis performance from the vendor. | Linear drop of the range to the edge of the cone; the polar diagram of the vendor is in Detect3D |
 | B.5.2-9 | Ventilation: gas detection in ducts and rooms, fans that must start on demand. | ISA check "intake": asked for in every indoor zone; smoke detectors are placed by rule and are not mapped |

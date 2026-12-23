@@ -65,6 +65,7 @@ class ProjectInfo:
 class Philosophy:
     fire_philosophy: str = "incipient"  # incipient | developed
     gas_philosophy: str = "accumulation"  # release | accumulation
+    fire_basis: str = "sources"  # where a fire is looked for: sources (leak sources and equipment) | all (welded pipe too); core.coverage.release_wanted
     toxic_philosophy: str = "release"  # release | perimeter
     gas_method: str = "volumetric"  # prescriptive | volumetric | scenario
     fire_method: str = "geometric"
@@ -530,6 +531,8 @@ class Project:
         REPAIRED.clear()
         p.info = _from_dict(ProjectInfo, d.get("info"))
         p.philosophy = _from_dict(Philosophy, d.get("philosophy"))
+        if "fire_basis" not in (d.get("philosophy") or {}) and (d.get("zones") or d.get("equipment")):
+            p.philosophy.fire_basis = "all"                # made before there was a choice: its figures stay until the engineer changes it
         p.zones = [_from_dict(Zone, x) for x in d.get("zones", [])]
         p.equipment = [_from_dict(Equipment, x) for x in d.get("equipment", [])]
         p.detectors = [_from_dict(Detector, x) for x in d.get("detectors", [])]
