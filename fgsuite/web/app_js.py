@@ -43,9 +43,11 @@ function header(){ syncHz(); $('ptitle').textContent=(P&&P.info.name)||'F&G Mapp
 
 // ---------------------------------------------------------------- undo + sync (the page owns the project)
 const snap=()=>JSON.stringify(P);
+// while a mouse button is down an object of the study may be held: it is not replaced under the hand
+let PRESSED=false; for(const [e,v] of [['mousedown',true],['mouseup',false],['blur',false]]) window.addEventListener(e,q=>{ if(e!=='blur'||q.target===window) PRESSED=v},true);
 function mark(){ UNDO.push(snap()); if(UNDO.length>150) UNDO.shift(); REDO=[]}
 function commit(opts){ opts=opts||{}; DIRTY=true; header(); clearTimeout(saveT); saveT=setTimeout(push,opts.now?0:350); if(opts.render!==false) refresh()}
-async function push(){ clearTimeout(saveT); const body={project:P}, sent=JSON.stringify(P); try{ const j=await api('/study/project',body,true); D=j.derived; if(j.patched&&JSON.stringify(P)===sent) P=j.project; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
+async function push(){ clearTimeout(saveT); const body={project:P}, sent=JSON.stringify(P); try{ const j=await api('/study/project',body,true); D=j.derived; if(j.patched&&!PRESSED&&JSON.stringify(P)===sent) P=j.project; if(!document.activeElement||!document.activeElement.closest('table')) refresh(); else refreshDerived(); needCov()}catch(e){ toast(L('Could not apply the change: ','تعذر تطبيق التعديل: ')+(e.error||e),'err')} }
 function undo(){ if(!UNDO.length) return toast(L('Nothing to undo','لا يوجد ما يمكن التراجع عنه')); REDO.push(snap()); P=JSON.parse(UNDO.pop()); commit({now:true}); render()}
 function redo(){ if(!REDO.length) return; UNDO.push(snap()); P=JSON.parse(REDO.pop()); commit({now:true}); render()}
 
@@ -93,7 +95,7 @@ function palette(){ const v=$('veil'); v.innerHTML=`<div id="pal"><input id="pal
   draw(); $('palq').focus(); $('palq').oninput=()=>{sel=0;draw()}; $('palit').onclick=e=>{const it=e.target.closest('.it');if(it)run(+it.dataset.i)};
   $('palq').onkeydown=e=>{ if(e.key==='ArrowDown'){sel=Math.min(sel+1,list.length-1);draw();e.preventDefault()} else if(e.key==='ArrowUp'){sel=Math.max(sel-1,0);draw();e.preventDefault()} else if(e.key==='Enter') run(sel); else if(e.key==='Escape') close()};
   v.onclick=e=>{if(e.target===v)close()}}
-document.addEventListener('keydown',e=>{ const k=e.key.toLowerCase(), inField=e.target.closest&&e.target.closest('input,select,textarea');
+document.addEventListener('keydown',e=>{ const k=e.key.toLowerCase(), inField=e.target.closest&&e.target.closest('input:not([type=checkbox]):not([type=range]),select,textarea');
   if((e.ctrlKey||e.metaKey)&&k==='k'){e.preventDefault();return palette()}
   if((e.ctrlKey||e.metaKey)&&k==='s'){e.preventDefault();return saveStudy()}
   if((e.ctrlKey||e.metaKey)&&k==='o'){e.preventDefault();return openStudy()}

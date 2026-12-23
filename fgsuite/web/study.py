@@ -39,6 +39,8 @@ class Study:
         self.pending_scan = None
         self.progress = {}
         self.cov_cache = {}
+        self.lives = {}          # zone|hazard -> core.live.Live, what each detector sees is kept between two drags
+        self.live_lock = threading.Lock()
         self._folder = None      # chosen output folder, read from the work folder on first use
         self.folders = set()     # every folder files were written to (the page may read them back)
         self.now = ""            # folder of the request being answered
@@ -217,26 +219,42 @@ class Study:
 
     def auto_layout(self, d: dict) -> dict:
         """Detectors for every graded zone hazard that has not reached its target yet: technology and height from the fluid,
-        voting and target from the philosophy. ``only``: list of "zone|hazard"."""
+        voting and target from the philosophy, unless ``d`` says otherwise.
+
+        ``only``: list of "zone|hazard". ``types``: gas detectors to use, "point" | "beam" | "both" | "compare" (all three are laid
+        out and shown side by side). ``fresh``: the detectors placed before go first, except existing and locked ones. ``model``,
+        ``height``, ``target``, ``k``, ``n`` (most new detectors), ``exact`` (use n of them for the best coverage), ``price`` (of an
+        open path pair in point detectors), ``leaks`` (every confirmed leak source seen), ``quality`` fast | normal | best."""
         import copy
 
         from ..core.optimizer import improve_existing, optimise
-        p, rows, new, changes = self.p, [], [], {}
+        from ..core.placement import KIND
+        p, rows, new, changes, gone = self.p, [], [], {}, []
         cov = self.coverage_all()
-        need = 2 if p.philosophy.two_oo_n() else 1
+        need = int(d["k"]) if d.get("k") else 2 if p.philosophy.two_oo_n() else 1
+        fresh, goal = bool(d.get("fresh")), float(d["target"]) if d.get("target") else None
         from ..core.workflow import governing
         gov, todo = governing(p, None), []
         for k, r in cov.items():
             g = gov.get(k)
             if d.get("only") and k not in d["only"]:
                 continue
-            if g and g["verdict"] == "FAIL" and r["achieved"] is not None:      # Detect3D sees less than the suite: aim higher by that difference
+            if goal:
+                r = {**r, "target": goal, "min_acc": min(r["min_acc"], goal)}
+            if g and g["verdict"] == "FAIL" and r["achieved"] is not None and not goal:      # Detect3D sees less than the suite: aim higher by that difference
                 t = round(min(max(r["target"], r["achieved"] + r["target"] - g["achieved"]), .98), 3)
                 todo.append({**r, "target": t, "min_acc": t})
-            elif r["verdict"] != "PASS":
+            elif fresh or goal or d.get("exact") or r["verdict"] != "PASS":
                 todo.append(r)
         w = copy.deepcopy(p)  # the proposal grows here: what is placed for one zone counts in the next one
-        old_first = p.info.phase == "existing" and d.get("existing_first", True)
+        if fresh:
+            fam = {"fire": ("flame",), "gas": ("point_gas", "opgd"), "toxic": ("toxic",)}
+            for r in todo:
+                gone += [x.id for x in w.detectors if x.zone_id == r["zone"] and x.kind in fam[r["hazard"]] and not x.existing and not x.locked]
+            w.detectors = [x for x in w.detectors if x.id not in set(gone)]
+        old_first = p.info.phase == "existing" and d.get("existing_first", True) and not d.get("exact")
+        types = d.get("types") or ("both" if d.get("beams", True) else "point")
+        quality = d.get("quality") or "normal"
         for n, r in enumerate(todo):
             self.progress["auto_layout"] = int(100 * n / max(len(todo), 1))
             z, hz = w.zone(r["zone"]), r["hazard"]
@@ -245,21 +263,43 @@ class Study:
                 ch, before, _after = improve_existing(w, z, hz, r["target"], need, float(d.get("slack", 3.0)))
                 for c in ch:
                     q = next(x for x in w.detectors if x.id == c["id"])
+                    if q.locked:
+                        continue
                     for k, v in c["new"].items():
                         setattr(q, k, v)
                     first = changes.get(c["id"])
                     changes[c["id"]] = {**c, "old": first["old"], "what": "move" if "move" in (c["what"], first["what"]) else "aim"} if first else c
-            got, hist = optimise(w, z, hz, self._template(z, hz), r["target"], need, int(d.get("n", 60)), self._spacing(z, hz), beams=d.get("beams", True))
+            model = d.get("model") or ""
+            lib = R.FLAME_DETECTOR_LIBRARY.get(model) or R.GAS_DETECTOR_LIBRARY.get(model) or {}
+            if model and (hz == "fire") != (model in R.FLAME_DETECTOR_LIBRARY) or lib.get("kind") not in (None, KIND[hz], "flame"):
+                model = ""
+            tmpl = self._template(z, hz, model, d.get("height"))
+            pitch = float(d.get("spacing") or self._spacing(z, hz))
+            tries = [types] if hz == "gas" and types != "compare" else ["point", "beam", "both"] if hz == "gas" else ["point"]
+            alts = []
+            for ty in tries:
+                got, hist = optimise(w, z, hz, tmpl, r["target"], need, int(d.get("n") or 60), pitch, beams={"point": False, "beam": "only", "both": True}[ty],
+                                     quality=quality, leaks=bool(d.get("leaks")), price=float(d["price"]) if d.get("price") else None, exact=bool(d.get("exact")))
+                nb = sum(x.kind == "opgd" for x in got)
+                from ..core.optimizer import beam_cost
+                pr = float(d["price"]) if d.get("price") else beam_cost(w, z, tmpl.z)
+                alts.append({"type": ty, "points": len(got) - nb, "beams": nb, "cost": _r(len(got) - nb + nb * pr, 1), "after": _r(hist[-1][1]) if hist else None,
+                             "got": got, "hist": hist})
+            ok = [a for a in alts if a["after"] is not None and a["after"] >= r["target"] - 1e-6]
+            best = min(ok, key=lambda a: a["cost"]) if ok else max(alts, key=lambda a: a["after"] or 0)
+            got, hist = best["got"], best["hist"]
             w.detectors += got
             new += got
             start = hist[0][1] if hist else None
-            rows.append({"zone": z.id, "hazard": hz, "added": len(got), "changed": len(ch), "before": _r(before if ch else start), "start": _r(start),
+            rows.append({"zone": z.id, "hazard": hz, "added": len(got), "changed": len(ch), "before": _r(before if ch else start) if not fresh else r["achieved"], "start": _r(start),
                          "after": _r(hist[-1][1]) if hist else None, "target": r["target"], "min_acc": r["min_acc"],
-                         "history": [[k, _r(c)] for k, c in hist], "ids": [x.id for x in got],
-                         "one": self._alarm_only_count(w, z, hz, r["target"], got) if need == 2 and len(got) >= 8 else None})
+                         "history": [[k, _r(c)] for k, c in hist], "ids": [x.id for x in got], "type": best["type"],
+                         "alts": [{**{k: v for k, v in a.items() if k not in ("got", "hist")}, "new": [asdict(x) for x in a["got"]],
+                                   "history": [[k, _r(c)] for k, c in a["hist"]]} for a in alts] if len(alts) > 1 else [],
+                         "one": self._alarm_only_count(w, z, hz, r["target"], got) if need == 2 and len(got) >= 8 and not d.get("exact") else None})
         self.progress["auto_layout"] = 100
         idle = self._idle_existing(w) if any(x.existing for x in w.detectors) else []
-        return {"idle": idle, "new": [asdict(x) for x in new], "changes": list(changes.values()), "rows": rows}
+        return {"idle": idle, "new": [asdict(x) for x in new], "changes": list(changes.values()), "rows": rows, "removed": gone}
 
     def _idle_existing(self, w) -> list:
         """Tags of existing detectors that see (almost) nothing of any graded volume."""
@@ -283,7 +323,8 @@ class Study:
         ids = {x.id for x in got}
         keep, w.detectors = w.detectors, [x for x in w.detectors if x.id not in ids]
         try:
-            q, _h = optimise(w, z, hz, self._template(z, hz), target, 1, len(got), self._spacing(z, hz), beams=True)
+            q, _h = optimise(w, z, hz, self._template(z, hz), target, 1, len(got), self._spacing(z, hz), beams="only" if all(x.kind == "opgd" for x in got) else any(x.kind == "opgd" for x in got),
+                             quality="fast")
         finally:
             w.detectors = keep
         return len(q)
@@ -308,9 +349,12 @@ class Study:
         return t
 
     # ------------------------------------------------------------------ coverage / optimiser
-    def coverage(self, zid, hz, level=None) -> dict:
+    def coverage(self, zid, hz, level=None, detectors=None, nulls=None) -> dict:
+        """Coverage of one zone hazard. ``detectors`` / ``nulls``: the lists of the page while something is being dragged."""
+        from types import SimpleNamespace
+
         from ..core import placement as PL
-        from ..core.coverage import achieved, compute
+        from ..core.live import Live
         from ..core.ranking import rank_zone
         from ..core.report import verdict
         p = self.p
@@ -318,19 +362,25 @@ class Study:
         if z is None:
             raise ValueError("Choose a zone first.")
         t = time.time()
-        cr = compute(p, z, hz)
-        g = cr.grid
+        with self.live_lock:
+            key = f"{zid}|{hz}"
+            lv = self.lives.pop(key, None) or Live()
+            self.lives[key] = lv                       # the last used one stays longest
+            while len(self.lives) > 6:
+                self.lives.pop(next(iter(self.lives)))
+            q = lv.run(p, zid, hz, detectors, nulls, level)
+        g = q["grid"]
         nz, ny, nx = g.shape
-        plan = cr.worst_plan() if level is None else cr.slice_counts(int(level))
         r = rank_zone(p, z)[hz]
-        val = achieved(p, cr) if cr.n_points else None
+        val, n = q["achieved"], q["n"]
         vd = verdict(val, r.target, r.min_acceptable) if val is not None else "-"
-        cells = [None if (isinstance(v, float) and math.isnan(v)) else int(v) for v in np.asarray(plan).ravel()]
+        c1, c2 = q["cov1"], q["cov2"]
+        gp = PL.gap(SimpleNamespace(grid=SimpleNamespace(graded=q["graded"], pts=g.pts), counts=q["counts"]), q["k"]) if n else None
         return {"zone": zid, "hazard": hz, "xs": [_r(v, 3) for v in g.xs], "ys": [_r(v, 3) for v in g.ys],
-                "zs": [_r(v, 3) for v in g.zs], "nx": nx, "ny": ny, "cells": cells, "level": level,
-                "cov_1oon": _r(cr.cov_1oon), "cov_2oon": _r(cr.cov_2oon), "f0": _r(cr.f0), "achieved": _r(val),
-                "verdict": vd, "n_points": cr.n_points, "per_detector": {k: _r(v) for k, v in cr.per_detector.items()},
-                "gap": PL.gap(cr, 2 if p.philosophy.two_oo_n() else 1) if cr.n_points else None,
+                "zs": [_r(v, 3) for v in g.zs], "nx": nx, "ny": ny, "cells": q["cells"], "level": level,
+                "cov_1oon": _r(c1), "cov_2oon": _r(c2), "f0": _r(1 - c1 if n else 0), "achieved": _r(val),
+                "verdict": vd, "n_points": n, "excluded": _r(1 - n / max(q["all"], 1)), "per_detector": {k: _r(v) for k, v in q["per"].items()},
+                "loss": {k: _r(v) for k, v in q["loss"].items()}, "gap": gp,
                 "grade": r.grade, "target": r.target, "min_acc": r.min_acceptable, "ms": int((time.time() - t) * 1000),
                 "voting": p.philosophy.target_voting()}
 
@@ -808,7 +858,7 @@ def handle(st: Study, drawing_state, method: str, path: str, d: dict):
             _drawing_of(st, drawing_state)
             return st.state(with_refs=True)
         if path == "/study/coverage":
-            return st.coverage(d["zone"], d["hazard"], d.get("level"))
+            return st.coverage(d["zone"], d["hazard"], d.get("level"), d.get("detectors"), d.get("null_zones"))
         if path == "/study/overview":  # coverage of all zones + the checks that need it
             st.coverage_all()
             return {"derived": st.derived()}

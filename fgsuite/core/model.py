@@ -260,6 +260,7 @@ class Detector:
     y2: float = 0.0
     z2: float = 3.0
     existing: bool = False
+    locked: bool = False   # the automatic layout never moves or replaces it
     notes: str = ""
     # fields carried from / to Detect3D layout exports
     group: str = ""
