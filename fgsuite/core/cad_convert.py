@@ -370,9 +370,28 @@ class Session:
 
 
 # ============================================================================ open
+class Blank(ValueError):
+    """A DWG that opens with nothing to see: said, instead of an empty page."""
+    def __init__(self, name, idx):
+        xr = getattr(idx.doc, "_fgs_xrefs", [])
+        paper = sum(len(l) for l in idx.doc.layouts if l.name != "Model")
+        if xr:
+            en = f"what it shows is in other drawings that were not found beside it ({', '.join(xr[:5])}). Put them in its folder and open it with Browse, or in AutoCAD: XREF, Bind, then save it"
+            ar = f"اللي ظاهر فيه موجود في رسومات تانية (XREF) مش جنبه ({'، '.join(xr[:5])}). حطهم معاه في نفس الفولدر وافتحه من زرار الاختيار (مش بالسحب)، أو في AutoCAD: XREF ← Bind واحفظه"
+        elif paper:
+            en = "it is drawn on a sheet (paper space) and model space is empty. In AutoCAD: EXPORTLAYOUT, then open that file"
+            ar = "مرسوم في الـ Layout (paper space) والـ Model فاضي. في AutoCAD: EXPORTLAYOUT، وافتح الملف اللي هيطلع"
+        else:
+            en, ar = "there is nothing drawn in its model space", "مفيش حاجة مرسومة في الـ Model"
+        super().__init__(f"{name}: {en}.")
+        self.ar = f"{name}: {ar}."
+
+
 def open_drawing(path: str, progress=None) -> Session:
     idx = C.get_index(os.path.abspath(path), progress)
     info = idx.info
+    if path.lower().endswith(".dwg") and not len(idx.polys) and not idx.texts:
+        raise Blank(os.path.basename(path), idx)
     s = Session(source=os.path.abspath(path), name=os.path.splitext(os.path.basename(path))[0])
     s.settings = C.CadSettings(source=s.source, units=info.suggested_units).to_dict()
     count = {}

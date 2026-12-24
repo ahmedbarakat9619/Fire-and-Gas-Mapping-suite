@@ -113,14 +113,74 @@ def no_gc():
             gc.enable()
 
 
-def read(path: str):
+def read(path: str, say=None):
+    """The drawing with its external references inside. ``say``: called with the name of the program that turns a DWG into DXF."""
     with no_gc():
-        return _read(path)
+        doc = _read(path, say)
+        bring_xrefs(doc, path, say)
+        return doc
 
 
-def _read(path: str):
+def bring_xrefs(doc, path: str, say=None, above=()):
+    """The drawings that this one only points to (XREF) are read and put in their place. Without them a plant drawing is often blank. Looked for
+    where AutoCAD looks: the path that is written, then the folder of the drawing. ``doc._fgs_xrefs``: names of those that were not found or not readable."""
+    from ezdxf import xref
+    doc._fgs_xrefs, folder = [], os.path.dirname(os.path.abspath(path))
+    above = (*above, os.path.normcase(os.path.abspath(path)))
+    for blk in list(doc.blocks):
+        b = blk.block
+        if not getattr(b, "is_xref", False) and not getattr(b, "is_xref_overlay", False) or len(blk):
+            continue
+        if above[1:] and getattr(b, "is_xref_overlay", False):       # an overlay shows in the drawing it was attached to, not further up
+            continue
+        try:
+            f = _find_xref(str(b.dxf.get("xref_path", "") or ""), folder)
+            if f is None or os.path.normcase(f) in above or len(above) > 6:
+                raise FileNotFoundError(blk.name)
+            sub = _read(f, say)
+            bring_xrefs(sub, f, say, above)
+            if sub.dxfversion > doc.dxfversion:                      # only a newer mark: the entities are the same to us
+                sub.dxfversion = doc.dxfversion
+            b.dxf.flags = b.dxf.get("flags", 0) | 4
+            b.dxf.xref_path = f
+            xref.embed(blk, load_fn=lambda _p, q=sub: q)
+            b.dxf.flags = b.dxf.flags & ~(4 | 8 | 16 | 32)
+            _xref_layers(doc, blk.name)
+            doc._fgs_xrefs += sub._fgs_xrefs
+        except Exception:  # noqa: BLE001 - one that cannot be read is named, the rest of the drawing is there
+            doc._fgs_xrefs.append(blk.name)
+
+
+def _find_xref(name: str, folder: str) -> str | None:
+    """The file an external reference means. The drawings may have been moved together: the last parts of the path are tried from the folder up."""
+    parts = [q for q in name.replace("\\", "/").split("/") if q and q != "."]
+    if not parts:
+        return None
+    tries = [name] if os.path.isabs(name) else [os.path.join(folder, *parts)]
+    tail = [q for q in parts if q != ".." and not q.endswith(":")]
+    tries += [os.path.join(up, *tail[-k:]) for up in (folder, os.path.dirname(folder)) for k in range(1, min(len(tail), 3) + 1)]
+    for t in tries:
+        for q in (t, os.path.splitext(t)[0] + (".dxf" if t.lower().endswith(".dwg") else ".dwg")):
+            if os.path.isfile(q):
+                return os.path.abspath(q)
+    return None
+
+
+def _xref_layers(doc, name: str):
+    """What the main drawing says about a layer of a reference ("name|layer": frozen, off) counts for the layer that came in ("name$0$layer")."""
+    said = {l.dxf.name.lower(): l for l in doc.layers}
+    for n, l in said.items():
+        if n.startswith(name.lower() + "$") and n.count("$") >= 2:
+            old = said.get(name.lower() + "|" + n.split("$", 2)[2])
+            if old is not None:
+                l.dxf.flags = l.dxf.get("flags", 0) & ~1 | old.dxf.get("flags", 0) & 1
+                c = abs(l.dxf.get("color", 7))
+                l.dxf.color = -c if old.is_off() else c
+
+
+def _read(path: str, say=None):
     from .dwg import as_dxf
-    path = as_dxf(path)
+    path = as_dxf(path, say)
     try:
         with open(path, "rb") as fh:
             escaped = b"\\U+" in fh.read()
@@ -690,7 +750,7 @@ class DrawingIndex:
     def _build(self, prog, np, Counter):
         path = self.path
         prog(2, "reading the file")
-        self.doc = read(path)
+        self.doc = read(path, lambda who: prog(5, f"reading the DWG with {who}"))
         self.frozen, self.off = layer_states(self.doc)
         self.log = Counter()       # what could not be read
         msp = list(self.doc.modelspace())
@@ -898,11 +958,10 @@ class DrawingIndex:
         hid = [used[l] for l in self.frozen | self.off if l in used]
         if hid:
             add("hidden_layers", "info", f"{len(hid)} layer(s) are frozen / off in the file and start hidden here.", hid)
-        xr = [b.name for b in self.doc.blocks if getattr(b.block, "is_xref", False) or
-              getattr(b.block, "is_xref_overlay", False)]
+        xr = getattr(self.doc, "_fgs_xrefs", [])
         if xr:
-            add("xref", "warn", f"{len(xr)} external reference(s) are not inside this file. In AutoCAD: XREF -> Bind, "
-                "then save the DXF again.", xr)
+            add("xref", "warn", f"{len(xr)} external reference(s) were not found beside this drawing. Put their files in its folder and open it from there "
+                "with Browse, or in AutoCAD: XREF -> Bind, then save the drawing again.", xr)
         if self.stray:
             add("stray", "info", f"{self.stray} item(s) lie very far from the drawing; they are ignored for units, "
                 "zoom and origin.")

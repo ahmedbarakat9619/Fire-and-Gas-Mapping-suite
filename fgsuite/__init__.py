@@ -9,5 +9,5 @@ Detailed 3D verification is performed in Detect3D (Insight Numerics); this suite
 its inputs and consumes its outputs.
 """
 
-__version__ = "8.1"
+__version__ = "8.2"
 APP_NAME = "F&G Mapping Suite"

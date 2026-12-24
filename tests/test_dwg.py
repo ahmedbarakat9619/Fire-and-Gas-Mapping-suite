@@ -31,7 +31,7 @@ class Fake:
         assert all(str(a).isascii() for a in args)
         if args[0] == "oda":
             _e, a, b, ver, kind, rec, audit, flt = args
-            assert (ver, rec, audit) == ("ACAD2018", "0", "1") and flt in ("*.DXF", "*.DWG")
+            assert (ver, rec, audit) == ("ACAD2018", "0", "1") and os.listdir(a) == [flt]
             for f in os.listdir(a):
                 enc(os.path.join(a, f), os.path.join(b, os.path.splitext(f)[0] + "." + kind.lower()))
             return
@@ -155,3 +155,173 @@ def test_server_opens_a_dwg_and_continues_the_work_of_its_dxf(drawing, use, tmp_
     assert not st.make_dwg([a])["files"], "never over the drawing of the user"
     enc(a, str(drawing / "Hall_2D_local.dxf"))
     assert st.make_dwg([str(drawing / "Hall_2D_local.dxf")])["files"] == [str(drawing / "Hall_2D_local.dwg")]
+
+
+# ---------------------------------------------------------------- nothing blank, nothing left open
+def test_a_program_that_saves_a_blank_drawing_is_not_believed(drawing, use, monkeypatch):
+    f = use("console", "oda")
+    inner = f.__call__
+
+    def blank(args, cwd):                              # the console could not open the file and went on with a new drawing
+        if args[0] == "console":
+            f.calls.append(args)
+            out = [ln.strip('"') for ln in open(args[-1], encoding="ascii").read().split("\n") if ln.startswith('"')][-1]
+            doc = ezdxf.new("R2018")
+            doc.layout("Layout1").add_viewport((5, 5), (10, 10), (0, 0), 10)
+            return doc.saveas(out)
+        return inner(args, cwd)
+    monkeypatch.setattr(DW, "_run", blank)
+    assert len(C.read(str(drawing / "Plant 2.dwg")).modelspace()) == 7 and f.calls[-1][0] == "oda"
+    monkeypatch.setattr(DW, "_FOUND", [("console", "console", "AutoCAD 2021")])
+    os.utime(drawing / "Plant 2.dwg", (5, 5))
+    with pytest.raises(DW.Failed) as e:
+        C.read(str(drawing / "Plant 2.dwg"))
+    assert "nothing drawn" in str(e.value) and "AutoCAD 2021" in e.value.ar
+    log = open(DW.log_file(), encoding="utf8").read()
+    assert "blank" in log and "AC1032" in log and "Plant" not in log
+
+
+def test_a_program_that_is_too_old_is_not_started(drawing, use, monkeypatch):
+    f = use("console")
+    monkeypatch.setattr(DW, "_FOUND", [("console", "console", "AutoCAD 2016")])
+    with pytest.raises(DW.Failed) as e:
+        C.read(str(drawing / "Plant 2.dwg"))
+    assert not f.calls and "AutoCAD 2018" in str(e.value) and "AutoCAD 2016" in e.value.ar
+
+
+def test_a_file_that_is_no_dwg_is_said_at_once(drawing, use):
+    f = use("console")
+    (drawing / "x.dwg").write_bytes(b"PK not a drawing")
+    with pytest.raises(DW.Failed) as e:
+        C.read(str(drawing / "x.dwg"))
+    assert not f.calls and "damaged" in str(e.value)
+
+
+def test_half_a_file_is_no_result(tmp_path):
+    ezdxf.new("R2018").saveas(tmp_path / "a.dxf")
+    t = (tmp_path / "a.dxf").read_bytes()
+    (tmp_path / "b.dxf").write_bytes(t[:len(t) // 2])
+    assert DW._good(str(tmp_path / "a.dxf")) and not DW._good(str(tmp_path / "b.dxf"))
+
+
+def test_autocad_itself_is_only_started_when_asked(drawing, use, monkeypatch):
+    use()
+    ran = []
+    monkeypatch.setattr(DW, "_FOUND", [("com", "powershell", "AutoCAD 2021")])
+    monkeypatch.setattr(DW, "_run", lambda args, cwd: ran.append(args) or "")
+    p = str(drawing / "محطة 1.dxf")
+    assert DW.available() == "" and DW.on_request() == "AutoCAD 2021"
+    assert DW.beside([p])["errors"] and not ran
+    DW.beside([p], asked=True)
+    assert len(ran) == 1
+
+
+STAGE = r"""
+$log = '%LOG%'; $script:procs = @(%BEFORE%); $script:busy = 3; $script:open = 1
+function Say($t) { Add-Content -LiteralPath $log -Value $t }
+function Get-Process { param($Name, $Id, $ErrorAction) if ($Id) { return @($script:procs | Where-Object { $Id -contains $_ }) }; return @($script:procs | ForEach-Object { [pscustomobject]@{ Id = $_ } }) }
+function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) return [pscustomobject]@{ CommandLine = 'acad.exe /Automation' } }
+function Stop-Process { param($Id, [switch]$Force, $ErrorAction) if ($script:procs -contains $Id) { Say ('killed ' + $Id) } }
+function Start-Sleep { param($Milliseconds) }
+function New-Object { param($ComObject)
+  if (%STARTS%) { $script:procs += 77 }
+  $docs = [pscustomobject]@{}
+  $docs | Add-Member ScriptProperty Count { $script:open }
+  $docs | Add-Member ScriptMethod Item { param($i) $x = [pscustomobject]@{}; $x | Add-Member ScriptMethod Close { param($s) $script:open -= 1; Say 'closed' }; $x }
+  $docs | Add-Member ScriptMethod Open { param($p, $ro)
+    if ($script:busy -gt 0) { $script:busy -= 1; throw 'turned away (HRESULT: 0x80010001)' }
+    $script:open += 1; Say ('open ' + $ro)
+    $d = [pscustomobject]@{}; $d | Add-Member ScriptMethod SaveAs { param($q, $f) if ($f -eq 65) { throw 'format' }; Say ('saved ' + $f); if (-not %SAVES%) { throw 'no' }; [IO.File]::Copy('%SRC2%', $q, $true) }; $d }
+  $a = [pscustomobject]@{ Documents = $docs; Visible = $true }
+  $a | Add-Member ScriptMethod GetAcadState { [pscustomobject]@{ IsQuiescent = $true } }
+  $a | Add-Member ScriptMethod Quit { Say 'quit'; if (%QUITS%) { $script:procs = @($script:procs | Where-Object { $_ -ne 77 }) } }
+  $a
+}
+"""
+
+
+@pytest.mark.parametrize("before,starts,saves,quits,want", [
+    ("", 1, 1, 1, ["open True", "saved 61", "closed", "closed", "quit"]),
+    ("5", 1, 0, 0, ["open True", "saved 61", "saved 49", "saved 37", "closed", "closed", "quit", "killed 77"]),
+    ("5", 0, 1, 1, [])])
+def test_the_autocad_that_was_started_is_always_closed(tmp_path, before, starts, saves, quits, want):
+    """The script itself, with a stand-in for AutoCAD: it is turned away at first, saves in the next format when one is refused, closes every
+    drawing (the blank one too) and its own program, and leaves the one the user works in alone."""
+    import shutil
+    import subprocess
+    exe = shutil.which("powershell") or shutil.which("pwsh")
+    if not exe:
+        pytest.skip("no PowerShell here")
+    src, dst, log = str(tmp_path / "source.dwg"), str(tmp_path / "result.dxf"), tmp_path / "log.txt"
+    log.write_text("")
+    ezdxf.new("R2018").saveas(tmp_path / "x.dxf")
+    b = lambda v: "$true" if v else "$false"  # noqa: E731
+    stage = STAGE.replace("%LOG%", str(log)).replace("%BEFORE%", before).replace("%STARTS%", b(starts)).replace("%SAVES%", b(saves)).replace("%QUITS%", b(quits)).replace("%SRC2%", str(tmp_path / "x.dxf"))
+    body = DW._script(src, dst, str(tmp_path)).replace("AddSeconds(15)", "AddSeconds(1)")
+    f = tmp_path / "t.ps1"
+    f.write_text(stage + body)
+    r = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(f)], capture_output=True, text=True, timeout=100)
+    assert log.read_text().split("\n")[:-1] == want, r.stdout + r.stderr
+    assert os.path.exists(dst) == bool(want and saves)
+    if not starts:
+        assert "already open" in r.stdout + r.stderr
+    assert '"' not in DW._script(src, dst, str(tmp_path)), "it goes through a command line"
+
+
+# ---------------------------------------------------------------- drawings that point to other drawings
+def with_xref(d, name="Site.dxf", ref="Refs/Pipes.dxf", overlay=False):
+    sub = ezdxf.new("R2018")
+    sub.layers.add("PIPE")
+    sub.layers.add("OLD")
+    sub.modelspace().add_line((0, 0), (10, 0), dxfattribs={"layer": "PIPE"})
+    sub.modelspace().add_line((0, 5), (10, 5), dxfattribs={"layer": "OLD"})
+    (d / "Refs").mkdir(exist_ok=True)
+    sub.saveas(d / "Refs" / "Pipes.dxf")
+    doc = ezdxf.new("R2018")
+    doc.add_xref_def(ref, "Pipes", flags=4 | (8 if overlay else 0))
+    doc.layers.add("Pipes|OLD").off()
+    doc.modelspace().add_blockref("Pipes", (100, 50))
+    doc.saveas(d / name)
+    return str(d / name)
+
+
+@pytest.mark.parametrize("ref", ["Refs/Pipes.dxf", ".\\\\Refs\\\\Pipes.dxf", "X:\\\\Old place\\\\Refs\\\\Pipes.dwg"])
+def test_an_external_reference_is_brought_in(tmp_path, ref):
+    idx = C.DrawingIndex(with_xref(tmp_path, ref=ref.replace("\\\\", "\\")))
+    assert len(idx.polys) == 2 and not idx.doc._fgs_xrefs
+    assert idx.info.extmin[0] == 100 and idx.info.extmin[1] == 50
+    assert {str(x).split("$")[-1] for x in idx.layers} == {"PIPE", "OLD"}
+    assert [x.split("$")[-1] for x in idx.off if "$" in x] == ["old"], "what the main drawing switched off stays off"
+    assert not [w for w in idx.warnings() if w["code"] == "xref"]
+
+
+def test_a_dwg_with_nothing_to_see_is_said_and_not_shown_blank(tmp_path, use):
+    from fgsuite.core import cad_convert as K
+    use("oda")
+    p = with_xref(tmp_path)
+    os.rename(tmp_path / "Refs", tmp_path / "gone")
+    enc(p, p[:-4] + ".dwg")
+    with pytest.raises(ValueError) as e:
+        K.open_drawing(p[:-4] + ".dwg")
+    assert "Pipes" in str(e.value) and "XREF" in e.value.ar
+    os.rename(tmp_path / "gone", tmp_path / "Refs")
+    C._INDEX.clear()
+    assert K.open_drawing(p[:-4] + ".dwg").info["n_entities"]
+
+
+def test_references_that_point_at_each_other_end(tmp_path):
+    a, b = ezdxf.new("R2018"), ezdxf.new("R2018")
+    for doc, other in ((a, "b"), (b, "a")):
+        doc.modelspace().add_line((0, 0), (1, 1))
+        doc.add_xref_def(other + ".dxf", other)
+        doc.modelspace().add_blockref(other, (0, 0))
+    a.saveas(tmp_path / "a.dxf")
+    b.saveas(tmp_path / "b.dxf")
+    assert C.read(str(tmp_path / "a.dxf"))._fgs_xrefs == ["a"]
+
+
+def test_a_program_runs_out_of_sight_and_what_it_says_is_kept(tmp_path):
+    import sys
+    assert DW._run([sys.executable, "-c", "print('one'); print('two')"], str(tmp_path)) == "one | two"
+    (tmp_path / "said.txt").write_bytes("AutoCAD Core\r\nready".encode("utf-16-le"))
+    assert DW._said(str(tmp_path)) == "AutoCAD Core | ready"

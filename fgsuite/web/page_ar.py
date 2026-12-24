@@ -612,6 +612,7 @@ Drop the DXF here to open it=سيب الملف هنا عشان يتفتح
 Plan of the plant or room.=مسقط المحطة أو الغرفة.
 A DWG is opened through the AutoCAD or the free ODA File Converter of this PC. The session is saved automatically.=ملف DWG بيتفتح عن طريق AutoCAD أو ODA File Converter (مجاني) اللي على الجهاز. الشغل بيتحفظ لوحده.
 DWG beside every DXF=ملف DWG جنب كل DXF
+Make DWG files with AutoCAD=اعمل ملفات DWG بالـ AutoCAD
 DWG files too: install AutoCAD or the free ODA File Converter on this PC.=عايز DWG كمان: لازم AutoCAD أو ODA File Converter (مجاني) يكون على الجهاز.
 Open drawing=افتح الرسمة
 DXF or DWG file on this PC (full path)=ملف DXF أو DWG على الجهاز (المسار كامل)
@@ -1008,6 +1009,8 @@ AR_P = [
     [r"^(\d+) long line\(s\) that leave it were not measured$", "$1 خط طويل خارج منها ما اتحسبش في المقاس"], [r"^(\d+) leak point\(s\) to confirm$", "$1 نقطة تسريب مستنية موافقتك"],
     [r"^points away from its (.+) pipe$", "الاتجاه بعيد عن الماسورة بتاعتها $1"], [r"^turned like (.+)$", "نفس اتجاه $1"], [r"^(\d+) pipes?$", "$1 ماسورة"],
     [r"^(\d+) x (.+)$", "$1 × {2}"], [r"^takes the place of (.+)$", "بدل $1"],
+    [r"^reading the DWG with (.+)$", "بيقرا الـ DWG عن طريق $1"],
+    [r"^(\d+) external reference\(s\) were not found beside this drawing\..*$", "$1 رسومات مرتبطة (XREF) مش موجودة جنب الرسمة دي. حط ملفاتها في نفس الفولدر وافتح الرسمة منه من زرار الاختيار، أو في AutoCAD: XREF ← Bind واحفظ الرسمة تاني."],
     [r'^"(.*)" is not a DXF or DWG drawing\.$', '"$1" مش رسمة DXF ولا DWG.'], [r"^(\d+) DWG file\(s\) written$", "اتكتب $1 ملف DWG"],
     [r"^Making the DWG files …$", "بيجهّز ملفات DWG …"], [r"^(\d+) items, (\d+) faces$", "$1 عنصر، $2 وجه"], [r"^Folder: (.+)$", "الفولدر: $1"],
     [r"^(\d+) candidates - accept the good ones in the Proposals panel$", "اتلقى $1 حاجة: وافق على الصح منها"], [r"^(\d+) item\(s\): (.+?) - Ctrl\+Z to undo$", "اتضاف $1 عنصر (Ctrl+Z يرجّعها)"],

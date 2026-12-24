@@ -2,16 +2,18 @@
 # zone panel, error banner, progress of long opens and the panel splitters. Loaded last.
 JS_WS = r"""
 // ================================================================ errors are shown, never swallowed
-function errBanner(t){ const b=$('errb'); $('errt').textContent=t; b.style.display='flex'}
+function errBanner(t){ const b=$('errb'); $('errt').textContent=t; $('errt').dir=/[ء-ي]/.test(t)?'rtl':'ltr'; b.style.display='flex'}
 window.addEventListener('error',e=>{ if(/ResizeObserver/.test(e.message||'')) return; errBanner('Something went wrong in the page: '+(e.message||'error')+(e.lineno?' (line '+e.lineno+')':''))});
 window.addEventListener('unhandledrejection',e=>{ const r=e.reason; if(r&&r.error) return; errBanner(/fetch/i.test(String(r&&r.message))?'The program is not answering. If its window was closed, start it again - your work was saved up to the last change.':'Something went wrong: '+(r&&r.message||r))});
 async function reportState(){ const t=JSON.stringify({version:S&&S.version,error:$('errt').textContent,mode,view,items:S&&S.items?S.items.length:0,agent:navigator.userAgent},null,1); try{ await navigator.clipboard.writeText(t); toast('Copied (no drawing data inside)')}catch(e){ toast(t)} }
 
 // ================================================================ progress while a drawing opens
-let PRT=null; function progOn(txt){ $('prog').style.display='flex'; $('progt').textContent=txt; $('progb').style.width='2%'; $('progx').style.display='none'; $('progx').disabled=false; clearInterval(PRT); PRT=setInterval(async()=>{ try{ const j=await (await fetch('/api/progress')).json(); if(j.pct<100){ $('progb').style.width=j.pct+'%'; $('progt').textContent=tr(txt)+(j.msg?' - '+tr(j.msg):''); $('progx').style.display=j.can_stop?'':'none'} }catch(e){} },300)}
+let PRT=null; function progOn(txt){ $('errb').style.display='none'; $('prog').style.display='flex'; $('progt').textContent=txt; $('progb').style.width='2%'; $('progx').style.display='none'; $('progx').disabled=false; clearInterval(PRT); PRT=setInterval(async()=>{ try{ const j=await (await fetch('/api/progress')).json(); if(j.pct<100){ $('progb').style.width=j.pct+'%'; $('progt').textContent=tr(txt)+(j.msg?' - '+tr(j.msg):''); $('progx').style.display=j.can_stop?'':'none'} }catch(e){} },300)}
 function progStop(){ $('progx').disabled=true; fetch('/api/cancel',{method:'POST',body:'{}'}).catch(()=>{})}
+// why a drawing was not opened stays on the page until it is read: a line that goes away leaves an empty page behind
+const notOpened=e=>{ const t=e&&(window.AR&&e.error_ar||e.error); if(t){ $('toast').style.display='none'; errBanner(t)} };
 function progOff(){ clearInterval(PRT); $('prog').style.display='none'}
-{ const a=openPath,b=upload,c=loadSession; openPath=async()=>{ progOn('Opening the drawing'); try{ await a()}catch(e){} finally{progOff()} }; upload=async i=>{ if(!i.files[0]) return; progOn('Opening '+i.files[0].name); try{ await b(i)}catch(e){} finally{ progOff(); i.value=''} }; loadSession=async()=>{ progOn('Loading the session'); try{ await c()}catch(e){} finally{progOff()} } }
+{ const a=openPath,b=upload,c=loadSession; openPath=async()=>{ progOn('Opening the drawing'); try{ await a()}catch(e){ notOpened(e)} finally{progOff()} }; upload=async i=>{ if(!i.files[0]) return; progOn('Opening '+i.files[0].name); try{ await b(i)}catch(e){ notOpened(e)} finally{ progOff(); i.value=''} }; loadSession=async()=>{ progOn('Loading the session'); try{ await c()}catch(e){} finally{progOff()} } }
 
 // ================================================================ status bar
 let FITK=1; { const f=fit; fit=function(){ f(); FITK=V.k; if(window.statusBar) statusBar()} }

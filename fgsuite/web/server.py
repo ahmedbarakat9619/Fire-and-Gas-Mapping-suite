@@ -157,11 +157,11 @@ class State:
                  os.path.dirname(os.path.abspath(self.study.out_path("x")))]
         return any(p.startswith(r + os.sep) or p == r for r in roots) and os.path.isfile(p)
 
-    def make_dwg(self, files) -> dict:
+    def make_dwg(self, files, asked=False) -> dict:
         """A DWG beside each of these DXF files. It takes some seconds, so nothing else waits for it."""
         src = os.path.normcase(os.path.splitext(self.s.source)[0]) if self.s else None
         r = DW.beside([p for p in (os.path.abspath(str(f)) for f in files)
-                       if self.readable(p) and os.path.normcase(os.path.splitext(p)[0]) != src])      # never over the user's own drawing
+                       if self.readable(p) and os.path.normcase(os.path.splitext(p)[0]) != src], asked)      # never over the user's own drawing
         e = self.last_export
         if e and set(files) & set((e.get("files") or {}).values()):
             self.last_export = {**e, "dwg": r["files"]}
@@ -374,7 +374,7 @@ def make_handler(st: State):
                         rows, d3 = K.item_rows(s, it) if it else ([], [])
                     return self._json({"rows": rows + d3})
                 if u.path == "/api/dwg":
-                    return self._json({"by": DW.available()})
+                    return self._json({"by": DW.available(), "ask": DW.on_request()})
                 if u.path == "/api/file":
                     p = os.path.abspath(q.get("path", [""])[0])
                     if not st.readable(p):
@@ -424,7 +424,8 @@ def make_handler(st: State):
                     st.stop = True
                     return self._json({"ok": True})
                 if u.path == "/api/dwg":
-                    return self._json(st.make_dwg(json.loads(self._body() or b"{}").get("files") or []))
+                    d = json.loads(self._body() or b"{}")
+                    return self._json(st.make_dwg(d.get("files") or [], bool(d.get("asked"))))
                 if u.path in GA.FAST:
                     return self._json(GA.handle(st, u.path, json.loads(self._body() or b"{}")))
                 if u.path == "/api/shutdown":
