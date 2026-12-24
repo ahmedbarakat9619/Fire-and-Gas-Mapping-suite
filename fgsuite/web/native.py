@@ -208,7 +208,9 @@ def open_path(path: str) -> bool:
     """Open a file / folder with its Windows application (Word, Excel, Explorer ...)."""
     try:
         if IS_WIN:
-            os.startfile(path)  # noqa: S606
+            from ..core import outside
+            with outside.clean():                  # AutoCAD or Word must not get the libraries of this EXE
+                os.startfile(path)  # noqa: S606
             return True
     except Exception:  # noqa: BLE001
         pass

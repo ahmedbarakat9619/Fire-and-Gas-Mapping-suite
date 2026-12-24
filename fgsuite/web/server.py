@@ -374,7 +374,7 @@ def make_handler(st: State):
                         rows, d3 = K.item_rows(s, it) if it else ([], [])
                     return self._json({"rows": rows + d3})
                 if u.path == "/api/dwg":
-                    return self._json({"by": DW.available(), "ask": DW.on_request()})
+                    return self._json({"by": DW.available(), "ask": DW.on_request(), "log": DW.last_log() if q.get("log") else ""})
                 if u.path == "/api/file":
                     p = os.path.abspath(q.get("path", [""])[0])
                     if not st.readable(p):
@@ -702,6 +702,8 @@ def open_window(url: str):
     if os.name == "nt":
         import shutil
         import subprocess
+
+        from ..core import outside
         cands = [os.path.expandvars(p) for p in (
             r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
             r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
@@ -712,8 +714,8 @@ def open_window(url: str):
         for exe in cands:
             if exe and os.path.isfile(exe):
                 try:
-                    subprocess.Popen([exe, f"--app={url}", "--window-size=1440,900", "--no-first-run"],
-                                     close_fds=True)
+                    with outside.clean() as env:
+                        subprocess.Popen([exe, f"--app={url}", "--window-size=1440,900", "--no-first-run"], close_fds=True, env=env)
                     return
                 except OSError:
                     continue

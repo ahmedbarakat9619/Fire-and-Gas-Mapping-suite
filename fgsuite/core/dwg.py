@@ -20,6 +20,8 @@ import tempfile
 import threading
 import time
 
+from . import outside as O
+
 TIMEOUT = 240
 _FOUND: list | None = None
 _LOCK = threading.Lock()
@@ -164,10 +166,27 @@ def _run(args, cwd) -> str:
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = subprocess.SW_HIDE
         kw = {"creationflags": subprocess.CREATE_NO_WINDOW, "startupinfo": si}
-    out = os.path.join(cwd, "said.txt")
-    with open(out, "wb") as fh:
-        subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT, timeout=TIMEOUT, check=False, **kw)
+    with open(os.path.join(cwd, "said.txt"), "wb") as fh:
+        with O.clean() as env:                         # without the libraries of this EXE: AutoCAD would load them in place of its own
+            p = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT, **kw)
+        try:
+            code = p.wait(TIMEOUT)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            raise
+    with open(os.path.join(cwd, "code.txt"), "w", encoding="ascii") as fh:
+        fh.write(str(code & 0xFFFFFFFF))
     return _said(cwd)
+
+
+def _code(work) -> int:
+    """How the program ended: 0 = as it should."""
+    try:
+        with open(os.path.join(work, "code.txt"), encoding="ascii") as fh:
+            return int(fh.read())
+    except (OSError, ValueError):
+        return 0
 
 
 def _said(work) -> str:
@@ -178,13 +197,23 @@ def _said(work) -> str:
     except OSError:
         return ""
     t = b.decode("utf-16-le" if b[:400].count(0) > len(b[:400]) // 4 else "utf-8", "replace").replace("\b", "")
-    return " | ".join([ln.strip() for ln in t.splitlines() if ln.strip()][-8:])[-900:]
+    return " | ".join([ln.strip() for ln in t.splitlines() if ln.strip()][-14:])[-1400:]
+
+
+def _long(path) -> str:
+    """The full spelling of a Windows path. The TEMP folder may be given in the old short one (NAME~1), and ~ has a meaning of its own in AutoCAD."""
+    if os.name == "nt" and "~" in path:
+        import ctypes
+        b = ctypes.create_unicode_buffer(1024)
+        if 0 < ctypes.windll.kernel32.GetLongPathNameW(path, b, 1024) < 1024:
+            return b.value
+    return path
 
 
 def _work() -> str:
     """A new folder whose path has plain letters only (a user name may be Arabic, and scripts are read as ASCII)."""
-    base = tempfile.gettempdir()
-    if not base.isascii() or "'" in base:
+    base = _long(tempfile.gettempdir())
+    if not base.isascii() or "'" in base or "~" in base:
         base = next((p for p in (os.environ.get("PUBLIC"), os.environ.get("ProgramData")) if p and p.isascii() and os.access(p, os.W_OK)), base)
     return tempfile.mkdtemp(prefix="fgs_dwg_", dir=base)
 
@@ -194,7 +223,8 @@ def _console(exe, src, dst, work, nth=0):
     q = '"%s"'
     if dst.endswith(".dxf"):
         tries = [(["/i", src], ["_.DXFOUT", q % dst, "16"]),
-                 (["/i", src], ["_.SAVEAS", "_DXF", "16", q % dst])]
+                 (["/i", src], ["_.SAVEAS", "_DXF", "16", q % dst]),
+                 (["/i", src], ["_.SAVEAS DXF P N V 2018 16 ", "y"])]      # beside the drawing, under its own name
     else:
         tries = [([], ["_.DXFIN", q % src, "_.SAVEAS", "2018", q % dst]),
                  (["/i", src], ["_.SAVEAS", "2018", q % dst]),
@@ -203,7 +233,12 @@ def _console(exe, src, dst, work, nth=0):
     scr = os.path.join(work, "run.scr")
     with open(scr, "w", encoding="ascii", errors="replace") as fh:
         fh.write("\n".join([*lines, "_.QUIT", "_Y"]) + "\n")
+    beside_it = src[:-4] + ".dxf"
+    if nth == 2 and dst.endswith(".dxf"):
+        open(beside_it, "wb").close()                  # so the answer "y" always has its question
     _run([exe, *args, "/s", scr], work)
+    if nth == 2 and dst.endswith(".dxf") and os.path.getsize(beside_it):
+        os.replace(beside_it, dst)
 
 
 def _oda(exe, src, dst, work, nth=0):
@@ -288,7 +323,7 @@ def _close_started(work):
 
 
 HOW = {"console": _console, "oda": _oda, "com": _com}
-WAYS = {("console", ".dxf"): 2, ("console", ".dwg"): 3}
+WAYS = {("console", ".dxf"): 3, ("console", ".dwg"): 3}
 
 
 def _good(path) -> bool:
@@ -336,6 +371,16 @@ def _complete(kind, exe, dxf, dwg, work) -> bool:
 
 def log_file() -> str:
     return os.path.join(tempfile.gettempdir(), "fgs_dwg_log.txt")
+
+
+def last_log(n=4000) -> str:
+    """The end of the log, for the details a user copies; without the name of the user in the paths."""
+    try:
+        with open(log_file(), encoding="utf8", errors="replace") as fh:
+            t = fh.read()[-n:]
+    except OSError:
+        return ""
+    return re.sub(r"(?i)([\\/](?:users|home)[\\/])[^\\/|\n]+", r"\1...", t)
 
 
 def _log(line):
@@ -392,9 +437,11 @@ def convert(src: str, dst: str, auto: bool = False, say=None) -> str:
                 return dst
             if blank:
                 why, why_ar = f"{label} found nothing drawn in it", f"{label} ملقاش فيه حاجة مرسومة"
+            elif _code(work) >= 0xC0000000:            # Windows stopped it
+                why, why_ar = f"{label} stopped by itself (0x{_code(work):08X})", f"{label} وقف لوحده (0x{_code(work):08X})"
             else:
                 why, why_ar = f"{label} gave no complete file", f"{label} ماطلّعش ملف كامل"
-            _log(f"  {label}, way {nth + 1}: {'blank' if blank else 'no file' if not good else 'not complete'} after {time.time() - t0:.0f} s; it said: {_said(work)}")
+            _log(f"  {label}, way {nth + 1}: {'blank' if blank else 'no file' if not good else 'not complete'} after {time.time() - t0:.0f} s, ended with 0x{_code(work):X}; it said: {_said(work)}")
         except subprocess.TimeoutExpired:
             hung.add(exe)
             why, why_ar = f"{label} did not answer in {TIMEOUT} s", f"{label} مردّش خلال {TIMEOUT} ثانية"

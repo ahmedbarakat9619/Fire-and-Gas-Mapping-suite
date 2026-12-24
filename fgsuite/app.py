@@ -109,6 +109,7 @@ def _selftest_new_features(out_dir: str):
     from .web import server as _web  # noqa: F401 - make sure the web tool is inside the frozen EXE
     _selftest_app(out_dir)
     _selftest_dialog(out_dir)
+    _selftest_outside(out_dir)
     sv = KV.open_drawing(dxf)
     KV.recognise(sv)
     assert KV.export_all(sv, os.path.join(out_dir, "converter"))["ok"]
@@ -149,6 +150,30 @@ def _selftest_new_features(out_dir: str):
     assert len(SGR.split_polygon(slab["pts"], (5, -1), (5, 7))) == 2
     r3 = KV.write_3d(st, os.path.join(out_dir, "trace_3d.dxf"))
     assert r3["ok"] and r3["faces"] == 6 + 6, r3
+
+
+def _selftest_outside(out_dir):
+    """A program started from the EXE must not load the libraries of the EXE. What Windows does without and with ``outside.clean`` goes into a file."""
+    import subprocess
+
+    from .core import dwg, outside
+    if os.name != "nt" or not outside.own_folder():
+        return
+    dll = next(f for f in sorted(os.listdir(outside.own_folder())) if f.lower().startswith("python3") and len(f) > 11 and f.lower().endswith(".dll"))
+    ps = ("$t = Add-Type -PassThru -Name K -Namespace W -MemberDefinition '[DllImport(\"kernel32\", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string n);"
+          " [DllImport(\"kernel32\", CharSet=CharSet.Unicode)] public static extern int GetModuleFileNameW(IntPtr h, System.Text.StringBuilder b, int n);';"
+          f" $h = $t::LoadLibraryW('{dll}'); $b = New-Object Text.StringBuilder 600; if ($h -ne 0) {{ [void]$t::GetModuleFileNameW($h, $b, 600) }}; 'loaded from [' + $b + ']'")
+    f = os.path.join(out_dir, "outside.ps1")
+    with open(f, "w", encoding="ascii") as fh:
+        fh.write(ps)
+    args = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", f]
+    raw = subprocess.run(args, capture_output=True, text=True, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW, timeout=120, check=False)
+    w = os.path.join(out_dir, "outside")
+    os.makedirs(w, exist_ok=True)
+    own = dwg._run(args, w)
+    with open(os.path.join(out_dir, "outside.txt"), "w", encoding="utf8") as fh:
+        fh.write(f"own folder: {outside.own_folder()}\nbefore: {raw.stdout.strip()} {raw.stderr.strip()[:300]}\nnow: {own}\n")
+    assert "loaded from" in own and "_MEI" not in own, own
 
 
 def _selftest_dialog(out_dir):

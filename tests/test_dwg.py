@@ -112,9 +112,9 @@ def test_an_empty_dwg_is_never_handed_over(drawing, use):
 
 
 def test_the_next_program_is_tried(drawing, use):
-    f = use("console", "oda", broken=["_.DXFOUT", "_.SAVEAS"])
+    f = use("console", "oda", broken=["_.DXFOUT", "_.SAVEAS", "_.SAVEAS DXF P N V 2018 16 "])
     assert len(C.read(str(drawing / "Plant 2.dwg")).modelspace()) == 7
-    assert [c[0] for c in f.calls] == ["console", "console", "oda"]
+    assert [c[0] for c in f.calls] == ["console"] * 3 + ["oda"]
 
 
 def test_no_program_is_said_in_both_languages(drawing, use):
@@ -165,7 +165,7 @@ def test_a_program_that_saves_a_blank_drawing_is_not_believed(drawing, use, monk
     def blank(args, cwd):                              # the console could not open the file and went on with a new drawing
         if args[0] == "console":
             f.calls.append(args)
-            out = [ln.strip('"') for ln in open(args[-1], encoding="ascii").read().split("\n") if ln.startswith('"')][-1]
+            out = ([ln.strip('"') for ln in open(args[-1], encoding="ascii").read().split("\n") if ln.startswith('"')] or [os.path.join(cwd, "source.dxf")])[-1]
             doc = ezdxf.new("R2018")
             doc.layout("Layout1").add_viewport((5, 5), (10, 10), (0, 0), 10)
             return doc.saveas(out)
@@ -325,3 +325,56 @@ def test_a_program_runs_out_of_sight_and_what_it_says_is_kept(tmp_path):
     assert DW._run([sys.executable, "-c", "print('one'); print('two')"], str(tmp_path)) == "one | two"
     (tmp_path / "said.txt").write_bytes("AutoCAD Core\r\nready".encode("utf-16-le"))
     assert DW._said(str(tmp_path)) == "AutoCAD Core | ready"
+
+
+def test_a_started_program_does_not_get_the_libraries_of_the_exe(tmp_path, monkeypatch):
+    import sys
+
+    from fgsuite.core import outside as O
+    own = str(tmp_path / "_MEI1")
+    j = os.pathsep.join
+    env = O.environment({"PATH": j([own, "/usr/bin", os.path.join(own, "PySide6")]), "QT_PLUGIN_PATH": os.path.join(own, "PySide6", "plugins"),
+                         "_PYI_ARCHIVE_FILE": "x", "HOME": "/h", "NEAR": own + "2"}, own)
+    assert env == {"PATH": "/usr/bin", "HOME": "/h", "NEAR": own + "2"}
+    did = []
+    monkeypatch.setattr(sys, "_MEIPASS", own, raising=False)
+    monkeypatch.setattr(O, "_dll_folder", did.append)
+    monkeypatch.setenv("QT_PLUGIN_PATH", own)
+    assert DW._run([sys.executable, "-c", "import os; print(os.environ.get('QT_PLUGIN_PATH'))"], str(tmp_path)) == "None"
+    assert did == ([None, own] if os.name == "nt" else [])
+
+
+def test_a_program_that_crashes_is_said_with_its_number(drawing, use, monkeypatch):
+    use("console")
+
+    def crash(args, cwd):
+        with open(os.path.join(cwd, "code.txt"), "w") as fh:
+            fh.write(str(0xC0000005))
+        return ""
+    monkeypatch.setattr(DW, "_run", crash)
+    with pytest.raises(DW.Failed) as e:
+        C.read(str(drawing / "Plant 2.dwg"))
+    assert "0xC0000005" in str(e.value) and "0xC0000005" in e.value.ar and "0xC0000005" in DW.last_log()
+
+
+def test_the_third_way_takes_the_file_beside_the_drawing(drawing, use, monkeypatch):
+    use("console")
+    n = []
+
+    def run(args, cwd):
+        n.append(open(args[-1], encoding="ascii").read())
+        if len(n) == 3:
+            doc = ezdxf.new("R2018")
+            doc.modelspace().add_line((0, 0), (1, 1))
+            doc.saveas(os.path.join(cwd, "source.dxf"))
+        return ""
+    monkeypatch.setattr(DW, "_run", run)
+    assert len(C.read(str(drawing / "Plant 2.dwg")).modelspace()) == 1
+    assert len(n) == 3 and n[2].startswith("_.SAVEAS DXF P N V 2018 16 \ny\n")
+
+
+def test_copied_details_have_no_user_name(use):
+    use()
+    DW._log("it said: C:\\Users\\SOMEONE~1\\AppData\\x.dwg | C:\\Users\\Some One\\y")
+    t = DW.last_log()
+    assert "SOMEONE" not in t and "Some One" not in t and "AppData" in t
