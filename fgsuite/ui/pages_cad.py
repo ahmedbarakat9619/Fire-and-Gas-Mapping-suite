@@ -125,7 +125,7 @@ class CadPage(Page):
         b.setObjectName("primary")
         b.clicked.connect(self._open)
         hb.addWidget(b)
-        self.src = QLabel("لم يتم تحميل رسمة. (ملفات DWG: احفظها من AutoCAD بصيغة DXF أولاً — SAVEAS ← AutoCAD 2018 DXF)")
+        self.src = QLabel("لم يتم تحميل رسمة.")
         self.src.setWordWrap(True)
         hb.addWidget(self.src, 1)
         v.addLayout(hb)
@@ -364,7 +364,7 @@ class CadPage(Page):
         self.lt = DataTable([
             Col("confirmed", "مؤكد؟", "bool", width=55), Col("tag", "Tag", width=70),
             Col("kind", "النوع", "choice", {"flange": "فلانشة", "small_bore": "توصيلة صغيرة", "closure": "غطاء",
-                                           "seal": "مانع تسريب", "instrument": "أجهزة", "other": "أخرى"}, width=110),
+                                           "seal": "مانع تسريب", "valve": "محبس", "vent": "فنت", "drain": "درين", "instrument": "أجهزة", "other": "أخرى"}, width=110),
             Col("description", "الوصف", width=220), Col("x", "X", "float", width=60), Col("y", "Y", "float", width=60),
             Col("z", "Z", "float", width=60),
             Col("fluid", "المائع", "choice", lambda: {n: n for n in FL.names(self.project)}, width=100),
@@ -482,7 +482,7 @@ class CadPage(Page):
         return st
 
     def _open(self):
-        path, _ = QFileDialog.getOpenFileName(self, "رسمة DXF", "", "DXF (*.dxf);;DWG (*.dwg)")
+        path, _ = QFileDialog.getOpenFileName(self, "رسمة DXF", "", "DXF / DWG (*.dxf *.dwg)")
         if not path:
             return
         try:
@@ -646,7 +646,7 @@ class CadPage(Page):
                 QApplication.restoreOverrideCursor()
         if not st.source:
             self.doc = self.info = None
-        self.src.setText(st.source or "لم يتم تحميل رسمة. (ملفات DWG: احفظها من AutoCAD بصيغة DXF أولاً)")
+        self.src.setText(st.source or "لم يتم تحميل رسمة.")
         self.units.setCurrentIndex(max(self.units.findData(st.units), 0))
         if self.info:
             self.units_why.setText(f"المعلن في الملف ($INSUNITS): {self.info.insunits} — المقترح: "

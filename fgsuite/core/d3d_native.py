@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from openpyxl import load_workbook
 
@@ -252,11 +252,10 @@ class CoverageRow:
     sheet: str = ""
 
 
-def _frac(v):
-    n = _num(v)
-    if n is None:
-        return None
-    return n / 100.0 if n > 1.0000001 else n
+def in_percent(cells) -> bool:
+    """Is a table of coverage figures written in percent? Decided for the whole table: a lone 1 in a percent table is 1 %."""
+    cells = [c for c in cells if c is not None and str(c).strip()]
+    return any("%" in str(c) for c in cells) or any((_num(c) or 0) > 1.0000001 for c in cells)
 
 
 def parse_coverage(wb: Workbook) -> list[CoverageRow]:
@@ -278,12 +277,17 @@ def parse_coverage(wb: Workbook) -> list[CoverageRow]:
         c3 = col(lambda h: "3oon" in h or h.startswith("3 or more"))
         cz = col(lambda h: "zone" in h) or 0  # tables may start in any column
         zone = ""
+        cols = [c for c in (c0, c1, c2, c3) if c is not None]
+        div = 100.0 if in_percent(r[c] for r in rows[hi + 1:] for c in cols if c < len(r)) else 1.0
         for r in rows[hi + 1:]:
             label = str(r[cz] if cz < len(r) and r[cz] is not None else "").rstrip()
             if not label.strip():
                 continue
             m = re.match(r"^\s*-\s*grade\s+(\S+)", label, re.I)
-            val = lambda c: _frac(r[c]) if c is not None and c < len(r) else None  # noqa: E731
+
+            def val(c, r=r):
+                n = _num(r[c]) if c is not None and c < len(r) else None
+                return None if n is None else n / div
             if m:
                 out.append(CoverageRow(hazard, zone, m.group(1).upper(), val(c0), val(c1), val(c2), val(c3), sname))
             else:
@@ -329,14 +333,23 @@ def _tokens(s: str) -> set:
 
 def match_zone(project: Project, d3d_name: str, hazard: str) -> str:
     """Suite zone id for a Detect3D zone name: saved mapping, exact name, name contained, best token overlap."""
+    return link_zone(project, d3d_name, hazard)[0]
+
+
+def link_zone(project: Project, d3d_name: str, hazard: str) -> tuple[str, bool]:
+    """(zone id or "", certain): only a link the user made before or the exact name is certain."""
     zm = project.d3d_settings.get("zone_map", {})
     key = f"{hazard}:{d3d_name}"
     if key in zm and project.zone(zm[key]):
-        return zm[key]
+        return zm[key], True
     low = d3d_name.strip().lower()
     for z in project.zones:
         if z.name.strip().lower() == low:
-            return z.id
+            return z.id, True
+    return _similar_zone(project, d3d_name, low), False
+
+
+def _similar_zone(project: Project, d3d_name: str, low: str) -> str:
     hits = [z for z in project.zones if z.name.strip() and z.name.strip().lower() in low]
     if len(hits) == 1:
         return hits[0].id
@@ -346,9 +359,7 @@ def match_zone(project: Project, d3d_name: str, hazard: str) -> str:
         s = len(tk & _tokens(z.name + " " + z.description))
         if s > score:
             best, score = z.id, s
-    if best:
-        return best
-    return project.zones[0].id if len(project.zones) == 1 else ""
+    return best
 
 
 def coverage_to_result(row: CoverageRow, zone_id: str, source: str, version: tuple | None) -> Detect3DResult:
@@ -364,22 +375,28 @@ def coverage_to_result(row: CoverageRow, zone_id: str, source: str, version: tup
 def pick_rows(rows: list[CoverageRow], project: Project) -> list[tuple[CoverageRow, str]]:
     """One row per Detect3D zone: the row of the matched suite zone's grade when that grade has volume,
     otherwise the zone total row."""
-    from .ranking import rank_zone
     out = []
     zones = list(dict.fromkeys((r.zone, r.hazard) for r in rows))  # ordered, unique
     for zname, hz in zones:
         zrows = [r for r in rows if r.zone == zname and r.hazard == hz]
-        total = next((r for r in zrows if r.grade == ""), zrows[0])
         zid = match_zone(project, zname, hz)
-        chosen = total
-        z = project.zone(zid) if zid else None
-        if z:
-            g = rank_zone(project, z)[hz].grade.replace("*", "")
-            gr = next((r for r in zrows if r.grade.replace("*", "") == g), None)
-            if gr is not None and gr.ge0 is not None and gr.ge0 < 1.0 - 1e-9:
-                chosen = gr
-        out.append((chosen, zid))
+        out.append((row_for(project, zrows, zid), zid))
     return out
+
+
+def row_for(project: Project, zrows: list, zid: str, hazard: str = "") -> CoverageRow:
+    """The row of one Detect3D zone that answers for a study zone. Detect3D maps toxic gas in a "Gas Mapping" zone, so the
+    figures of a zone that maps only toxic gas in the study are its toxic coverage."""
+    from .ranking import rank_zone
+    chosen = next((r for r in zrows if r.grade == ""), zrows[0])
+    z = project.zone(zid) if zid else None
+    hz = hazard or ("toxic" if z and chosen.hazard == "gas" and z.hazards == "toxic" else chosen.hazard)
+    if z:
+        g = rank_zone(project, z)[hz].grade.replace("*", "")
+        gr = next((r for r in zrows if re.split(r"[-\s]", r.grade.replace("*", ""))[0] == g), None)
+        if gr is not None and gr.ge0 is not None and gr.ge0 < 1.0 - 1e-9:
+            chosen = gr
+    return chosen if chosen.hazard == hz else replace(chosen, hazard=hz)
 
 
 # ----------------------------------------------------------------------------- whole import
@@ -389,9 +406,11 @@ class ImportSummary:
     version: tuple | None = None
     project_name: str = ""
     detectors: list = field(default_factory=list)  # parsed Detector objects
-    coverage: list = field(default_factory=list)  # (CoverageRow, zone_id)
+    coverage: list = field(default_factory=list)  # (CoverageRow, zone_id, file)
+    rows: dict = field(default_factory=dict)  # Detect3D zone, fire | gas -> every row of it
     targets: list = field(default_factory=list)  # TargetResult
     warnings: list = field(default_factory=list)
+    moved: list = field(default_factory=list)     # detectors of the study that stand or look elsewhere in the files
 
 
 def scan(paths: list, project: Project) -> ImportSummary:
@@ -422,15 +441,116 @@ def scan(paths: list, project: Project) -> ImportSummary:
         s.warnings.append("Files come from different Detect3D versions: "
                           + ", ".join(version_str(v) for v in sorted(versions)) + ". The newest is used for angles.")
     s.version = max(versions) if versions else None
+    cov_rows = _join_pieces(project, cov_rows, s.warnings)
     rows_only = [r for r, _ in cov_rows]
     src = {id(r): f for r, f in cov_rows}
-    s.coverage = [(r, zid, src.get(id(r), "")) for r, zid in pick_rows(rows_only, project)]
+    for r in rows_only:
+        s.rows.setdefault((r.zone, r.hazard), []).append(r)
+    files = {(r.zone, r.hazard): src[id(r)] for r in rows_only}
+    s.coverage = [(r, zid, files.get((r.zone, r.hazard)) or files.get((r.zone, "gas"), "")) for r, zid in pick_rows(rows_only, project)]
+    to_study_frame(project, s.detectors)
+    taken = {}
     for r, zid, _ in s.coverage:
-        if not zid:
+        if zid:
+            if not link_zone(project, r.zone, "gas" if r.hazard == "toxic" else r.hazard)[1]:
+                s.warnings.append(f"Detect3D zone '{r.zone}' was linked to '{project.zone(zid).name}' because the names look alike - check it.")
+            if (zid, r.hazard) in taken:
+                s.warnings.append(f"Detect3D zones '{taken[zid, r.hazard]}' and '{r.zone}' are both linked to '{project.zone(zid).name}' "
+                                  f"({r.hazard}): only the last one would be kept.")
+            taken[zid, r.hazard] = r.zone
+        else:
             s.warnings.append(f"Detect3D zone '{r.zone}' ({r.hazard}) does not match any zone of the study - "
                               "choose the zone before applying.")
     _detector_warnings(s, project)
     return s
+
+
+def _join_pieces(project: Project, cov_rows: list, warnings: list) -> list:
+    """The rows of the pieces of a crowded zone (coverage.handover_parts) become the rows of the zone, weighted by volume."""
+    from .coverage import handover_parts, part_weights
+    for z in project.zones:
+        names = {q.name.strip().lower(): i for i, q in enumerate(handover_parts(project, z))}
+        if len(names) < 2:
+            continue
+        w, out, by = part_weights(project, z), [], {}
+        for r, f in cov_rows:
+            i = names.get(r.zone.strip().lower())
+            if i is None:
+                out.append((r, f))
+            else:
+                by.setdefault((r.hazard, f), {}).setdefault(i, []).append(r)
+        for (hz, f), got in by.items():
+            lost = [i + 1 for i in range(len(w)) if i not in got]
+            if lost:
+                warnings.append(f"'{z.name}' ({hz}) was handed over as {len(w)} zones; the results of part {', '.join(map(str, lost))} are missing, so it "
+                                "is not imported. Run all of them, or export the hand-over again if the equipment changed since.")
+                continue
+            # the row of a piece that counts: of its grade when that grade has volume, else its total
+            rows = [next((r for r in got[i] if r.grade and r.ge0 is not None and r.ge0 < 1 - 1e-9), next((r for r in got[i] if not r.grade), got[i][0]))
+                    for i in range(len(w))]
+            mean = lambda k: None if any(getattr(r, k) is None for r in rows) else sum(a * getattr(r, k) for a, r in zip(w, rows))  # noqa: E731, B023
+            out.append((CoverageRow(hz, z.name, "", mean("ge0"), mean("ge1"), mean("ge2"), mean("ge3"), rows[0].sheet), f))
+        cov_rows = out
+    return cov_rows
+
+
+def to_study_frame(project: Project, dets: list):
+    """Layout exports are written in the coordinates of the Detect3D model: take the offset and rotation of the hand-over
+    back. Lengths are metres and angles CCW from East already."""
+    from .detect3d import Transform
+    t = Transform.for_handover(project.d3d_settings)
+    t.scale, t.angle, t.tilt = 1.0, "ccw_east", "neg_down"
+    if not (t.dx or t.dy or t.dz or t.rot_deg):
+        return
+    for d in dets:
+        d.x, d.y, d.z = (round(v, 3) for v in t.inv_xyz(d.x, d.y, d.z))
+        if d.kind == "opgd":
+            d.x2, d.y2, d.z2 = (round(v, 3) for v in t.inv_xyz(d.x2, d.y2, d.z2))
+        if d.kind == "flame":
+            d.pan_deg = round(t.inv_pan(d.pan_deg), 3)
+
+
+def _apart(d, o) -> tuple[float, float]:
+    """Distance (m) and difference of aim (deg) between two detectors of one kind."""
+    turn = lambda a, b: abs((a - b + 180) % 360 - 180)  # noqa: E731
+    far = max(abs(d.x - o.x), abs(d.y - o.y), abs(d.z - o.z))
+    if d.kind == o.kind == "opgd":
+        a = max(far, abs(d.x2 - o.x2), abs(d.y2 - o.y2), abs(d.z2 - o.z2))
+        b = max(abs(d.x - o.x2), abs(d.y - o.y2), abs(d.z - o.z2), abs(d.x2 - o.x), abs(d.y2 - o.y), abs(d.z2 - o.z))
+        far = min(a, b)                            # transmitter and receiver may be swapped
+    return far, max(turn(d.pan_deg, o.pan_deg), abs(d.tilt_deg - o.tilt_deg)) if d.kind == o.kind == "flame" else 0.0
+
+
+def same_layout(project: Project, dets: list, zone, hazard: str, tol_m: float = 0.1, tol_deg: float = 2.0) -> bool:
+    """Do the detectors that vote for this hazard stand and look the same in the study and in the Detect3D files? The tag may differ."""
+    from dataclasses import replace
+
+    from .coverage import zone_detectors_for
+    theirs = zone_detectors_for(replace(project, detectors=[replace(d, zone_id="") for d in dets]), zone, hazard)
+    mine = list(zone_detectors_for(project, zone, hazard))
+    if len(theirs) != len(mine):
+        return False
+    for d in theirs:
+        hit = next((o for o in mine if o.kind == d.kind and _apart(d, o)[0] <= tol_m and _apart(d, o)[1] <= tol_deg), None)
+        if hit is None:
+            return False
+        mine.remove(hit)
+    return True
+
+
+def layout_differences(project: Project, dets: list, tol_m: float = 0.1, tol_deg: float = 2.0) -> list[str]:
+    """Detectors of the same name that stand or look elsewhere in Detect3D."""
+    mine, out = {d.tag: d for d in project.detectors if d.tag}, []
+    for d in dets:
+        o = mine.get(d.tag)
+        if o is None:
+            continue
+        far, turned = _apart(d, o)
+        if far > tol_m:
+            out.append(f"{d.tag} at {d.x:g}, {d.y:g}, {d.z:g} (study {o.x:g}, {o.y:g}, {o.z:g})")
+        elif turned > tol_deg:
+            out.append(f"{d.tag} aims {d.pan_deg % 360:g} / {d.tilt_deg:g} deg (study {o.pan_deg % 360:g} / {o.tilt_deg:g})")
+    return out
 
 
 def _detector_warnings(s: ImportSummary, project: Project):
@@ -448,6 +568,10 @@ def _detector_warnings(s: ImportSummary, project: Project):
         gone = [d.tag for d in project.detectors if d.kind in fams and d.tag not in set(names)]
         if gone:
             s.warnings.append("Study detectors not found in the exports: " + ", ".join(gone))
+    s.moved = layout_differences(project, s.detectors)
+    if s.moved:
+        s.warnings.append("The layout in Detect3D is not the layout of the study: " + "; ".join(s.moved[:6]) + (f" (+{len(s.moved) - 6})" if len(s.moved) > 6 else "")
+                          + ". The coverage belongs to the Detect3D positions: import the layout too, or correct Detect3D and run it again.")
     kinds = {}
     for d in s.detectors:
         kinds[d.kind] = kinds.get(d.kind, 0) + 1
@@ -464,11 +588,12 @@ def _detector_warnings(s: ImportSummary, project: Project):
 
 
 def apply(project: Project, s: ImportSummary, zone_choice: dict | None = None, layout_mode: str = "merge",
-          remember_version: bool = True) -> dict:
+          remember_version: bool = True, hazard_choice: dict | None = None) -> dict:
     """Write a scanned import into the project.
 
-    zone_choice: {(hazard, d3d_zone): zone_id} overrides (saved in project.d3d_settings['zone_map']).
-    layout_mode: 'merge' (update by name, add new) | 'replace' (replace detectors of the imported families).
+    zone_choice: {(hazard, d3d_zone): zone_id} overrides (saved in project.d3d_settings['zone_map']); "" = do not import it.
+    hazard_choice: {(hazard, d3d_zone): "gas" | "toxic"} for a Detect3D gas zone that maps toxic gas.
+    layout_mode: 'merge' (update by name, add new) | 'replace' (replace detectors of the imported families) | 'skip'.
     """
     st = project.d3d_settings
     if remember_version and s.version:
@@ -477,41 +602,54 @@ def apply(project: Project, s: ImportSummary, zone_choice: dict | None = None, l
     zm = st.setdefault("zone_map", {})
     for (hz, zname), zid in (zone_choice or {}).items():
         if zid:
-            zm[f"{hz}:{zname}"] = zid
+            zm[f"{'gas' if hz == 'toxic' else hz}:{zname}"] = zid
     counts = {"detectors": 0, "coverage": 0, "targets": 0}
     # detectors
-    if s.detectors:
+    if s.detectors and layout_mode != "skip":
         fams = {d.kind for d in s.detectors}
         if layout_mode == "replace":
             project.detectors[:] = [d for d in project.detectors if d.kind not in fams]
-        idx = {d.tag: i for i, d in enumerate(project.detectors)}
-        for d in s.detectors:
-            if d.tag in idx:
-                old = project.detectors[idx[d.tag]]
-                d.id, d.zone_id, d.existing = old.id, old.zone_id, old.existing
-                if d.kind == "flame" and old.kind == "flame" and old.range_m:
-                    d.model = old.model if old.model in R.FLAME_DETECTOR_LIBRARY else d.model
-                    d.range_m, d.hfov, d.vfov, d.edge_factor = old.range_m, old.hfov, old.vfov, old.edge_factor
-                project.detectors[idx[d.tag]] = d
-            else:
-                d.zone_id = _zone_containing(project, d)
-                project.detectors.append(d)
-            counts["detectors"] += 1
+        counts["detectors"] = merge_detectors(project, s.detectors)
     # coverage
+    zone_choice, hazard_choice = zone_choice or {}, hazard_choice or {}
+    from .integrity import store
     for row, zid, src in s.coverage:
-        zid = (zone_choice or {}).get((row.hazard, row.zone)) or zid
+        k = (row.hazard, row.zone)
+        zid, hz = zone_choice.get(k, zid), hazard_choice.get(k, "")
         if not zid:
             continue
-        project.d3d_results[:] = [x for x in project.d3d_results
-                                  if not (x.zone_id == zid and x.hazard == row.hazard and x.d3d_zone)]
-        project.d3d_results.append(coverage_to_result(row, zid, src, s.version))
-        counts["coverage"] += 1
+        zrows = s.rows.get((row.zone, "gas" if row.hazard == "toxic" else row.hazard)) or [row]
+        res = coverage_to_result(row_for(project, zrows, zid, hz), zid, src, s.version)
+        counts["coverage"] += store(project, [res])
+        if layout_mode == "skip" and s.detectors:   # calculated with other positions than those of the study: kept, but not as a current result
+            if not same_layout(project, s.detectors, project.zone(zid), res.hazard):
+                res.sig = "other-layout"
+                counts["other_layout"] = counts.get("other_layout", 0) + 1
     # targets (replace same family)
     if s.targets:
         fams = {t.family for t in s.targets}
         project.d3d_targets[:] = [t for t in project.d3d_targets if t.family not in fams] + list(s.targets)
         counts["targets"] = len(s.targets)
     return counts
+
+
+def merge_detectors(project: Project, dets: list, keep_optics: bool = True) -> int:
+    """Update by tag, add the new ones: the same table read twice must not double the votes."""
+    idx = {d.tag: i for i, d in enumerate(project.detectors) if d.tag}
+    for d in dets:
+        if d.tag in idx:
+            old = project.detectors[idx[d.tag]]
+            d.id, d.zone_id, d.existing = old.id, d.zone_id or old.zone_id, old.existing or d.existing
+            if keep_optics and d.kind == "flame" and old.kind == "flame" and old.range_m:
+                d.model = old.model if old.model in R.FLAME_DETECTOR_LIBRARY else d.model
+                d.range_m, d.hfov, d.vfov, d.edge_factor = old.range_m, old.hfov, old.vfov, old.edge_factor
+            project.detectors[idx[d.tag]] = d
+        else:
+            d.zone_id = d.zone_id or _zone_containing(project, d)
+            project.detectors.append(d)
+            if d.tag:
+                idx[d.tag] = len(project.detectors) - 1
+    return len(dets)
 
 
 def _zone_containing(project: Project, d: Detector) -> str:

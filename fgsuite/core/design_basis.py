@@ -28,12 +28,20 @@ class ZoneBasis:
     gas_cloud_m: float
     toxic_cloud_m: float
     fire_range_factor: float  # multiplier on vendor baseline range
+    fire_range_free: float = 1.0  # the same without the limit of the philosophy
 
 
 def fire_range_factor(rho_kw: float) -> float:
     """Inverse-square law: received radiant flux ~ RHO / d^2, so for a detector with a fixed
     threshold, detection distance scales with sqrt(RHO / RHO_baseline) (EGPC §8.3.1)."""
     return (max(rho_kw, 1e-6) / R.BASELINE_FIRE_KW) ** 0.5
+
+
+def range_cap(project: Project) -> float:
+    """Longest range that counts, in ranges at the manufacturer's test fire: nothing beyond it is tested, so 1 unless the engineer names
+    the test report that shows more."""
+    ph = project.philosophy
+    return max(ph.flame_range_max, 1.0) if ph.flame_range_ref.strip() else 1.0
 
 
 def zone_basis(project: Project, zone: Zone) -> ZoneBasis:
@@ -43,7 +51,8 @@ def zone_basis(project: Project, zone: Zone) -> ZoneBasis:
         rho = R.FIRE_RHO_BY_GRADE.get(zr["fire"].grade, 100.0)
     cloud = zone.gas_cloud_m or R.GAS_CLOUD_BY_CONGESTION[zone.congestion]
     tox = zone.toxic_cloud_m or R.TOXIC_CLOUD_DEFAULT
-    return ZoneBasis(rho, cloud, tox, fire_range_factor(rho))
+    free = fire_range_factor(rho)
+    return ZoneBasis(rho, cloud, tox, min(free, range_cap(project)) * min(max(zone.optical, .05), 1.0), free)
 
 
 def recommend_method(project: Project) -> Decision:
@@ -82,6 +91,38 @@ def recommend_method(project: Project) -> Decision:
     return Decision("Gas mapping method", choice, en, ar, "EGPC §8.2 / ISA Annex B & E")
 
 
+def recommend_gas_philosophy(project: Project) -> Decision:
+    """Which of the two philosophies of ISA 4.4 Table 2 / EGPC Table B2 suits the place."""
+    gas = [z for z in project.zones if z.covers("gas")]
+    shut = [z.name for z in gas if z.indoor or z.congestion == "high"]
+    if project.info.location == "offshore" or shut:
+        en, ar = (f"confined or congested: {', '.join(shut[:3])}", f"مكان مقفول أو مزدحم: {'، '.join(shut[:3])}") if shut else ("offshore facility", "منشأة بحرية")
+        return Decision("Flammable gas philosophy", "accumulation", f"Gas can collect here ({en}), so a cloud of the design size has to be noticed wherever it stands.",
+                        f"الغاز ممكن يتجمع هنا ({ar})، فالسحابة التصميمية لازم تتكشف في أي مكان تقف فيه.", "ISA 4.4 Table 2; EGPC Table B2")
+    return Decision("Flammable gas philosophy", "release", "Onshore, open to the air and not congested: gas does not collect, so detectors belong near the places it can come out of "
+                    "(flanges, valves, seals). Welded pipe is not such a place.",
+                    "منشأة برية مفتوحة ومش مزدحمة: الغاز مش بيتجمع، فمكان الكواشف جنب الأماكن اللي ممكن يخرج منها (فلانشات، محابس، موانع تسريب). الماسورة الملحومة مش منها.",
+                    "ISA 4.4 Table 2; EGPC Table B2")
+
+
+def settle_gas_philosophy(project: Project, congestion: str = "medium") -> bool:
+    """A new study from a drawing starts with the philosophy that suits the place; what an application or the engineer chose stays."""
+    if project.zones or project.d3d_settings.get("gas_basis_by"):
+        return False
+    project.philosophy.gas_philosophy = "accumulation" if congestion == "high" else recommend_gas_philosophy(project).choice
+    project.d3d_settings["gas_basis_by"] = "auto"
+    return True
+
+
+def used_method(project: Project) -> Decision:
+    """What the engineer chose is what the study does; the advice of the program stays beside it."""
+    d, use = recommend_method(project), project.philosophy.gas_method
+    if use == d.choice:
+        return d
+    return Decision(d.topic, use, f"Chosen by the engineer. The program would suggest the {d.choice} method: {d.why_en}",
+                    f"اختيار المهندس. البرنامج كان هيقترح طريقة {d.choice}: {d.why_ar}", d.ref)
+
+
 def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     zr = rank_zone(project, zone)
     b = zone_basis(project, zone)
@@ -90,13 +131,18 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     fg = zr["fire"].grade
     if fg != "N/A":
         src = "user override" if zone.fire_rho_kw is not None else R.FIRE_RHO_JUSTIFICATION.get(fg, "")
+        opt = min(max(zone.optical, .05), 1.0)
+        cut = b.fire_range_free * opt > b.fire_range_factor + 1e-9
+        ref = project.philosophy.flame_range_ref.strip()
         out.append(Decision(
             "Design-basis fire", f"{b.fire_rho_kw:g} kW RHO",
             f"Fire grade {fg}: {src} Detector ranges are scaled from the vendor 1 ft² n-heptane baseline "
-            f"({R.BASELINE_FIRE_KW:g} kW) by sqrt(RHO/50) = x{b.fire_range_factor:.2f} (inverse-square law, EGPC §8.3.1).",
+            f"({R.BASELINE_FIRE_KW:g} kW) by sqrt(RHO/50) = x{b.fire_range_free:.2f} (calculated from the baseline as EGPC §8.3.1 asks; the square root is the inverse-square law)."
+            + (f" The range is limited to x{b.fire_range_factor / opt:g} of the range the manufacturer has tested" + (f" ({ref})" if ref else "") + ": a longer one is calculated, not tested." if cut else "")
+            + (f" It is then taken x{opt:g} for the loss in fog, dust or sun at this place, so x{b.fire_range_factor:.2f} counts." if opt < 1 else ""),
             f"درجة الحريق {fg}: حجم الحريق التصميمي {b.fire_rho_kw:g} kW (ISA Table 5). مدى الكاشف يُحسب من مدى "
-            f"المصنّع لحريق n-Heptane مساحة 1 قدم² (≈{R.BASELINE_FIRE_KW:g} kW) مضروباً في √(RHO/50) = {b.fire_range_factor:.2f} "
-            "طبقاً لقانون التربيع العكسي للإشعاع (EGPC §8.3.1).",
+            f"المصنّع لحريق n-Heptane مساحة 1 قدم² (≈{R.BASELINE_FIRE_KW:g} kW) مضروباً في √(RHO/50) = {b.fire_range_free:.2f} "
+            "طبقاً لقانون التربيع العكسي للإشعاع (EGPC §8.3.1)." + (f" والمدى متحدد عند ×{b.fire_range_factor / opt:g} من المدى اللي المصنّع اختبره." if cut else "") + (f" وبعدها مضروب في ×{opt:g} عشان الضباب أو التراب أو الشمس." if opt < 1 else ""),
             "ISA Table 5; EGPC §8.3.1", zn))
     gg = zr["gas"].grade
     if gg != "N/A":
@@ -110,21 +156,54 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
             "ISA Table 6; EGPC §8.2.2.1", zn))
     tg = zr["toxic"].grade
     if tg != "N/A":
+        from .placement import toxic_gases
+        tox = toxic_gases(project, zone) or ["H2S"]
         out.append(Decision(
-            "Design-basis toxic cloud", f"{b.toxic_cloud_m:g} m H2S cloud",
+            "Design-basis toxic cloud", f"{b.toxic_cloud_m:g} m {'/'.join(tox)} cloud",
             f"Toxic grade {tg}; geographic toxic cloud per ISA §4.5 (5 m / 8 m H2S cloud), focusing on walkways, "
             "escape routes and entrances (EGPC §8.2.2.2).",
-            f"درجة السمية {tg}: سحابة H2S قطرها {b.toxic_cloud_m:g} م (ISA §4.5)، مع التركيز على الممرات وطرق الهروب "
+            f"درجة السمية {tg}: سحابة {'/'.join(tox)} قطرها {b.toxic_cloud_m:g} م (ISA §4.5)، مع التركيز على الممرات وطرق الهروب "
             "والمداخل (EGPC §8.2.2.2).",
             "ISA §4.5; EGPC §8.2.2.2", zn))
+        other = [g for g in tox if g != "H2S"]
+        if other:
+            lim = ", ".join(f"{g} {R.TOXIC_GASES[g][0]:g} ppm" for g in other)
+            out.append(Decision(
+                "Toxic ranking of " + "/".join(other), "Read in the H2S bands at the same ratio to the IDLH",
+                f"EGPC Annex C step 6 and ISA Annex A give concentration bands for H2S only. The concentration of {'/'.join(other)} "
+                f"is converted to the H2S concentration with the same multiple of its IDLH ({lim}; H2S 100 ppm). Engineering "
+                "extension of the guideline: to be approved with the study.",
+                f"جداول EGPC Annex C (Step 6) و ISA Annex A لغاز H2S فقط. تركيز {'/'.join(other)} بيتحول لتركيز H2S مكافئ بنفس نسبته "
+                f"إلى الـ IDLH ({lim}؛ H2S = 100 ppm). ده امتداد هندسي للدليل ولازم يتعتمد مع الدراسة.",
+                "EGPC Annex C step 6 (extension)", zn))
     # Technology (any fluid: built-in library or project fluids)
     from . import fluids as F
-    for fp in F.zone_fluids(project, zone):
+    from .coverage import zone_detectors_for
+    need = [h for h in ("gas", "toxic") if zr[h].grade != "N/A"]
+    placed = [d for d in project.detectors if d.zone_id == zone.id and d.kind in ("opgd", "point_gas", "toxic")] or \
+             [d for h in need for d in zone_detectors_for(project, zone, h)]
+    beams, points = sum(d.kind == "opgd" for d in placed), sum(d.kind == "point_gas" for d in placed)
+    fluids = F.zone_fluids(project, zone) if need else []
+    if need == ["toxic"]:                          # the sensor answers to the toxic component, not to the gas that carries it
+        from .placement import mount_height, toxic_gases
+        comp = [q for q in (F.get(project, g) for g in toxic_gases(project, zone) or ["H2S"]) if q]
+        h, why_en, why_ar = mount_height(project, zone, "toxic")
+        for fp in comp:
+            out.append(Decision(f"Gas detector technology ({fp.name})", "Electrochemical / gas-specific toxic point detector",
+                                f"{fp.name} (IDLH {fp.idlh_ppm:g} ppm) is harmful at ppm level, far below what infrared or catalytic heads can measure: "
+                                f"gas-specific point detectors. Mounted at about {h:g} m: {why_en}.",
+                                f"{fp.name} (IDLH {fp.idlh_ppm:g} ppm) ضار بتركيزات ppm، أقل بكتير من اللي كواشف IR أو Catalytic تقيسه: كواشف نقطية مخصصة للغاز. "
+                                f"الارتفاع حوالي {h:g} م: {why_ar}.", "EGPC Annex A.4, 8.2.2.2; ISA B.5.2", zn))
+        fluids = [] if comp else fluids
+    for fp in fluids:
         f, rd = fp.name, fp.rel_density
-        place_en = ("Heavier than air: detectors mounted low." if fp.buoyancy == "heavy" else
+        cold = fp.buoyancy == "cold"
+        place_en = ("Cold vapour of a liquid spill is denser than air at first: detectors low and high." if cold else
+                    "Heavier than air: detectors mounted low." if fp.buoyancy == "heavy" else
                     "Lighter than air: detectors above the sources / at high points." if fp.buoyancy == "light"
                     else "Near-neutral buoyancy: detectors at source height.")
-        place_ar = ("أثقل من الهواء: تُركّب الكواشف منخفضة." if fp.buoyancy == "heavy" else
+        place_ar = ("بخار التسريب السائل بارد وأثقل من الهواء في البداية: الكواشف تحت وفوق." if cold else
+                    "أثقل من الهواء: تُركّب الكواشف منخفضة." if fp.buoyancy == "heavy" else
                     "أخف من الهواء: تُركّب الكواشف أعلى مصادر التسريب." if fp.buoyancy == "light"
                     else "كثافة قريبة من الهواء: الكواشف على ارتفاع المصادر.")
         if fp.toxic:
@@ -132,15 +211,31 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
             en = f"{f} (IDLH {fp.idlh_ppm:g} ppm): toxic hazard - gas-specific point detectors. {place_en} {fp.note}"
             ar = f"{f}: غاز سام (IDLH {fp.idlh_ppm:g} ppm) — كواشف نقطية خاصة بالغاز. {place_ar}"
         elif fp.ir_detectable:
-            tech = "Point IR + Open-path IR" if zone.congestion != "high" else "Point IR (congested area)"
-            en = (f"{f} (MW {fp.mw:g}, RD {rd:.2f}): IR detectable, fails safe in 100 % v/v (EGPC A.3). "
-                  + ("Open-path IR gives wider coverage along walkways/perimeter. " if zone.congestion != "high"
-                     else "Congested area limits open-path beams (ISA B.5.2-17) - point detectors preferred. ")
-                  + place_en)
-            ar = (f"{f} (MW {fp.mw:g}): يُكتشف بالأشعة تحت الحمراء ويعمل في تركيز 100% (EGPC A.3). "
-                  + ("كاشف المسار المفتوح يعطي تغطية أوسع على الممرات والمحيط. " if zone.congestion != "high"
-                     else "المنطقة مزدحمة وتعيق مسار الشعاع (ISA B.5.2) لذلك نفضل الكواشف النقطية. ")
-                  + place_ar)
+            tight = zone.congestion == "high"
+            if beams and points:
+                tech = "Point IR + Open-path IR"
+            elif beams or points:
+                tech = "Open-path IR" if beams else "Point IR"
+            else:
+                tech = "Point IR (congested area)" if tight else "Point IR + Open-path IR"
+            if tight and beams:
+                why_en = ("The area is congested, which limits open-path beams (ISA B.5.2-17). They are used here because every path was "
+                          f"checked against the 3D model for a free line and one beam does the work of several point detectors ({beams} open-path"
+                          f", {points} point). The paths have to be kept free of scaffolding and new steel. ")
+                why_ar = ("المنطقة مزدحمة وده بيعيق الشعاع (ISA B.5.2)، لكن كل مسار هنا اتراجع على الموديل إنه فاضي، والشعاع الواحد بيغني عن كذا "
+                          f"كاشف نقطي ({beams} مسار مفتوح، {points} نقطي). لازم المسارات تفضل فاضية من السقالات وأي حديد جديد. ")
+            elif tight:
+                why_en = "Congested area limits open-path beams (ISA B.5.2-17) - point detectors preferred. "
+                why_ar = "المنطقة مزدحمة وتعيق مسار الشعاع (ISA B.5.2) لذلك نفضل الكواشف النقطية. "
+            else:
+                why_en = "Open-path IR gives wider coverage along walkways/perimeter. "
+                why_ar = "كاشف المسار المفتوح يعطي تغطية أوسع على الممرات والمحيط. "
+            if beams > 1:
+                why_en += ("Parallel beams closer than 3 m have their transmitters at opposite ends against cross-talk; the least separation "
+                           "given by the manufacturer applies. ")
+                why_ar += "الشعاعات المتوازية الأقرب من 3 م مرسلاتها في طرفين متعاكسين عشان ما تأثرش على بعض، مع الالتزام بأقل مسافة من المصنّع. "
+            en = f"{f} (MW {fp.mw:g}, RD {rd:.2f}): IR detectable, fails safe in 100 % v/v (EGPC A.3). " + why_en + place_en
+            ar = f"{f} (MW {fp.mw:g}): يُكتشف بالأشعة تحت الحمراء ويعمل في تركيز 100% (EGPC A.3). " + why_ar + place_ar
         else:
             tech = "Catalytic / gas-specific point detector"
             en = f"{f}: {fp.note or 'not detected by standard IR'} - use catalytic or gas-specific detectors. {place_en}"
@@ -150,7 +245,9 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
     from . import zone_rules as ZR
     if zone.hazards in ("gas", "toxic"):
         vr = ZR.gas_vertical(project, zone)
-        if vr.basis != "none":
+        if zone.hazards == "toxic":
+            out.append(Decision("Toxic zone vertical extent", f"{vr.z0:g} - {vr.z1:g} m (set {zone.floor_z:g} - {zone.ceiling_z:g} m)", vr.why_en, vr.why_ar, "EGPC 8.2.2.2; ISA B.5.2", zn))
+        elif vr.basis != "none":
             out.append(Decision("Gas zone vertical extent", f"{vr.z0:g} - {vr.z1:g} m (set {zone.floor_z:g} - "
                                 f"{zone.ceiling_z:g} m)", vr.why_en, vr.why_ar, "ISA B.5.2-12; EGPC 8.2.2", zn))
     elif zone.hazards == "fire":
@@ -171,6 +268,38 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
                             "release are excluded as null-zones.",
                             "الحجم المُصنّف هو صندوق المنطقة كاملاً (كتعريف Detect3D)، مع استبعاد الأجزاء التي لا يوجد بها "
                             "مصدر تسريب كـ Null-zones.", "EGPC 8.2.2.1", zn))
+    from .coverage import graded_buffer, rated_equipment, release_wanted, source_basis
+    fire = source_basis(project, zone, "fire") if zone.covers("fire") and fg != "N/A" else []
+    if fire:
+        names = ", ".join(q[0] for q in fire[:12]) + (f" +{len(fire) - 12}" if len(fire) > 12 else "")
+        out.append(Decision("Graded volume for fire", f"{len(fire)} release sources + {graded_buffer(project, zone):g} m",
+                            f"A fire is looked for where fuel can come out ({names}), not along the welded pipe between them. A single welded pipe segment stands on the equipment list of "
+                            "ISA A.1 and EGPC Annex C with the lowest likelihood (1): it still counts in the ranking of the zone, and ISA B.5.1 leaves the choice of the monitored equipment and "
+                            "its boundary to the project. To be confirmed by the engineer; where pipe can fail for another reason (corrosion, impact, vibration) mark a leak source there.",
+                            f"بندوّر على الحريق عند الأماكن اللي الوقود ممكن يخرج منها ({names})، مش على طول الماسورة الملحومة. الماسورة الملحومة موجودة في جدول ISA A.1 وEGPC Annex C "
+                            "بأقل احتمال (1): لسه داخلة في تصنيف المنطقة، وISA B.5.1 سايبة اختيار المعدات المراقبة وحدودها للمشروع. المهندس يأكد ده؛ ولو فيه ماسورة ممكن تتخرم لسبب تاني "
+                            "(تآكل، خبطة، اهتزاز) حدد عندها مصدر تسريب.", "ISA A.1, B.5.1 (3, 4, 7), D.2; EGPC Annex C", zn))
+    elif zone.covers("fire") and fg != "N/A" and release_wanted(project, zone, "fire"):
+        out.append(Decision("Graded volume for fire", "Volume round all equipment and pipes", "No release source is marked in this zone yet, so the whole volume is graded until there is one.",
+                            "لسه مفيش مصدر تسريب متحدد في المنطقة دي، فالحجم كله بيتحسب لحد ما يتحدد.", "ISA B.5.1 (3)", zn))
+    for hz in ("fire", "gas", "toxic"):
+        left = rated_equipment(project, zone, hz)[1] if zone.covers(hz) and zr[hz].grade != "N/A" else []
+        if left:
+            t = ", ".join(e.tag for e in left[:12]) + (f" +{len(left) - 12}" if len(left) > 12 else "")
+            out.append(Decision(f"Items without a {'gas' if hz == 'gas' else 'toxic gas' if hz == 'toxic' else 'fire'} target", t, "Their own rank gives no grade (the content does not carry this hazard, or the rank is "
+                                "below 0.5), so no volume is graded round them. They still block the view.", "تصنيفها لوحدها مش بيدي درجة (المحتوى مالوش الخطر ده، أو الرقم أقل من 0.5)، فمفيش حجم محسوب حواليها. "
+                                "بس لسه بتحجب الرؤية.", "ISA A.8, D.2; EGPC Annex C step 8", zn))
+    src = source_basis(project, zone, "gas") if zone.covers("gas") and zr["gas"].grade != "N/A" else []
+    if src:
+        names = ", ".join(q[0] for q in src[:12]) + (f" +{len(src) - 12}" if len(src) > 12 else "")
+        out.append(Decision("Graded volume for gas", f"{len(src)} release sources + {graded_buffer(project, zone):g} m",
+                            f"Release philosophy: the design cloud is looked for round the places gas can come out of ({names}), not along the welded pipe between them. "
+                            "Gas that the wind carries away from the sources is not part of this figure (ISA 4.4).",
+                            f"فلسفة كشف التسريب: السحابة بندوّر عليها حوالين الأماكن اللي الغاز ممكن يخرج منها ({names})، مش على طول الماسورة الملحومة. "
+                            "الغاز اللي الهوا بياخده بعيد عن المصادر مش داخل في الرقم ده (ISA 4.4).", "ISA 4.4 Table 2; EGPC Table B2, 8.2.2.1", zn))
+    elif release_wanted(project, zone, "gas") and zr["gas"].grade != "N/A" and zone.covers("gas"):
+        out.append(Decision("Graded volume for gas", "Volume round all equipment and pipes", "Release philosophy, but no release source is marked in this zone yet, so the whole volume is graded until there is one.",
+                            "فلسفة كشف التسريب، بس لسه مفيش مصدر تسريب متحدد في المنطقة دي، فالحجم كله بيتحسب لحد ما يتحدد.", "ISA 4.4", zn))
     for n in project.zone_null_zones(zone.id):
         en, ar = ZR.null_zone_text(project, n)
         out.append(Decision("Excluded volume (null-zone)", n.name, en, ar, "EGPC 8.2.2.1", zn))
@@ -186,15 +315,30 @@ def zone_decisions(project: Project, zone: Zone) -> list[Decision]:
                             "تم تحديد مصادر التسريب على الرسمة وتأكيدها من المهندس (وصلات فلانشات، توصيلات صغيرة، "
                             "أغطية، موانع تسريب). الوصلات الملحومة لا تُعتبر مصادر تسريب.", "ISA 4.6.2; EGPC Annex C(a)", zn))
     if fg != "N/A":
-        tech = "Multi-spectrum IR (IR3)" if not zone.indoor else "UV/IR or IR3"
-        out.append(Decision(
-            "Flame detector technology", tech,
-            "Hydrocarbon fires: IR3 gives the longest range and best false-alarm immunity outdoors (sunlight, "
-            "hot work, flare). Indoors UV/IR is acceptable. Heat/smoke detectors are mapped prescriptively "
-            "(EGPC Annex A.2).",
-            "حرائق هيدروكربونية: كاشف IR3 يعطي أطول مدى وأفضل مناعة ضد الإنذارات الكاذبة في الخارج (الشمس، "
-            "اللحام، الشعلة). داخل المباني يمكن استخدام UV/IR. كواشف الحرارة والدخان تُصمم بالطريقة الإرشادية (EGPC A.2).",
-            "EGPC Annex A.2; ISA B.5.1-14", zn))
+        h2 = [f.name for f in F.zone_fluids(project, zone) if F.hydrogen_like(f)]
+        liquid = [f.name for f in F.zone_fluids(project, zone) if f.name in ("Methanol",)]
+        if h2:
+            out.append(Decision(
+                "Flame detector technology", "Hydrogen-type multi-spectrum IR or UV/IR",
+                f"{', '.join(h2)} burns with little or no CO2 emission and a nearly invisible flame: hydrocarbon IR3 heads do not "
+                "respond. A head approved on this fuel is needed, with its own range (EGPC A.1: unique fuels).",
+                f"لهب {', '.join(h2)} شبه غير مرئي ومفيهوش إشعاع CO2 كفاية، فكواشف IR3 العادية مش بتستجيب له. لازم كاشف معتمد على نفس "
+                "الوقود وبمداه الخاص (EGPC A.1).", "EGPC Annex A.1, A.2; ISA B.5.1", zn))
+        else:
+            from .placement import best_model
+            head = best_model(project, zone, "fire")
+            lib = R.FLAME_DETECTOR_LIBRARY.get(head) or {}
+            out.append(Decision(
+                "Flame detector technology", f"Multi-spectrum IR (IR3), {head}",
+                "Hydrocarbon fires: IR3 gives the longest range and best false-alarm immunity outdoors (sunlight, "
+                "hot work, flare). Indoors UV/IR is acceptable. Heat/smoke detectors are mapped prescriptively "
+                "(EGPC Annex A.2)." + (" The range on alcohol fires is shorter than on n-heptane: use the vendor value." if liquid else "") + (f" {head}: {lib['range_m']:g} m on the axis for a "
+                f"0.1 m2 n-heptane fire and {lib['hfov']:g} deg cone; for another fuel the range is in the technical manual." if lib else ""),
+                "حرائق هيدروكربونية: كاشف IR3 يعطي أطول مدى وأفضل مناعة ضد الإنذارات الكاذبة في الخارج (الشمس، "
+                "اللحام، الشعلة). داخل المباني يمكن استخدام UV/IR. كواشف الحرارة والدخان تُصمم بالطريقة الإرشادية (EGPC A.2)."
+                + (" مدى الكاشف على حرائق الكحول أقل من n-Heptane: استخدم قيمة المصنّع." if liquid else "") + (f" ‏{head}: {lib['range_m']:g} م على المحور لحريق n-Heptane مساحته 0.1 م² ومخروط "
+                   f"{lib['hfov']:g}°. لأي وقود تاني المدى من الـ Technical manual." if lib else ""),
+                "EGPC Annex A.2; ISA B.5.1-14", zn))
     return out
 
 
@@ -262,7 +406,7 @@ def philosophy_decisions(project: Project) -> list[Decision]:
                             "is practically and economically difficult; >= 80 % is acceptable for A* and A grades.",
                             "ملاحظة EGPC §8.5: رغم أن الحسابات قد تتطلب 90%، فإن تحقيق ذلك صعب عملياً واقتصادياً؛ لذلك "
                             "يُقبل 80% كحد أدنى لدرجات A* و A.", "EGPC §8.5"))
-    out.append(recommend_method(project))
+    out.append(used_method(project))
     ign = project.d3d_settings.get("ignition_for_gas", True)
     out.append(Decision("Ignition adjustment for flammable gas rank", "Applied" if ign else "Not applied",
                         "EGPC Annex C Step 7 text omits the ignition adjustment for flammable gas, whereas EGPC "
@@ -285,6 +429,8 @@ def all_decisions(project: Project) -> list[Decision]:
     out = philosophy_decisions(project)
     for z in project.zones:
         out += zone_decisions(project, z)
+    mine = {(d.topic, d.zone) for d in project.decisions}        # what the engineer wrote on a topic takes the place of the automatic text
+    out = [d for d in out if (d.topic, d.zone) not in mine]
     for d in project.decisions:  # user-recorded
         out.append(Decision(d.topic, d.choice, d.why, d.why, d.ref or "Engineering judgement", d.zone))
     return out

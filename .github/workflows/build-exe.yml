@@ -43,6 +43,7 @@ jobs:
             throw "Self-test failed (exit $($p.ExitCode))"
           }
           Get-ChildItem $out
+          Get-Content (Join-Path $out "outside.txt")
           Copy-Item (Join-Path $out "report.docx") dist\Demo_Report.docx
           Copy-Item (Join-Path $out "handover.xlsx") dist\Demo_Detect3D_Handover.xlsx
           Copy-Item (Join-Path $out "demo.fgs") dist\Demo_Project.fgs

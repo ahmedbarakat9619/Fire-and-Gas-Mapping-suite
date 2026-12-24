@@ -12,14 +12,20 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
+from . import label as LB
+from . import numbers as N
 from .cad import ANNOTATION_TYPES, CadSettings, entity_in_window, flatten, read
+from .near import Near, of_points
 
 NPS_OD = {0.0213: '1/2"', 0.0334: '1"', 0.0483: '1-1/2"', 0.0603: '2"', 0.0889: '3"', 0.1143: '4"', 0.1683: '6"',
           0.2191: '8"', 0.2731: '10"', 0.3239: '12"', 0.3556: '14"', 0.4064: '16"', 0.4572: '18"', 0.508: '20"',
           0.6096: '24"', 0.762: '30"', 0.9144: '36"'}
 OD_TOL = 0.015  # m
+_ODS = list(NPS_OD)              # ascending
+_OD_MID = [(a + b) / 2 for a, b in zip(_ODS, _ODS[1:])]
 
 
 @dataclass
@@ -100,8 +106,14 @@ class Recognition:
 
 # ----------------------------------------------------------------------------- geometry extraction
 def extract(doc, settings: CadSettings, min_len: float = 0.05):
-    """Straight segments, circles and texts of the plot window, in local metres."""
+    """Straight segments, circles and texts of the plot window, in local metres. The last answer is kept with the drawing:
+    one study asks for it more than once."""
     tf = settings.transform()
+    key = (tf.origin_x, tf.origin_y, tf.scale, tf.rot_deg, tuple(settings.window or ()), tuple(settings.skip_layers), min_len)
+    kept = getattr(doc, "_fg_extract", None)
+    if kept is not None and kept[0] == key:
+        extract.wide = kept[2]
+        return tuple(list(q) for q in kept[1])
     skip = {s.lower() for s in settings.skip_layers}
     segs, circles, texts, wide = [], [], [], []
     for e in doc.modelspace():
@@ -112,7 +124,7 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
             t = v.dxftype()
             if t in ("TEXT", "MTEXT", "ATTRIB"):
                 try:
-                    txt = v.plain_text() if t == "MTEXT" else v.dxf.text
+                    txt = LB.of(v)
                     p = v.dxf.insert
                     texts.append((txt, *tf.to_local(p.x, p.y)))
                 except Exception:  # noqa: BLE001
@@ -129,7 +141,7 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
             elif t in ("LWPOLYLINE", "POLYLINE"):
                 closed = bool(getattr(v, "closed", False) or getattr(v, "is_closed", False))
                 try:
-                    pts = [tf.to_local(p[0], p[1]) for p in (v.get_points("xy") if t == "LWPOLYLINE"
+                    pts = [tf.to_local(p[0], p[1]) for p in (v.lwpoints if t == "LWPOLYLINE"
                                                               else [(q.dxf.location.x, q.dxf.location.y)
                                                                     for q in v.vertices])]
                 except Exception:  # noqa: BLE001
@@ -142,7 +154,7 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
                     try:
                         width = float(v.dxf.get("const_width", 0.0) or 0.0)
                         if not width:
-                            ws = [max(p[2], p[3]) for p in v.get_points("xyseb")]
+                            ws = [max(p[2], p[3]) for p in v.lwpoints]
                             width = max(ws) if ws and min(ws) == max(ws) else 0.0
                     except Exception:  # noqa: BLE001
                         width = 0.0
@@ -161,12 +173,13 @@ def extract(doc, settings: CadSettings, min_len: float = 0.05):
                     c = v.ocs().to_wcs(c)
                 circles.append((*tf.to_local(c[0], c[1]), v.dxf.radius * tf.scale, lay))
     extract.wide = wide  # pipes drawn as wide polylines (segment, width in m)
-    return segs, circles, texts
+    doc._fg_extract = (key, (segs, circles, texts), wide)
+    return list(segs), list(circles), list(texts)
 
 
 # ----------------------------------------------------------------------------- runs
 def _match_od(sp: float):
-    best = min(NPS_OD, key=lambda od: abs(od - sp))
+    best = _ODS[bisect_left(_OD_MID, sp)]
     return (best, NPS_OD[best]) if abs(best - sp) < OD_TOL else (None, None)
 
 
@@ -202,18 +215,21 @@ def _project(segs, angle, join_tol: float = 0.02):
 def _drop_centrelines(lines):
     """Remove lines lying midway between two overlapping parallel lines (pipe centre lines). Lines are sorted by v;
     neighbours are found by bisection, so the cost is ~n log n instead of n^3 on large drawings."""
-    import bisect
     vs = [l[0] for l in lines]
     cl = set()
     for i, c in enumerate(lines):
-        lo = bisect.bisect_left(vs, c[0] - 0.5)
+        lo, c1, c2 = bisect_left(vs, c[0] - 0.5), c[1], c[2]
+        if c2 - c1 <= 0.2:
+            continue
         for j in range(lo, i):
             a = lines[j]
             if a[0] >= c[0]:
                 break
+            if min(a[2], c2) - max(a[1], c1) <= 0.2:
+                continue
             target = 2 * c[0] - a[0]
-            k0 = bisect.bisect_left(vs, target - 0.004)
-            k1 = bisect.bisect_right(vs, target + 0.004)
+            k0 = bisect_left(vs, target - 0.004)
+            k1 = bisect_right(vs, target + 0.004)
             for k in range(k0, k1):
                 bb = lines[k]
                 if bb[0] > c[0] and min(a[2], bb[2], c[2]) - max(a[1], bb[1], c[1]) > 0.2:
@@ -225,7 +241,6 @@ def _drop_centrelines(lines):
 
 
 def _runs_in_group(lines, angle, min_len=0.5):
-    import bisect
     out = []
     lines = _drop_centrelines([l for l in lines if not l[4]])  # closed polylines = buildings / supports / symbols
     vs = [l[0] for l in lines]
@@ -236,15 +251,15 @@ def _runs_in_group(lines, angle, min_len=0.5):
             sp = b[0] - a[0]
             if sp > max_sp:
                 break
-            od, nps = _match_od(sp)
-            if not od:
-                continue
             ov0, ov1 = max(a[1], b[1]), min(a[2], b[2])
             if ov1 - ov0 <= min_len:
                 continue
+            od, nps = _match_od(sp)
+            if not od:
+                continue
             # a real parallel line between the two edges means they are not one pipe (small marks are ignored)
             lim = max(0.5, 0.25 * (ov1 - ov0))
-            k0, k1 = bisect.bisect_right(vs, a[0]), bisect.bisect_left(vs, b[0])
+            k0, k1 = bisect_right(vs, a[0]), bisect_left(vs, b[0])
             between = any(min(lines[k][2], ov1) - max(lines[k][1], ov0) > lim for k in range(k0, k1))
             if not between:
                 out.append(Run(angle, round((a[0] + b[0]) / 2, 4), round(ov0, 4), round(ov1, 4), od, nps, a[3]))
@@ -263,35 +278,45 @@ def _merge(runs, gap_min=0.2, gap_max=2.5):
         else:
             merged.append(Run(**r.__dict__))
     # a run fully contained in a parallel larger-OD run (inner lines of a thick pipe) is dropped
-    keep = []
+    keep, by = [], {}
+    for r in merged:                                  # sorted by angle, then by distance from the origin
+        by.setdefault(r.angle, []).append(r)
+    cls = {a: [o.cl for o in q] for a, q in by.items()}
+    top = max((r.od for r in merged), default=0.0) / 2 + .01
     for r in merged:
-        inside = any(o is not r and o.angle == r.angle and o.od > r.od and abs(o.cl - r.cl) < (o.od - r.od) / 2 + 1e-3
-                     and o.start - 0.05 <= r.start and r.end <= o.end + 0.05 for o in merged)
+        c, q = cls[r.angle], by[r.angle]
+        inside = any(o is not r and o.od > r.od and abs(o.cl - r.cl) < (o.od - r.od) / 2 + 1e-3
+                     and o.start - 0.05 <= r.start and r.end <= o.end + 0.05 for o in q[bisect_left(c, r.cl - top):bisect_right(c, r.cl + top)])
         if not inside:
             keep.append(r)
     return keep, gaps
 
 
+_VAL = r"[=:]?\s*(?:\(?\s*([+\-])\s*\)?)?\s*(" + N.NUM + ")" + N.UNIT
 ELEV_PATTERNS = [
-    ("grade", re.compile(r"\b(?:HPFS|FGL|HPP|TOG|GRADE)\b[^0-9+\-]*([+\-]?\d+(?:\.\d+)?)", re.I)),
-    ("cl", re.compile(r"\bC\.?\s?L\.?\s*EL\.?\s*([+\-]?\d+(?:\.\d+)?)", re.I)),
-    ("bop", re.compile(r"\bB\.?\s?O\.?\s?P\.?\s*(?:EL\.?)?\s*([+\-]?\d+(?:\.\d+)?)", re.I)),
-    ("top", re.compile(r"\bT\.?\s?O\.?\s?P\.?\s*(?:EL\.?)?\s*([+\-]?\d+(?:\.\d+)?)", re.I)),
-    ("el", re.compile(r"\bEL\.?\s*([+\-]?\d+(?:\.\d+)?)", re.I)),
+    ("grade", re.compile(r"\b(?:HPFS|FGL|HPP|TOG|GRADE)\b[^0-9+\-]*?" + _VAL, re.I)),
+    ("cl", re.compile(r"\bC\.?\s?L\.?\s*EL\.?\s*" + _VAL, re.I)),
+    ("bop", re.compile(r"\bB\.?\s?O\.?\s?P\.?\s*(?:EL\.?)?\s*" + _VAL, re.I)),
+    ("top", re.compile(r"\bT\.?\s?O\.?\s?P\.?\s*(?:EL\.?)?\s*" + _VAL, re.I)),
+    ("el", re.compile(r"\bEL\.?\s*" + _VAL, re.I)),
 ]
 
 
+def level_value(m, unit_scale: float) -> float:
+    """Metres from a match of a pattern built with ``_VAL`` (sign, number, unit)."""
+    v = N.level_metres(m.group(2), m.group(3), unit_scale)
+    return -v if m.group(1) == "-" else v
+
+
 def parse_elevations(texts, units_scale: float) -> list[Elevation]:
-    """Values above 50 are read in drawing units (usually mm), small values as metres."""
+    """Levels written on the drawing, in metres (unit suffix, decimal comma and Arabic digits understood)."""
     out = []
     for txt, x, y in texts:
-        t = " ".join(str(txt).split())
+        t = N.normalise(txt)
         for kind, rx in ELEV_PATTERNS:
             m = rx.search(t)
             if m:
-                v = float(m.group(1))
-                vm = v * units_scale if abs(v) > 50 else v
-                out.append(Elevation(kind, round(vm, 4), x, y, t))
+                out.append(Elevation(kind, round(level_value(m, units_scale), 4), x, y, t))
                 break
     return out
 
@@ -325,11 +350,14 @@ def dist_point_run(x, y, r: Run) -> float:
 
 def attach_elevations(runs, elevations, max_dist: float = 2.0) -> dict:
     """Run index -> (centre-line Z, source text). Nearest run within max_dist; BOP/TOP converted with OD/2."""
-    out = {}
+    out, near = {}, Near([of_points(r.endpoints()) for r in runs])
     for e in elevations:
         if e.kind == "grade" or not runs:
             continue
-        i, r = min(enumerate(runs), key=lambda t: dist_point_run(e.x, e.y, t[1]))
+        got = near.at(e.x, e.y, max_dist)
+        if not got:
+            continue
+        i, r = min(((i, runs[i]) for i in got), key=lambda t: dist_point_run(e.x, e.y, t[1]))
         if dist_point_run(e.x, e.y, r) > max_dist:
             continue
         z = e.value_m + (r.od / 2 if e.kind == "bop" else -r.od / 2 if e.kind == "top" else 0.0)
@@ -340,33 +368,6 @@ def attach_elevations(runs, elevations, max_dist: float = 2.0) -> dict:
 
 
 # ----------------------------------------------------------------------------- leak-source candidates
-def leak_candidates(runs, gaps, circles, max_dist: float = 0.6) -> list[dict]:
-    """Proposals only - the engineer confirms. Small circles near a run -> small-bore connection; open ends of runs
-    of 6" and larger that do not meet another run -> closure / blind flange candidates."""
-    out = []
-    for (x, y, r, lay) in circles:
-        if not (0.02 <= r <= 0.25) or not runs:
-            continue
-        d = min(dist_point_run(x, y, rr) for rr in runs)
-        if d <= max_dist:
-            out.append({"kind": "small_bore", "x": round(x, 3), "y": round(y, 3),
-                        "why": f"circle r={r:.2f} m on layer {lay}, {d:.2f} m from a pipe run"})
-    for r in runs:
-        if r.od < 0.16:
-            continue
-        for (x, y) in r.endpoints():
-            near = any(o is not r and dist_point_run(x, y, o) < max(o.od, r.od) for o in runs)
-            if not near:
-                out.append({"kind": "closure", "x": round(x, 3), "y": round(y, 3),
-                            "why": f"open end of a {r.nps} run (closure / blind / pig trap door?)"})
-    # de-duplicate within 0.3 m
-    uniq = []
-    for c in out:
-        if all(math.hypot(c["x"] - u["x"], c["y"] - u["y"]) > 0.3 for u in uniq):
-            uniq.append(c)
-    return uniq
-
-
 def recognise_project(project) -> Recognition:
     st = CadSettings.from_dict(project.cad)
     return recognise(read(st.source), st)

@@ -52,6 +52,13 @@ OCCUPANCY = {
     "moderate": (-1.0, "Moderate occupancy (routine rounds) ~10% / egress 3-10 min"),
     "high": (0.0, "High occupancy (>30%) / muster + TR, 10-30 min protection"),
 }
+# the time to get out read on its own (ISA A.2: occupancy and escape are looked at separately, the worse one counts)
+ESCAPE = {
+    "rare": (-2.0, "rapid escape 1-3 min"),
+    "moderate": (-1.0, "egress 3-10 min"),
+    "high": (0.0, "muster and temporary refuge, 10-30 min"),
+}
+ESCAPE_AR = {"rare": "هروب سريع 1-3 دقائق", "moderate": "إخلاء 3-10 دقائق", "high": "تجمع + ملجأ مؤقت 10-30 دقيقة"}
 OCCUPANCY_AR = {
     "rare": "نادر (< 15 دقيقة/يوم ≈ 1%) — هروب سريع 1-3 دقائق",
     "moderate": "متوسط (جولات تشغيل روتينية ≈ 10%) — إخلاء 3-10 دقائق",
@@ -181,10 +188,15 @@ GASES = {
     "Benzene": (1.2, 2.7, False, "Not detected by standard IR LOS (EGPC A.1) - use point detectors tuned for aromatics/PID."),
 }
 
+# IDLH: NIOSH. STEL / TWA: the values many plant specifications still use (H2S 15 / 10 ppm ...). Newer ACGIH editions are lower for H2S, SO2,
+# chlorine and benzene, so the report and the page ask the engineer to check them (program_assumptions).
 TOXIC_GASES = {
     # name: (IDLH ppm, STEL ppm, TWA ppm, relative density)
     "H2S": (100.0, 15.0, 10.0, 1.19),
     "SO2": (100.0, 5.0, 2.0, 2.26),
+    "Benzene": (500.0, 2.5, 0.5, 2.70),
+    "HCl": (50.0, 5.0, 2.0, 1.26),
+    "CO2": (40000.0, 30000.0, 5000.0, 1.52),
     "NH3": (300.0, 35.0, 25.0, 0.59),
     "Cl2": (10.0, 1.0, 0.5, 2.49),
     "CO": (1200.0, 200.0, 25.0, 0.97),
@@ -194,21 +206,88 @@ TOXIC_GASES = {
 # Detector library (generic - edit with project vendor data sheets)
 # ---------------------------------------------------------------------------
 # range_m is on-axis range for the BASELINE_FIRE_KW (1 ft^2 n-heptane) fire.
+# Honeywell FS24X Plus, data sheet HON_DTS_FSX24_PLUS 12/24: four sensitivities (set with Flame Manager) for a 0.1 m2 n-heptane fire,
+# cone of 90 deg, 120 deg at half the range on the axis. The range falls evenly from the axis to the edge, which is the careful reading.
+FS24X = {s: f"Honeywell FS24X Plus ({s})" for s in ("Low", "Medium", "High", "Very High")}
+DEFAULT_FLAME = FS24X["Medium"]
 FLAME_DETECTOR_LIBRARY = {
+    **{FS24X[s]: {"range_m": r, "hfov": 120.0, "vfov": 120.0, "edge_factor": 0.50, "h2": True, "family": "FS24X", "sens": s,
+                  "ref": "Honeywell FS24X Plus data sheet 12/24"} for s, r in (("Low", 15.0), ("Medium", 30.0), ("High", 45.0), ("Very High", 60.0))},
     "Multi-spectrum IR (IR3)": {"range_m": 65.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50},
     "UV/IR": {"range_m": 15.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50},
     "UV": {"range_m": 15.0, "hfov": 120.0, "vfov": 120.0, "edge_factor": 0.50},
     "Single IR": {"range_m": 30.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50},
     "Visual/CCTV flame": {"range_m": 40.0, "hfov": 65.0, "vfov": 50.0, "edge_factor": 0.60},
+    # hydrogen burns with no CO2 band: hydrocarbon IR3 heads do not answer to it (EGPC A.1 "unique fuel")
+    "Multi-spectrum IR (hydrogen)": {"range_m": 30.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50, "h2": True},
+    "UV/IR (hydrogen)": {"range_m": 15.0, "hfov": 90.0, "vfov": 90.0, "edge_factor": 0.50, "h2": True},
 }
 GAS_DETECTOR_LIBRARY = {
     "Point IR (catalytic-free)": {"kind": "point_gas"},
     "Catalytic bead (pellistor)": {"kind": "point_gas"},
     "Open path IR (OPGD)": {"kind": "opgd", "max_path_m": 120.0},
     "Open path laser": {"kind": "opgd", "max_path_m": 200.0},
-    "Electrochemical H2S": {"kind": "toxic"},
-    "MOS H2S": {"kind": "toxic"},
+    "Electrochemical H2S": {"kind": "toxic", "gas": "H2S"},
+    "MOS H2S": {"kind": "toxic", "gas": "H2S"},
+    "Electrochemical H2": {"kind": "point_gas", "gas": "Hydrogen"},
+    "Electrochemical NH3": {"kind": "toxic", "gas": "NH3"},
+    "Electrochemical Cl2": {"kind": "toxic", "gas": "Cl2"},
+    "Electrochemical SO2": {"kind": "toxic", "gas": "SO2"},
+    "Electrochemical CO": {"kind": "toxic", "gas": "CO"},
+    "Electrochemical HCl": {"kind": "toxic", "gas": "HCl"},
+    "PID (benzene / VOC)": {"kind": "toxic", "gas": "Benzene"},
+    "NDIR CO2": {"kind": "toxic", "gas": "CO2"},
 }
+
+# ---------------------------------------------------------------------------
+# The engineer's own entries (Project.library), next to the built-in ones
+# ---------------------------------------------------------------------------
+EQUIPMENT_LIKE = {}  # own equipment type -> the built-in type whose likelihood factor it takes
+_OWN = []            # [(dict, key)] put in by use_own
+
+
+def use_own(lib: dict, keep: bool = False) -> None:
+    """Make the own equipment types, detector models and toxic gases of a study known everywhere. Built-in entries cannot
+    be replaced; the entries of the study before are taken out unless ``keep``."""
+    if not keep:
+        for d, k in _OWN:
+            d.pop(k, None)
+        _OWN.clear()
+
+    def put(d, k, v):
+        own = any(a is d and b == k for a, b in _OWN)
+        if own or k not in d:
+            if not own:
+                _OWN.append((d, k))
+            d[k] = v
+
+    def num(x, k, v):
+        try:
+            return float(x[k]) if x.get(k) not in (None, "") else v
+        except (TypeError, ValueError):
+            return v
+    for x in (lib or {}).get("equipment", []):
+        n, like = str(x.get("name") or "").strip(), x.get("like")
+        if n and (n not in EQUIPMENT_BASE_FREQUENCY or n in EQUIPMENT_LIKE):
+            like = like if like in EQUIPMENT_BASE_FREQUENCY and like not in EQUIPMENT_LIKE else "Pressure vessel/reactor"
+            put(EQUIPMENT_LIKE, n, like), put(EQUIPMENT_BASE_FREQUENCY, n, EQUIPMENT_BASE_FREQUENCY[like]), put(EQUIPMENT_AR, n, n)
+    for x in (lib or {}).get("detectors", []):
+        n, k = str(x.get("name") or "").strip(), x.get("kind")
+        if not n:
+            continue
+        if k == "flame":
+            put(FLAME_DETECTOR_LIBRARY, n, {"range_m": max(1.0, num(x, "range_m", 30.0)), "hfov": min(180.0, max(10.0, num(x, "hfov", 90.0))),
+                                            "vfov": min(180.0, max(10.0, num(x, "vfov", 90.0))), "edge_factor": min(1.0, max(.1, num(x, "edge_factor", .5))),
+                                            **({"h2": True} if x.get("h2") else {})})
+        elif k in ("point_gas", "toxic", "opgd"):
+            put(GAS_DETECTOR_LIBRARY, n, {"kind": k, **({"gas": x["gas"]} if x.get("gas") else {}),
+                                          **({"max_path_m": max(5.0, num(x, "max_path_m", 120.0))} if k == "opgd" else {})})
+    for x in (lib or {}).get("toxic", []):
+        n = str(x.get("name") or "").strip()
+        if n and num(x, "idlh", 0) > 0:
+            i = num(x, "idlh", 0)
+            put(TOXIC_GASES, n, (i, num(x, "stel", round(i * .1, 3)), num(x, "twa", round(i * .05, 3)), num(x, "rd", 1.0)))
+
 
 DETECTOR_KINDS = {
     "flame": "Flame detector",
@@ -243,6 +322,22 @@ REQUIRED_INPUTS = [
     ("env", "Environmental conditions (wind rose, temperature)", "الظروف البيئية (وردة الرياح، الحرارة)"),
 ]
 
+# EGPC §9.2: what the report must hold, and the workspace each part comes from
+DELIVERABLES = [
+    ("philosophy", "General fire and gas detection philosophy", "فلسفة كشف الحريق والغاز العامة", "project"),
+    ("areas", "Detection areas", "مناطق الكشف", "plant"),
+    ("method", "Mapping methodology", "منهجية الـ Mapping", "just"),
+    ("targets", "F&G performance targets", "أهداف أداء الكشف", "ranking"),
+    ("maps", "Coverage maps and levels", "خرائط التغطية ومستوياتها", "layout"),
+    ("zones", "Hazard zone layouts", "مخططات مناطق الخطر", "ranking"),
+    ("layout", "Detection layout drawings", "رسومات توزيع الكواشف", "layout"),
+    ("table", "Detector tables (type, number, location, orientation, elevation)",
+     "جداول الكواشف (النوع، العدد، المكان، الاتجاه، الارتفاع)", "layout"),
+    ("assumptions", "List of approved assumptions", "قائمة الافتراضات المعتمدة", "just"),
+    ("software", "Software / calculations used", "البرامج والحسابات المستخدمة", "report"),
+    ("references", "References", "المراجع", "report"),
+]
+
 REFERENCES = [
     "EGPC-PSM-GL-017 Rev.0, Fire and Gas Mapping Guideline, Egyptian General Petroleum Corporation, Dec-2022.",
     "ISA-TR84.00.07-2018, Guidance on the Evaluation of Fire, Combustible Gas, and Toxic Gas System Effectiveness.",
@@ -254,3 +349,24 @@ REFERENCES = [
     "ISA-TR84.00.02, SIS - SIL Evaluation Techniques (PFDavg simplified equations).",
     "FM 3260, Approval Standard for Radiant Energy-Sensing Fire Detectors.",
 ]
+
+
+def program_assumptions(project) -> list:
+    """[(what, value, check against)]: figures the program brings along that no clause of ISA-TR84.00.07 or the EGPC guideline gives."""
+    from .optimizer import CLEAR_M, GROUND_M
+    from .placement import toxic_gases
+    gas = sorted({g for z in project.zones for g in (toxic_gases(project, z) or [])}) if project.toxic_on() else []
+    models = sorted({d.model for d in project.detectors if d.kind == "flame"})
+    out = [("Molecular weight, LEL, flash and boiling point of the fluids", ", ".join(sorted({e.fluid for e in project.equipment if e.fluid})) or "-", "MSDS / heat and material balance")]
+    for g in gas:
+        i, s, t, _rd = TOXIC_GASES[g] if g in TOXIC_GASES else (0, 0, 0, 0)
+        out.append((f"{g}: IDLH / STEL / TWA", f"{i:g} / {s:g} / {t:g} ppm", "NIOSH (IDLH) and the current ACGIH TLV: newer editions may be lower"))
+    if models:
+        out.append(("Range and field of view of the flame detectors", ", ".join(models), "vendor data sheet of the model that is bought"))
+    out += [("Limits of heavy / light gas (relative density)", "1.10 / 0.90", "company practice"),
+            ("Height of a new flame detector", "equipment top + 1 m, 3 to 6 m above the floor; tall columns in further levels", "site structure and access"),
+            ("Free space round a detector", f"{CLEAR_M:g} m", "vendor manual"),
+            ("Tall zones: part that has to reach the target by itself", f"first {GROUND_M:g} m above the floor", "judgement of the engineer"),
+            ("Zone height: flame allowance over the equipment", "1 m", "company practice"),
+            ("Equipment further apart than this stands in different zones", "10 m", "judgement of the engineer")]
+    return out

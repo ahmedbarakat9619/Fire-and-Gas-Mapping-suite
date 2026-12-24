@@ -1,335 +1,376 @@
 # Single-page UI of the DXF -> Detect3D converter (served by server.py; no external files / CDNs - works offline).
-PAGE = r"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>F&G Suite - DXF to Detect3D</title>
+# The page is assembled from Python string modules: this one (HTML + CSS), page_js.py (plan view, trace tools, tables),
+# page_3d.py (WebGL 3D view), page_ui.py (studio layout), page_draw.py (drawing engine: tools, snaps, typed numbers,
+# keyboard), page_cad.py (edit commands), page_lib.py (library), page_ws.py (status bar, palette, menus, layers,
+# checks), page_view.py (render layers, camera, section, slice) and page_shell.py (bars, panels, layouts, aliases).
+import json
+
+from ..core.tolerances import LIMITS, SCREEN, WORLD
+from .page_3d import JS_3D
+from .page_cad import JS_CAD
+from .page_core import JS_CORE
+from .page_draw import JS_DRAW
+from .page_js import JS_MAIN
+from .page_ui import JS_UI
+from .page_lib import JS_LIB
+from .page_make import JS_MAKE
+from .page_shell import JS_SHELL
+from .page_simple import JS_SIMPLE
+from .page_smart import JS_SMART
+from .page_ar import build as _ar
+from .page_view import JS_VIEW
+from .page_ws import JS_WS
+
+HTML = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>F&G Drawing Studio</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#f4f6f8;--panel:#fff;--ink:#1f2933;--mute:#6b7785;--line:#d9dee3;--acc:#c2410c;--acc2:#1864ab;--ok:#2b8a3e;--bad:#c92a2a}
-*{box-sizing:border-box}html,body{margin:0;height:100%;font:13px/1.35 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
-#app{display:grid;grid-template-columns:360px 1fr;grid-template-rows:44px 1fr 300px;height:100vh}
-header{grid-column:1/3;display:flex;align-items:center;gap:14px;padding:0 14px;background:#1f2933;color:#fff}
-header b{font-size:15px}header .sub{color:#c7ced6;font-size:12px}header .grow{flex:1}
-#side{grid-row:2/4;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:8px 10px 30px}
-#main{position:relative;overflow:hidden;background:#fff}
-#bottom{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
-canvas{display:block;width:100%;height:100%;cursor:grab}
-details{border:1px solid var(--line);border-radius:6px;margin:8px 0;background:#fbfcfd}
-summary{padding:7px 9px;font-weight:600;cursor:pointer;user-select:none}
-summary .n{display:inline-block;width:20px;height:20px;border-radius:50%;background:var(--acc);color:#fff;text-align:center;line-height:20px;margin-right:6px;font-size:12px}
-.sec{padding:4px 10px 10px}
-label{display:block;color:var(--mute);font-size:12px;margin:6px 0 2px}
-input[type=text],input[type=number],select{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:4px;font:inherit;background:#fff}
-input[type=number]{padding:3px 4px}
-button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:4px;background:#fff;cursor:pointer}
-button:hover{border-color:#9aa5b1}button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button.b{background:var(--acc2);color:#fff;border-color:var(--acc2)}
-button.on{background:#fff4e6;border-color:var(--acc);color:var(--acc);font-weight:600}
-.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{flex:1}.row>button{flex:0 0 auto}
-.kv{font-size:12px;color:var(--mute)}.kv b{color:var(--ink)}
-.hint{font-size:12px;color:var(--mute);margin:4px 0}
-#tools{position:absolute;top:8px;left:8px;display:flex;gap:4px;flex-wrap:wrap;background:rgba(255,255,255,.92);padding:5px;border:1px solid var(--line);border-radius:6px}
-#tools button{padding:4px 8px;font-size:12px}
-#status{position:absolute;bottom:6px;left:8px;background:rgba(31,41,51,.85);color:#fff;padding:3px 8px;border-radius:4px;font-size:12px}
-#legend{position:absolute;top:8px;right:8px;background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:11px}
-#legend span{display:inline-block;width:12px;height:9px;margin-right:4px;vertical-align:middle;border-radius:2px}
-.tabs{display:flex;gap:2px;padding:4px 8px 0;border-bottom:1px solid var(--line);align-items:flex-end}
-.tabs button{border-bottom:none;border-radius:5px 5px 0 0;background:#eef1f4}.tabs button.on{background:#fff;color:var(--ink);border-color:var(--line)}
+:root{--bg:#f3f5f8;--panel:#fff;--panel2:#f7f9fb;--raised:#eef2f6;--ink:#18212b;--mute:#66768a;--line:#dde3ea;--line2:#c9d2dc;--acc:#0284c7;--acc-s:#e0f2fe;--acc-ink:#fff;
+ --warn:#b93a08;--ok:#2b8a3e;--bad:#c92a2a;--okbg:#2b8a3e;--badbg:#c92a2a;--hi:#e0f2fe;--cv:#ffffff;--rail:#f7f9fb;--sh:0 1px 2px rgba(16,24,40,.06),0 2px 6px rgba(16,24,40,.06)}
+:root[data-theme=dark]{--bg:#0d1218;--panel:#141a22;--panel2:#11161e;--raised:#1b232e;--ink:#eef2f6;--mute:#93a2b5;--line:#25303f;--line2:#334255;--acc:#0ea5e9;--acc-s:rgba(14,165,233,.16);--acc-ink:#04131d;
+ --warn:#fb923c;--ok:#4ade80;--bad:#f87171;--hi:rgba(14,165,233,.14);--cv:#0f151c;--rail:#11161e;--sh:0 1px 2px rgba(0,0,0,.4);color-scheme:dark}
+:root[data-theme=blue]{--bg:#081c33;--panel:#0f2a47;--panel2:#0c2440;--raised:#19395c;--ink:#eaf4ff;--mute:#a9c4e0;--line:#1f4468;--line2:#33618f;--acc:#5cc8ff;--acc-s:rgba(92,200,255,.18);--acc-ink:#04203a;
+ --warn:#ffb454;--ok:#63e6a0;--bad:#ff8f8f;--hi:rgba(92,200,255,.16);--cv:#0b2b4c;--rail:#0c2440;--sh:0 1px 2px rgba(0,0,0,.4);color-scheme:dark}
+*{box-sizing:border-box}html,body{margin:0;height:100%;font:13px/1.4 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}::-webkit-scrollbar-track{background:transparent}
+svg.i{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#app{display:grid;grid-template-columns:48px var(--lw,250px) minmax(0,1fr) var(--sw,310px);grid-template-rows:44px minmax(0,1fr) 25px;height:100vh}
+#top{grid-column:1/5;display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line);min-width:0}
+#top>*{flex:none}#top .brand{font-weight:800;font-size:14px;letter-spacing:-.3px;white-space:nowrap;padding:0 4px}#top .brand span{color:var(--acc)}#top .grow{flex:1 1 0}#top .vr{width:1px;height:20px;background:var(--line)}
+#top button,#top select{height:30px;white-space:nowrap}#top button:not(.ib){display:inline-flex;align-items:center;gap:6px;padding:0 9px}#top .seg button{height:24px;padding:0 9px}#top select{width:auto;padding:0 4px;font-size:12px}
+.pill{border-radius:15px!important;font-size:12px;background:var(--panel2)}#t_file{min-width:0;flex:0 1 auto!important;overflow:hidden}#t_file b{font:600 12px Consolas,monospace;overflow:hidden;text-overflow:ellipsis;max-width:190px}#t_file span{color:var(--mute);font-size:11.5px}
+#t_health .sh{display:none}#t_health.e{color:var(--bad);border-color:var(--bad)}#t_health.w{color:var(--warn);border-color:var(--warn)}#t_health.k{color:var(--ok)}#t_undo:disabled,#t_redo:disabled{opacity:.35}
+#nav{display:flex;gap:2px;flex-wrap:wrap;padding:8px 0 2px}#nav button{border:0;background:none;color:var(--mute);padding:3px 5px;font-size:11px;display:flex;align-items:center;gap:4px}#nav button.on{color:var(--ink);font-weight:600}
+#nav button .n{width:17px;height:17px;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center;font-size:10px}#nav button.done .n{background:var(--okbg);border-color:var(--okbg);color:#fff}
+.ib{border:1px solid transparent;background:none;color:var(--mute);padding:6px;border-radius:7px;display:inline-flex;align-items:center}.ib:hover{background:var(--raised);color:var(--ink)}
+#chips{display:flex;gap:4px;overflow-x:auto;min-width:0;flex:1;scrollbar-width:none}#chips::-webkit-scrollbar{display:none}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:6px;font-size:11.5px;background:var(--raised);border:1px solid transparent;cursor:pointer;white-space:nowrap;color:var(--ink)}
+.chip i{width:8px;height:8px;border-radius:2px;display:inline-block}.chip b{font:11px Consolas,monospace;color:var(--mute);font-weight:400}.chip.off{opacity:.4}
+.tg{padding:3px 9px;border-radius:6px;font-size:11.5px;border:1px solid var(--line);background:var(--panel);cursor:pointer;color:var(--mute);white-space:nowrap}.tg.on{color:var(--ink);background:var(--raised);border-color:var(--line2)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--panel);flex:none}
+.seg button{border:0;background:none;padding:3px 10px;border-radius:5px;font-size:12px;color:var(--mute)}.seg button.on{background:var(--acc);color:var(--acc-ink);font-weight:600}
+#rail{grid-row:2;grid-column:1;background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0;overflow:visible;z-index:12}
+#rail .rg{position:relative}#rail .rg>button{width:38px;height:36px;padding:0;border:1px solid transparent;background:none;border-radius:8px;display:grid;place-items:center;color:var(--mute)}#rail .rg>button svg.i{width:20px;height:20px}
+#rail .rg>button:after{content:"";position:absolute;right:3px;bottom:3px;border:3px solid transparent;border-right-color:currentColor;border-bottom-color:currentColor;opacity:.55}
+#rail .rg>button:hover{background:var(--raised);color:var(--ink)}#rail .rg.on>button{background:var(--acc-s);color:var(--acc);border-color:var(--acc)}
+.fly{position:absolute;left:43px;top:-6px;display:none;z-index:30;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,.3);width:252px;max-height:calc(100vh - 90px);overflow:auto}.rg.open .fly{display:block}.fly h5{margin:2px 6px 5px;font:600 11px "Segoe UI";color:var(--mute)}
+.fly button{display:flex;align-items:center;gap:9px;width:100%;border:1px solid transparent;background:none;text-align:left;padding:5px 7px;border-radius:7px}.fly button:hover{background:var(--raised)}.fly button.on{background:var(--acc-s);border-color:transparent;color:var(--acc)}.fly button span{flex:1}.fly hr{border:0;border-top:1px solid var(--line);margin:4px}.al{font:10px Consolas,monospace;color:var(--mute);border:1px dashed var(--line2);border-radius:3px;padding:0 3px}
+#left{grid-row:2;grid-column:2;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;min-width:0;position:relative}#sp_l{position:absolute;right:-3px;top:0;bottom:0;background:none;z-index:6}
+.ltabs{display:flex;gap:1px;padding:5px;border-bottom:1px solid var(--line);align-items:center}.ltabs button{flex:1 1 auto;border:0;border-radius:6px;background:none;color:var(--mute);padding:5px 2px;font-size:11.5px;letter-spacing:-.15px;white-space:nowrap}.ltabs button.on{background:var(--raised);color:var(--ink);font-weight:600}.ltabs b{color:var(--warn);font-size:10.5px}.ltabs .ib{flex:none;padding:4px 2px}
+.stub{position:absolute;z-index:9;top:50%;writing-mode:vertical-rl;padding:10px 3px;border-radius:0 8px 8px 0;font-size:11px;color:var(--mute)}#lopen{left:0}#sbopen{right:0;border-radius:8px 0 0 8px}
+#center{position:relative;grid-row:2;grid-column:3;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+/* a second row of options lies over the plan: the drawing must never move under the cursor */
+#ctx:not(.advon) .adv{display:none!important}#ctxadv{padding:3px 8px;color:var(--mute)}#ctx.advon #ctxadv{color:var(--acc)}#ctxw{position:relative;flex:none;z-index:8}#ctx{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;padding:5px 12px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;min-height:40px}
+#ctx .t{font-weight:700;color:var(--acc);white-space:nowrap}#ctx label{display:flex;align-items:center;gap:5px;margin:0;color:var(--mute);white-space:nowrap;font-size:12px}
+#ctx select,#ctx input[type=text]{width:auto;padding:3px 6px}#ctx input[type=number]{width:62px;padding:3px 5px}#ctx .grow{flex:1}
+#ctx .grp{display:none}#ctx .grp.on{display:contents}#newshape{max-width:118px}#newcls{width:96px!important}#ctx>*{flex:0 1 auto}#ctx .grow{flex:1 1 0}#ctx button{white-space:nowrap}
+#main{position:relative;flex:1;min-height:0;display:flex;overflow:hidden}
+.vw{position:relative;min-width:0;flex:1;overflow:hidden;background:var(--cv)}#v3{display:none;border-left:1px solid var(--line)}
+canvas{display:block;width:100%;height:100%;position:absolute;inset:0}
+#cv{cursor:grab}#gl{cursor:grab}
+.ovl{position:absolute;z-index:3;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--sh)}
+#guidew{position:absolute;left:10px;right:152px;bottom:10px;z-index:3;display:flex;justify-content:center;pointer-events:none}#guide{position:static;padding:3px 12px;font-size:11.5px;color:var(--mute);border-radius:12px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}#guide b{color:var(--ink)}#guide:empty{display:none}
+#status{display:none;bottom:10px;left:10px;padding:3px 9px;font:11.5px Consolas,monospace;color:var(--mute)}
+#zbar{bottom:10px;right:10px;display:flex;gap:2px;padding:3px;align-items:center}
+#zbar label{display:flex;align-items:center;gap:4px;margin:0 6px;color:var(--ink);font-size:12px}
+#v3bar{bottom:10px;left:50%;transform:translateX(-50%);display:flex;gap:2px;padding:3px}
+#v3bar button{border:0;background:none;padding:4px 10px;border-radius:5px;font-size:12px;color:var(--ink)}#v3bar button:hover{background:var(--raised)}
+#status:empty{display:none}#v3t{pointer-events:none;top:calc(10px + var(--row2,0px));left:10px;max-width:calc(100% - 135px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:4px 10px;font:11.5px Consolas,monospace;color:var(--mute)}
+#north{position:absolute;top:calc(10px + var(--row2,0px));right:12px;z-index:2;color:var(--mute);font:600 11px Consolas;text-align:center;pointer-events:none}
+#legend{display:none}
+#gz{position:absolute;right:8px;top:8px;left:auto;width:110px;height:110px;inset:calc(6px + var(--row2,0px)) 6px auto auto;z-index:2}
+#tip3{display:none;pointer-events:none;padding:3px 8px;font-size:11.5px;white-space:nowrap}
+#ctxapply{color:var(--acc);font-weight:600}
+.props{padding:10px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.props .ph{display:flex;align-items:center;gap:8px;margin-bottom:6px}.props .ph b{font-size:13px}.props .ph .kv{margin-left:auto}
+.props .pg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.props .pg.two{grid-template-columns:1fr 1fr}
+.props label{margin:0 0 1px;font-size:11px}.props input,.props select{padding:3px 6px}
+.props .pa{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.props .pa button{padding:3px 8px;font-size:12px}
+.props .tip{font-size:11px;color:var(--mute);margin-top:6px}
+#popup{position:absolute;display:none;z-index:7;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:9px;box-shadow:0 6px 20px rgba(0,0,0,.22);max-width:340px}
+#cvp{position:absolute;display:none;left:10px;top:calc(10px + var(--row2,0px));z-index:7;width:268px;background:var(--panel);border:1px solid var(--acc);border-radius:10px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.2);font-size:12px}#cvp .pg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}#cvp label{margin:0 0 1px;font-size:11px}#cvp .pa{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}#cvp .pa button{padding:3px 8px}
+#popup .t{font-weight:600;margin-bottom:4px}#popup button{margin:3px 3px 0 0}
+#bottom{position:relative;background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;min-height:0;height:250px;flex:none}
+#bottom.min{height:34px}#bottom.min .bulk,#bottom.min .tw{display:none}
+.tabs{display:flex;gap:2px;padding:0 8px;border-bottom:1px solid var(--line);align-items:stretch;min-height:33px}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mute);padding:6px 11px}.tabs button.on{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
 .tabs .grow{flex:1}
-.bulk{display:flex;gap:6px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--line);flex-wrap:wrap;font-size:12px}
-.bulk input,.bulk select{width:auto}
+.bulk{display:flex;gap:5px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--line);flex-wrap:wrap;font-size:12px}
+.bulk input,.bulk select{width:auto}.bulk input[type=number]{width:64px}.bulk .sep{width:1px;height:18px;background:var(--line)}
 .tw{overflow:auto;flex:1;min-height:0}
 table{border-collapse:collapse;width:100%;font-size:12px}
-th,td{border-bottom:1px solid #edf0f2;padding:2px 4px;text-align:left;white-space:nowrap}
-th{position:sticky;top:0;background:#f8f9fa;z-index:1;font-weight:600}
-td input[type=number]{width:70px}td input[type=text]{width:110px}td select{width:auto}
-tr.sel td{background:#fff4e6}tr.off td{color:#9aa5b1}
-.badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;color:#fff}.ok{background:var(--ok)}.bad{background:var(--bad)}
-#toast{position:fixed;right:16px;bottom:16px;max-width:460px;background:#1f2933;color:#fff;padding:9px 12px;border-radius:6px;display:none;white-space:pre-wrap;z-index:9}
-#toast.err{background:var(--bad)}
-.layers td:first-child{max-width:150px;overflow:hidden;text-overflow:ellipsis}
+th,td{border-bottom:1px solid var(--line);padding:2px 5px;text-align:left;white-space:nowrap}
+th{position:sticky;top:0;background:var(--panel2);z-index:1;font-weight:600;color:var(--mute)}
+td input[type=number]{width:66px}td input[type=text]{width:110px}td select{width:auto}td input[type=color]{width:26px;height:18px;padding:0;border:none;background:none}
+tr.hov td,.tr.hov{background:rgba(245,159,0,.16)}tr.sel td{background:var(--hi)}tr.off td{color:var(--mute);opacity:.7}tr.cand td{background:rgba(156,54,181,.08)}
+#side{grid-row:2;grid-column:4;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+#stabs{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line)}
+#stabs button{flex:1;border:0;border-radius:7px;background:none;color:var(--mute);padding:6px;font-weight:500}#stabs button.on{background:var(--raised);color:var(--ink);font-weight:600}
+.sp{flex:1;min-height:0;overflow:auto;padding:6px 10px 30px;display:none}.sp.on{display:block}
+#sp_items{padding:0}
+.lhd{padding:8px 10px;display:flex;flex-direction:column;gap:6px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:1}
+.li{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.li:hover{background:var(--panel2)}.li.sel{background:var(--hi)}.li.off{opacity:.5}
+.li .d{width:9px;height:9px;border-radius:50%;flex:none}.li .nm{font-weight:600;font-size:12.5px}.li .sub{color:var(--mute);font-size:11px}
+.li .z{margin-left:auto;font:11px Consolas,monospace;color:var(--mute);white-space:nowrap}
+.li .ib{padding:3px}
+.step{border:1px solid var(--line);border-radius:8px;margin:7px 0;background:var(--panel)}
+.step>.hd{padding:8px 10px;font-weight:600;cursor:pointer;user-select:none;display:flex;align-items:center;gap:7px}
+.step>.hd .n{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:50%;background:var(--raised);color:var(--mute);font-size:11px;border:1px solid var(--line2)}
+.step.done>.hd .n{background:var(--okbg);color:#fff;border-color:var(--okbg)}.step.open>.hd .n{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+.step>.hd .st{margin-left:auto;font-weight:400;font-size:11px;color:var(--mute)}
+.step>.bd{display:none;padding:2px 10px 10px}.step.open>.bd{display:block}.step.open{border-color:var(--acc)}
+label{display:block;color:var(--mute);font-size:12px;margin:6px 0 2px}
+input[type=text],input[type=number],input:not([type]),select{width:100%;padding:5px 7px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--panel);color:var(--ink)}
+input:focus,select:focus{outline:2px solid var(--acc-s);border-color:var(--acc)}
+input[type=number]{padding:4px 5px}
+button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);cursor:pointer;color:var(--ink)}
+button:hover{border-color:var(--line2)}button.p,button.b{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+button.on{background:var(--acc-s);border-color:var(--acc);color:var(--acc);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{flex:1;min-width:0}.row>button{flex:0 0 auto}
+.kv{font-size:12px;color:var(--mute)}.kv b{color:var(--ink)}
+.hint{font-size:12px;color:var(--mute);margin:4px 0}
+.ar{direction:rtl;text-align:right;font-size:12.5px;color:var(--ink);background:var(--raised);border-radius:6px;padding:6px 8px;margin:4px 0}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0}
+.big button{padding:7px 6px;text-align:left;line-height:1.2}.big button small{display:block;color:var(--mute);font-weight:400;font-size:11px}
+kbd{display:inline-block;border:1px solid var(--line2);border-bottom-width:2px;border-radius:3px;padding:0 4px;font:10.5px Consolas,monospace;background:var(--panel2);color:var(--mute)}
+.badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;color:#fff}.ok{background:var(--okbg)}.bad{background:var(--badbg)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);top:92px;pointer-events:none;max-width:520px;background:#1c2633;color:#fff;padding:9px 14px;border-radius:8px;display:none;white-space:pre-wrap;z-index:30;border:1px solid rgba(14,165,233,.4);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+#toast.err{background:var(--badbg);border-color:var(--badbg)}
+.layers td:first-child{max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
-a{color:var(--acc2)}
+a{color:var(--acc)}
+#closed{display:none;position:fixed;inset:0;background:#0d1218;color:#fff;z-index:40;align-items:center;justify-content:center;font-size:18px;text-align:center}
+#hud{position:absolute;display:none;z-index:8;gap:5px;align-items:center;background:var(--panel);border:1px solid var(--acc);border-radius:8px;padding:4px 7px;box-shadow:0 4px 14px rgba(0,0,0,.18);pointer-events:none}#hud label{display:flex;gap:3px;align-items:center;margin:0;font-size:11px;white-space:nowrap}#hud input{width:64px;padding:1px 4px;font:12px Consolas,monospace}#hud input.lock{border-color:var(--ok);background:var(--acc-s)}input.bad{border-color:var(--bad)!important;outline:2px solid var(--bad)}
+.mdl{position:fixed;inset:0;display:none;z-index:50;background:rgba(10,15,22,.35);justify-content:center;align-items:flex-start;padding-top:12vh}.dlgb,.palb{background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:0 16px 50px rgba(0,0,0,.35);padding:14px;width:min(380px,92vw)}.dlgb.wide{width:min(860px,94vw)}.dlgb .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.palb{width:min(520px,92vw);padding:8px}#pall{max-height:50vh;overflow:auto;margin-top:6px}#pall button,#cmenu button{display:flex;justify-content:space-between;gap:14px;width:100%;border:0;background:none;text-align:left;padding:6px 9px;border-radius:6px}#pall button.on,#pall button:hover,#cmenu button:hover{background:var(--acc-s)}
+#cmenu{position:fixed;display:none;z-index:45;min-width:210px;max-height:86vh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:9px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.28);font-size:12.5px}#cmenu hr{border:0;border-top:1px solid var(--line);margin:4px 0}#cmenu .mh{padding:4px 9px;font-weight:600;color:var(--mute);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;font-size:12.5px;margin:8px 0;max-height:62vh;overflow:auto}.keys h4,#sp_checks h4{margin:8px 0 5px}.keys div div{margin:3px 0}
+#sbar{grid-column:1/5;grid-row:3;display:flex;align-items:center;gap:9px;padding:0 10px;background:var(--panel);border-top:1px solid var(--line);font:11.5px Consolas,monospace;white-space:nowrap;overflow:hidden}#sbar .dim{color:var(--mute)}#sbar .grow{flex:1}#sbar .st{font-weight:700;color:var(--acc);min-width:56px}#sbar button{padding:1px 6px;font:10.5px "Segoe UI";color:var(--mute)}#sbar button.on{color:var(--acc)}#sbar button.w{color:var(--warn);font-weight:700}#sbar label{display:flex;gap:4px;align-items:center;margin:0;font-size:11px}#sbar select{padding:0 3px;width:auto;max-width:130px;font-size:11px}.bad2{color:var(--bad);font-weight:700}
+.ly{display:flex;align-items:center;gap:5px;padding:3px 8px;border-bottom:1px solid var(--line);font-size:12px}.ly.off .nm{opacity:.45}.ly i{width:10px;height:10px;border-radius:3px;flex:none}.ly .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ly .z{font:10.5px Consolas;color:var(--mute)}.ly .ib{padding:2px 4px;font-size:11px}.ly select{width:88px;padding:1px 3px}.rng{display:flex;align-items:center;gap:8px;margin:0}.rng input{flex:1}
+#sp_layers{padding:0}#sp_lib{padding:0}.ar2{color:var(--mute);font-size:11px;font-weight:400}.lcat{border-bottom:1px solid var(--line)}.lch{display:flex;width:100%;gap:8px;align-items:center;border:0;background:none;padding:8px 12px;font-weight:600;font-size:12.5px;text-align:start}.lch .ar2{margin-left:auto}.lch b{font:11px Consolas,monospace;color:var(--mute)}.lch:hover{background:var(--raised)}.lcb{padding:2px 10px 10px}.lgr{display:grid;grid-template-columns:1fr 1fr;gap:5px}.lgr button,.lp>button:first-child{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 8px;text-align:start;white-space:normal;line-height:1.25;font-size:12px;min-width:0}.lgr small,.lp small{color:var(--mute);font-size:11px}.lgr button.on,.lp button.on{border-color:var(--acc);background:var(--acc-s)}.lp{display:flex;gap:4px;margin-bottom:4px}.lp>button:first-child{flex:1}.lpa{margin:6px 0 4px;flex-wrap:wrap}.lh{margin:10px 0 5px;font-size:12px}.ops .op{display:flex;gap:3px;align-items:center;margin:3px 0;font-size:11px;color:var(--mute)}.ops .op input{width:44px;min-width:0;padding:2px 4px}.ops .op select{width:auto;padding:2px 3px}.seg2{gap:3px}.seg2 button{flex:1;padding:3px 4px;font-size:11.5px}.seg2 button.on{border-color:var(--acc);color:var(--acc)}.props input.bad{border-color:var(--bad)}#sp_leaks{padding:0}.ck{border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:7px;padding:7px 9px;margin:6px 0;font-size:12px}.ck b{display:block}.ck button{margin:5px 5px 0 0;padding:2px 8px}.ck.w{border-left-color:var(--warn)}.ck.b{border-left-color:var(--bad)}.ck.ok{border-left-color:var(--ok);background:none}.ck details{overflow-wrap:anywhere}
+.bx{font:11.5px Consolas,monospace;color:var(--ink);margin-top:3px;user-select:text}
+#errb{position:fixed;top:0;left:0;right:0;z-index:60;display:none;gap:10px;align-items:center;padding:8px 14px;background:var(--badbg);color:#fff}#errb span{flex:1}#prog{position:fixed;inset:0;z-index:55;display:none;align-items:center;justify-content:center;background:rgba(10,15,22,.4)}#prog>div{background:var(--panel);border-radius:12px;padding:18px 22px;width:min(420px,90vw)}#prog .bar{height:8px;background:var(--raised);border-radius:4px;margin-top:10px;overflow:hidden}#progb{height:100%;background:var(--acc);transition:width .25s}
+.spx{width:5px;cursor:col-resize;flex:none;background:var(--line);touch-action:none}.spx:hover,#sp_y:hover{background:var(--acc)}#sp_x{position:absolute;left:-3px;top:0;bottom:0;background:none;z-index:4}#sp_y{height:4px;cursor:row-resize;background:var(--line);flex:none;touch-action:none}#side{position:relative;min-width:0}
+#ov3{pointer-events:none;z-index:1}canvas{touch-action:none}#stabs{padding:6px!important;gap:2px!important}#stabs button{padding:5px 2px;font-size:12px;white-space:nowrap}#stabs b{color:var(--warn)}
+
+/* ---- left panel: tree, proposals ---- */
+#sp_model,#sp_prop,#sp_box{padding:0}.tg0{display:flex;align-items:center;gap:5px;padding:5px 8px;background:var(--panel2);border-bottom:1px solid var(--line);font-weight:600;font-size:12px;cursor:pointer;position:sticky;top:0}.tg0 .n{color:var(--mute);font:11px Consolas,monospace;font-weight:400}.tg0 span.nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr{display:flex;align-items:center;gap:6px;padding:3px 6px 3px 18px;border-bottom:1px solid var(--line);font-size:12px;cursor:pointer}.tr:hover{background:var(--panel2)}.tr.sel{background:var(--hi)}.tr .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tr .z{font:10.5px Consolas,monospace;color:var(--mute);white-space:nowrap}.tr i,.tg0 i{width:9px;height:9px;border-radius:3px;flex:none}.tr.off .nm{opacity:.45;text-decoration:line-through}.tr.hid .nm{opacity:.4}
+.tr .ib,.tg0 .ib{padding:2px;opacity:.45}.tr:hover .ib,.tg0:hover .ib,.tr .ib.on,.tg0 .ib.on{opacity:1}.tr .ib.on,.tg0 .ib.on{color:var(--acc)}.tr svg.i,.tg0 svg.i{width:14px;height:14px}.drop{outline:2px solid var(--acc);outline-offset:-2px}
+#chips{flex-wrap:wrap;overflow:visible!important}#chips .chip{padding:1px 6px;font-size:11px}.pills{display:flex;gap:4px;flex-wrap:wrap}.pills button{padding:2px 8px;border-radius:12px;font-size:11.5px}
+.cf{display:inline-block;min-width:34px;text-align:center;border-radius:9px;padding:0 5px;font-size:10.5px;font-weight:700;background:var(--raised)}.cf.h{color:var(--ok)}.cf.m{color:var(--warn)}.cf.l{color:var(--bad)}.pr{padding:6px 9px;border-bottom:1px solid var(--line);font-size:12px;cursor:pointer}.pr:hover{background:var(--panel2)}.pr.sel{background:var(--hi)}.pr .l1{display:flex;align-items:center;gap:6px}.pr .l1 b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pr small{color:var(--mute);display:block}.pr .pa{display:flex;gap:4px;margin-top:4px}.pr .pa button{padding:1px 8px;font-size:11.5px}
+input.mixed::placeholder{color:var(--warn);font-style:italic;opacity:1}.bxt td{user-select:text;font:11.5px Consolas,monospace}.bxt th{position:static}
+.ly .ib:not(.on):not([data-la=eye]){display:none}.ly:hover .ib{display:inline-flex!important}.ly .z{min-width:0}.ly select{width:74px;font-size:11px;padding:1px 2px}.ly .ib svg.i{width:13px;height:13px}
+/* ---- drawer ---- */
+.tabs button{flex:none}.tabs input[type=text]{flex:0 1 150px;min-width:60px;width:150px;height:24px;align-self:center}#ctxsel{display:none}.idle #lstack{display:none!important}.tabs .ib{align-self:center;font-size:12px}#th th[data-s]{cursor:pointer}#th th[data-s]:hover{color:var(--ink)}#bottom .lv{font-size:11px;font-weight:700}
+/* ---- overlays ---- */
+#selbar{position:absolute;display:none;z-index:6;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:3px;box-shadow:0 6px 18px rgba(0,0,0,.25);gap:1px;align-items:center}#selbar button{border:0;background:none;padding:5px;border-radius:7px;color:var(--ink);display:inline-flex;align-items:center;gap:4px;font-size:11.5px}#selbar button:hover{background:var(--acc-s);color:var(--acc)}#selbar .y{color:var(--ok)}#selbar .x{color:var(--bad)}#selbar .vr{width:1px;height:18px;background:var(--line);margin:0 2px}
+#abar{position:absolute;display:none;z-index:9;left:50%;bottom:44px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--acc);border-radius:9px;padding:5px 12px;font:13px Consolas,monospace;box-shadow:0 6px 18px rgba(0,0,0,.25);gap:12px;align-items:center;white-space:nowrap}#abar b{color:var(--acc);letter-spacing:1px}#abar span{color:var(--mute);font-size:11.5px}
+#g_sel{display:none!important}#pickf{width:104px}#picksh{width:70px}#selhow{width:132px}#bottom{container-type:inline-size}@container (max-width:860px){#bottom .tabs button{padding:6px 5px;font-size:12px}#bottom .tabs .lb{display:none}}@container (max-width:720px){#bottom .tabs button{padding:6px 3.5px;font-size:11px}#bottom .tabs input[type=text]{min-width:44px;width:70px}}.tabs button{white-space:nowrap}#bottom{min-width:0}#bottom.min .ib:not(#tbtog),#bottom.min #dq{display:none}.elv #v3bar .p3{display:none}
+#zsl{position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:5;display:none;flex-direction:column;align-items:center;gap:6px;width:74px;padding:6px 4px;background:var(--panel);border:1px solid var(--line2);border-radius:10px;box-shadow:var(--sh);font:10.5px Consolas,monospace}#zsl.on{display:flex}#zs_tr{position:relative;width:62px;height:min(230px,34vh);cursor:pointer;touch-action:none}#zs_tr:before{content:"";position:absolute;left:12px;top:0;bottom:0;width:4px;border-radius:2px;background:var(--line2)}#zs_band{position:absolute;left:12px;width:4px;background:var(--acc);cursor:grab}#zs_band:after{content:"";position:absolute;inset:0 -9px}.zt{position:absolute;left:5px;width:18px;height:10px;margin-top:-5px;background:var(--acc);border-radius:4px;cursor:ns-resize}.zt b{position:absolute;left:22px;top:-3px;font-weight:600;color:var(--ink);background:var(--panel)}#zs_lv i{position:absolute;left:8px;width:12px;height:1px;background:var(--mute)}#zs_t{display:none}#zsl button{padding:1px 6px;font-size:11px}
+#elbar{position:absolute;top:calc(40px + var(--row2,0px));left:10px;z-index:4;display:none;gap:3px;align-items:center;padding:3px 6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--sh);flex-wrap:wrap;max-width:calc(100% - 132px)}#elbar button{padding:2px 9px}#elbar label{display:flex;gap:4px;align-items:center;margin:0 4px;color:var(--ink)}#elbar input[type=range]{width:120px}
+#occleg{position:absolute;left:10px;top:calc(8px + var(--row2,0px));z-index:3;display:none;gap:9px;padding:3px 9px;font-size:11px}#occleg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}
+#empty{position:absolute;inset:0;z-index:4;display:none;place-items:center;pointer-events:none}#empty>div{pointer-events:auto;width:min(480px,86%);background:var(--panel);border:2px dashed var(--line2);border-radius:16px;padding:26px;text-align:center;box-shadow:var(--sh)}#empty h2{font-size:17px;margin:8px 0 4px}#empty p{color:var(--mute);margin:4px 0 14px}#empty .row{justify-content:center}#empty .row>*{flex:0 0 auto}.dragdxf #empty>div,.dragdxf #dropv{border-color:var(--acc);background:var(--acc-s)}#dropv{position:absolute;inset:14px;z-index:20;display:none;place-items:center;border:3px dashed var(--acc);border-radius:16px;font-size:18px;font-weight:600;color:var(--ink);pointer-events:none;backdrop-filter:blur(2px)}.dragdxf #dropv{display:grid}
+.uqh{font-weight:600;margin:12px 0 2px}.uql{margin:6px 0}.uq{display:flex;gap:14px;align-items:center;padding:8px 10px;border:1px solid var(--line2);border-radius:8px;margin:4px 0;cursor:pointer}.uq:has(input:checked){border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}.uq input{width:auto;margin:0}.uq span:nth-child(2){min-width:150px}.uq span{white-space:nowrap}#ntf{position:fixed;right:14px;bottom:36px;z-index:48;display:flex;flex-direction:column;gap:8px;width:min(390px,92vw);pointer-events:none}.nt{pointer-events:auto;background:var(--panel);border:1px solid var(--line2);border-left:4px solid var(--acc);border-radius:9px;padding:9px 11px;box-shadow:0 8px 26px rgba(0,0,0,.28);font-size:12.5px;overflow-wrap:anywhere}.nt.w{border-left-color:var(--warn)}.nt.e{border-left-color:var(--bad)}.nt.k{border-left-color:var(--ok)}.nt .pa{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}.nt .pa button{padding:3px 10px}.nt .cl{float:right;border:0;background:none;padding:0 2px;color:var(--mute)}
+#pop{position:fixed;display:none;z-index:44;width:330px;background:var(--panel);border:1px solid var(--line2);border-radius:11px;padding:12px;box-shadow:0 12px 34px rgba(0,0,0,.3);font-size:12.5px}#pop table td{white-space:normal;border:0;padding:2px 4px;vertical-align:top}#pop td:first-child{color:var(--mute);white-space:nowrap}
+.cic{color:var(--acc)}.lp>button .cic,.lgr .cic{display:block;margin-bottom:2px}.lgr button[draggable],.lp button[draggable]{cursor:grab}
+#sbar button.dim2{opacity:.6}.xd{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok)}.xd.d{background:var(--warn)}
+#left[hidden],#side[hidden]{display:none}
+@media (max-width:1720px){#top .lb2,#t_org{display:none}}
+@media (max-width:1560px){#top .lb,#bottom .lb{display:none}#t_health .sh{display:inline}#sb_w{display:none}#sbar.w2 #sb_w{display:inline}#sbar.w2 #sb_xyz{display:none}#t_file b{max-width:130px}}
+@media (max-width:1400px){.tabs button{padding:6px 7px;font-size:12px}.tabs input[type=text]{width:110px}#top{gap:4px}#top .seg button{padding:0 7px}#top .vr{display:none}#sbar{gap:6px}#sb_plw,#sb_cnt .lb3{display:none}#ctxapply{display:none}}
+@media (max-width:1180px){#top .brand,#t_lay{display:none}#t_file b{max-width:80px}#sb_la,#sb_fps{display:none}}
 </style></head><body>
 <div id="app">
-<header><b>F&G Mapping Suite</b><span class="sub">DXF &rarr; Detect3D (2D + 3D) &middot; local tool</span><span class="grow"></span>
-<span class="sub" id="hdrfile">no drawing</span></header>
-
-<aside id="side">
- <p class="hint" dir="rtl">افتح ملف DXF، حدّد الوحدات والـ window ونقطة الأصل، حدّد دور كل layer، اعمل Recognise، راجع العناصر ومصادر التسريب، وبعدين Export.</p>
- <details open id="d1"><summary><span class="n">1</span>Open drawing</summary><div class="sec">
-  <label>DXF file on this PC (full path)</label>
-  <div class="row"><input type="text" id="path" placeholder="C:\Projects\VR2\Valve_Room_2.dxf"><button class="p" onclick="openPath()">Open</button></div>
-  <label>or upload</label><input type="file" id="upl" accept=".dxf" onchange="upload(this)">
+<header id="top"><div class="brand">F&amp;G <span>Studio</span></div>
+ <button id="t_open" onclick="fileMenu(this)" title="Open a drawing: Browse, drop a DXF on the window, or continue a saved session"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg><span class="lb">Import DXF</span></button>
+ <button id="t_file" class="pill" onclick="framePop(this)" title="Units, origin and study window of this drawing"><b id="hdrfile">no drawing</b><span id="vunits"></span><span id="t_org"></span></button>
+ <span class="vr"></span>
+ <button class="ib" id="t_undo" onclick="undo()" title="Undo (Ctrl+Z)"><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button><button class="ib" id="t_redo" onclick="redo()" title="Redo (Ctrl+Y)"><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button><button class="ib" id="t_hist" onclick="histMenu(this)" title="History: go back several steps at once"><svg class="i" viewBox="0 0 24 24"><path d="M12 7v5l3 2M4 12a8 8 0 1 0 2.5-5.800M4 4v4h4"/></svg></button>
+ <span class="vr"></span>
+ <div class="seg"><button id="vt2" class="on" onclick="setView('2d')" title="Plan only">2D Plan</button><button id="vts" onclick="setView('split')" title="Plan and 3D side by side">Split</button><button id="vt3" onclick="setView('3d')" title="3D only">3D Orbit</button><button id="vte" onclick="setView('elev')" title="Plan with an elevation or a section beside it">Elevation</button></div>
+ <select id="t_disp" title="How the model is shown"></select>
+ <button class="ib" id="t_show" onclick="showMenu(this)" title="Show / hide: texts, excluded items, grid, colours"><svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6"/></svg></button>
+ <span class="grow"></span>
+ <button id="t_health" class="pill k" onclick="sideTab('checks')" title="Checks of the drawing, the model and the zones. Click for the Doctor">&#10003;</button>
+ <button id="t_cmd" onclick="palette()" title="All commands (Ctrl+K)"><svg class="i" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4"/></svg><span class="lb2">Search commands</span><kbd>Ctrl K</kbd></button>
+ <select id="t_lay" title="Layout of the panels"></select>
+ <button class="ib" id="t_theme" onclick="themeMenu(this)" title="Theme: Dark CAD, Light Paper, Blueprint"><svg class="i" viewBox="0 0 24 24"><path d="M21 12.800A9 9 0 1 1 11.200 3a7 7 0 0 0 9.800 9.800z"/></svg></button><button class="ib" onclick="shortcutsHelp()" title="Keyboard shortcuts and aliases (?)"><b>?</b></button>
+ <button id="tostudy" style="display:none" onclick="toStudy()" title="Copy equipment, pipes, valves, solids, zones and leak sources into the study (Plant)">&#8680;<span class="lb">Send to study</span></button>
+ <button class="p" id="t_exp" onclick="expMenu(this)" title="Detect3D package: DXF 2D + 3D, Excel, CSV, picture"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 20h16"/></svg>Export <i class="xd" id="t_xd" title=""></i></button>
+ <button class="x ib" onclick="closeTool()" title="Save the session and stop the local tool"><svg class="i" viewBox="0 0 24 24"><path d="M12 2v10M18.400 6.600a9 9 0 1 1-12.800 0"/></svg></button>
+ <span style="display:none"><input type="checkbox" id="showtx" checked><input type="checkbox" id="showex" checked><button id="tg_tx"></button><button id="tg_ex"></button><button id="tg_tb"></button></span>
+</header>
+<nav id="rail"></nav>
+<aside id="left"><div class="ltabs"><button id="sb_layers" onclick="sideTab('layers')">Layers</button><button id="sb_model" onclick="sideTab('model')">Model</button><button id="sb_prop" onclick="sideTab('prop')">Proposals <b id="sc_prop"></b></button><button id="sb_checks" onclick="sideTab('checks')">Doctor <b id="sc_checks"></b></button><button class="ib" onclick="leftW(0);savePref()" title="Hide this panel">&#10094;</button></div>
+<div class="sp" id="sp_layers"></div><div class="sp" id="sp_model"><div class="lhd"><input type="text" id="lq" placeholder="Search name, class, layer, size…"><div class="row"><select id="tby" title="group the tree by"><option value="cat">by category</option><option value="deck">by deck / level</option><option value="zone">by parent zone</option></select><select id="lf" title="filter"><option value="">any state</option><option value="bad">with a problem</option><option value="ex">excluded</option><option value="open">see-through</option><option value="lock">locked</option><option value="hid">hidden</option></select></div><div id="chips"></div><div class="kv" id="counts"></div></div><div id="tree"></div></div>
+<div class="sp" id="sp_prop"></div><div class="sp" id="sp_checks"></div><div class="spx" id="sp_l"></div></aside>
+<section id="center">
+ <div id="ctxw"><div id="ctx">
+  <span class="t" id="ctxt">Pan</span>
+  <div class="grp" id="g_surf">
+   <label class="adv">Shape <select id="newshape" title="how the traced outline becomes 3D"><option value="prism">Extrusion</option><option value="vcyl">Vertical cylinder</option><option value="hcyl">Horizontal cylinder</option><option value="sphere">Sphere</option><option value="riser">Riser (vertical pipe)</option></select></label>
+   <label>Class <input id="newcls" list="clslist" onchange="clsDefaults()" placeholder="auto" title="auto = the tool decides from the drawing: what is drawn there, its layer, and the same shapes you already have. Any class can be chosen here, and changed afterwards." style="width:120px"></label><datalist id="clslist"></datalist>
+   <label>Z0 (m) <input type="number" step="0.05" id="newz0" value="0"></label>
+   <label>Height (m) <input type="number" step="0.05" id="newh" value="2.5"></label>
+   <span class="seg2" id="arcseg" style="display:none"><button data-arc="l" title="straight side (L)">Line</button><button data-arc="a" title="arc side (A)">Arc</button></span><label class="adv" id="lstack" title="drawn inside another surface -> sits on top of it (a pit -> hole in it)"><input type="checkbox" id="autorel" checked> stack</label>
+   <label class="adv" id="lwalkfollow" title="Walk edge: after a click on a line end / intersection, follow the line by itself up to the next branch"><input type="checkbox" id="walkfollow" checked> follow lines</label>
+  </div>
+  <div class="grp" id="g_pipe">
+   <label>Size <select id="newnps"></select></label>
+   <label>CL Z (m) <input type="number" step="0.01" id="newcl" value="1.0"></label>
+   <label title="A new pipe takes its level from the pipe, fitting or equipment it touches. CL Z is used when it touches nothing. A level typed just before drawing always wins."><input type="checkbox" id="autocl" checked> auto level</label>
+   <label id="lautofit" title="A click on a pipe (Smart pick, Trace pipe) also makes the valves, flanges and reducers drawn on it. Off = the pipe alone."><input type="checkbox" id="autofit" checked> with fittings</label>
+   <label class="adv">Elbows <select id="newbend"><option value="0">sharp</option><option value="1">R 1D</option><option value="1.5" selected>R 1.5D</option><option value="3">R 3D</option><option value="5">R 5D</option></select></label>
+   <label class="adv" id="lclz2" title="the pipe slopes evenly from CL Z to this level (empty = level pipe)">Z end <input type="text" id="newcl2" placeholder="level" style="width:62px"></label><label class="adv" id="lnewod" title="outside diameter, when it is not a standard size">OD <input type="text" id="newod" placeholder="by size" style="width:66px"></label><label class="adv" id="lnewins" title="insulation thickness in mm; it is added to the outside diameter">Insul. mm <input type="text" id="newins" placeholder="0" style="width:44px"></label>
+   <label class="adv" id="lgapleaks" title="A gap in the pipe where no fitting is recognised becomes a leak proposal"><input type="checkbox" id="gapleaks" checked> leaks at open gaps</label>
+   <label class="adv" id="lzdwg" title="Pipes drawn in 3D take their height, slope and risers from the drawing. A line drawn at Z = 0 uses CL Z. Untick to use CL Z for every pipe."><input type="checkbox" id="zdwg" checked> Z from drawing</label>
+  </div>
+  <div class="grp" id="g_opt"></div>
+  <div class="grp" id="g_pick"><label title="what a click / a drag can select">Selects <select id="pickf"><option value="all">everything</option><option value="dxf">raw DXF lines</option><option value="conf">confirmed items</option><option value="cand">pending (auto-detected)</option><option value="surf">surfaces only</option><option value="pipe">pipes only</option><option value="ref">guide lines only</option><option value="leak">leaks only</option><option value="zone">zones only</option><option value="lock">everything + locked</option></select></label><label title="how a drag / clicks select"><select id="picksh"><option value="box">box</option><option value="lasso">lasso</option><option value="poly">polygon (inside)</option><option value="polyx">polygon (touching)</option><option value="fence">fence line</option></select></label><label title="what counts as selected by a drag"><select id="selhow"><option value="">→ inside, ← touching</option><option value="in">inside only (window)</option><option value="cross">touching (crossing)</option></select></label><label title="a click takes everything that is connected to the line or pipe"><input type="checkbox" id="selrun"> connected run</label></div>
+  <div class="grp" id="g_sel">
+   <button onclick="setMode('move')">Move <kbd>M</kbd></button><button onclick="setMode('copy')">Copy</button><button onclick="setMode('rotate')">Rotate <kbd>O</kbd></button><button onclick="setMode('mirror')">Mirror</button><button onclick="arraySel()">Array</button><button onclick="setMode('offset')">Offset <kbd>Y</kbd></button><button onclick="delSel()">Delete</button><button onclick="itemMenu(mouse||[0,0],{clientX:this.getBoundingClientRect().left,clientY:this.getBoundingClientRect().bottom+4},[...sel][0])">More…</button>
+  </div>
+  <button id="ctxadv" onclick="advToggle()" title="more options of this tool">⋯ options</button><span class="grow"></span><span class="kv" id="ctxapply" title="Changing Shape / Class / Z0 / Height / Size / CL above changes the selected item(s) too"></span><span class="kv" id="ctxsel"></span><button id="ctxdone" onclick="setMode('select')">Done <kbd>Esc</kbd></button>
+ </div></div>
+ <main id="main">
+  <div class="vw" id="v2"><canvas id="cvu"></canvas><canvas id="cvi"></canvas><canvas id="cv"></canvas>
+   <div id="guidew"><div id="guide" class="ovl">Open a DXF to start.</div></div><div id="north">N<br>&#8593;</div>
+   <div id="status" class="ovl">X - · Y - m</div>
+   <div id="zbar" class="ovl"><span style="display:none"><input type="checkbox" id="snap" checked><input type="checkbox" id="ortho"></span><button class="ib" id="zsb" title="Z slice: work on one deck, hide what is above and below">Z</button>
+    <button class="ib" onclick="zoomBy(1.4)" title="Zoom in"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6M11 8v6"/></svg></button>
+    <button class="ib" onclick="zoomBy(1/1.4)" title="Zoom out"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6"/></svg></button>
+    <button class="ib" onclick="fit()" title="Fit (F)"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+   <div id="legend"></div>
+  </div>
+  <div class="spx" id="sp_v" style="display:none"></div>
+  <div class="vw" id="v3"><canvas id="gl"></canvas><canvas id="ov3"></canvas><canvas id="gz" width="110" height="110"></canvas><div id="tip3" class="ovl"></div><div id="v3t" class="ovl">3D obstructions · orbit · click to inspect</div>
+   <div id="elbar"></div>
+   <div id="v3bar" class="ovl"><button class="p3" onclick="camPreset('iso')" title="Isometric direction">Iso</button><button class="p3" onclick="camPreset('top')">Top</button><button onclick="camPreset('fit')" title="Fit (F)">Fit</button><button class="p3" id="b_orth" onclick="setOrtho(!PREF.orthoc)" title="Perspective / parallel projection"></button><label style="display:flex;gap:4px;align-items:center;margin:0 6px;font-size:12px;color:var(--ink)"><input type="checkbox" id="edges3" checked onchange="gl3dDraw()"> Edges</label></div></div>
+ <div id="occleg" class="ovl"></div><div id="selbar"></div><div id="abar"></div>
+ <div id="zsl"><b>Z slice</b><div id="zs_tr"><div id="zs_lv"></div><div id="zs_band"></div><div class="zt" id="zs_hi"><b>0</b></div><div class="zt" id="zs_lo"><b>0</b></div></div><div id="zs_t"></div><button id="zs_d" title="choose a deck">Deck ▾</button><button onclick="zsToggle(false)" title="show every level again">Off</button></div>
+ <div id="empty"></div><div id="dropv">Drop the DXF here to open it</div><button id="lopen" class="stub" style="display:none" onclick="leftW(250);savePref()">Layers · Model · Doctor</button><button id="sbopen" class="stub" style="display:none" onclick="sideW(310);resize();savePref()">Properties · Zones · Library</button>
+ <div id="hud"></div><div id="popup"></div><div id="cvp"></div>
+ </main>
+<div id="sp_y"></div>
+<section id="bottom" class="min">
+ <div class="tabs"><button id="tb_surf" class="on" onclick="tab('surf')">CAD Creation</button><button id="tb_box" onclick="tab('box')">Box Point 1/2</button><button id="tb_pipe" onclick="tab('pipe')">Piping &amp; Valves</button><button id="tb_leak" onclick="tab('leak')">Leak Sources</button><button id="tb_cand" onclick="tab('cand')">Proposals</button><button id="tb_log" onclick="tab('log')">Activity log</button>
+  <span class="grow"></span><input type="text" id="dq" placeholder="Search the table…"><button class="ib" id="dcol" title="Choose the columns"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14M15 5v14"/></svg> <span class="lb">Columns</span> ▾</button><button class="ib" id="dcopy" title="Copy the table for Excel (tab separated) or as CSV"><svg class="i" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg> <span class="lb">Copy</span> ▾</button><button class="ib" onclick="toggleTable()" title="Show / hide the table" id="tbtog">&#9650;</button></div>
+ <div class="bulk" id="bulk"></div>
+ <div class="tw"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
+</section>
+</section>
+<aside id="side"><div class="spx" id="sp_x"></div><div id="stabs"><button id="sb_items" class="on" onclick="sideTab('items')">Properties</button><button id="sb_box" onclick="sideTab('box')" title="Box Point 1 / 2 and CAD Creation numbers of the selection">Box Pt</button><button id="sb_leaks" onclick="sideTab('leaks')" title="Occlusion, zones, null zones, leak sources">F&amp;G</button><button id="sb_lib" onclick="sideTab('lib')" title="Presets and the whole library">Presets</button><button id="sb_steps" onclick="sideTab('steps')" title="Open, units, window, export: step by step">Setup</button></div>
+<div class="sp on" id="sp_items"><div id="props"></div><div id="noprops"></div></div><div class="sp" id="sp_box"></div><div class="sp" id="sp_leaks"></div><div class="sp" id="sp_lib"></div><div class="sp" id="sp_steps"><nav id="nav"></nav>
+ <div class="step open" id="st1"><div class="hd" onclick="openStep(1)"><span class="n">1</span>Open drawing<span class="st" id="st1s"></span></div><div class="bd">
+  <div class="ar">افتح ملف DXF أو DWG من الجهاز (المسار كامل) أو ارفعه، أو كمّل جلسة محفوظة.</div>
+  <label>DXF or DWG file on this PC (full path)</label>
+  <div class="row"><input type="text" id="path" placeholder="C:\Projects\Plant\Plot_plan.dxf"><button onclick="browseDxf()" title="Choose the drawing on this PC">Browse…</button><button class="p" onclick="openPath()">Open</button></div>
+  <label>or upload</label><input type="file" id="upl" accept=".dxf,.dwg" onchange="upload(this)">
   <div id="info" class="kv" style="margin-top:6px"></div>
-  <p class="hint">DWG: in AutoCAD use SAVEAS &rarr; AutoCAD 2018 DXF first.</p>
- </div></details>
+  <label>or continue a saved session (JSON path)</label><div class="row"><input type="text" id="sesspath"><button onclick="loadSession()">Load</button></div>
+  <p class="hint">A DWG is opened through the AutoCAD or the free ODA File Converter of this PC. The session is saved automatically.</p>
+ </div></div>
 
- <details id="d2"><summary><span class="n">2</span>Units, window &amp; origin</summary><div class="sec">
+ <div class="step" id="st2"><div class="hd" onclick="openStep(2)"><span class="n">2</span>Units, window &amp; origin<span class="st" id="st2s"></span></div><div class="bd">
+  <div class="ar">اتأكد من الوحدات، اسحب مستطيل حول منطقة الدراسة، وبعدين انقر نقطة الأصل (0,0) زي ركن السور.</div>
   <div class="row"><div><label>Drawing units</label><select id="units" onchange="setSettings({units:this.value})"></select></div>
   <div><label>Rotation (deg)</label><input type="number" id="rot" step="0.5" onchange="setSettings({rot_deg:+this.value})"></div></div>
   <div class="kv" id="unitsWhy"></div>
-  <label>Plot window (only this part is used)</label>
-  <div class="row"><button onclick="setMode('window')">Pick window</button><button onclick="clearWindow()">Use whole drawing</button></div>
-  <label>Origin = local (0,0), e.g. fence SW corner</label>
-  <div class="row"><button onclick="setMode('origin')">Pick origin</button></div>
-  <div class="kv" id="frame"></div>
-  <p class="hint">Local frame: metres, X = East, Y = North. Turn on Snap to pick exact corners.</p>
- </div></details>
+  <div class="row" style="margin-top:6px"><button data-m="window" onclick="setMode('window')">&#9633; Pick window</button><button onclick="clearWindow()">Whole drawing</button></div>
+  <div class="row" style="margin-top:4px"><button data-m="origin" onclick="setMode('origin')">&#8982; Pick origin</button></div>
+  <div class="kv" id="frame" style="margin-top:4px"></div>
+  <p class="hint">Local frame: metres, X = East, Y = North.</p>
+ </div></div>
 
- <details id="d3"><summary><span class="n">3</span>Layer roles</summary><div class="sec">
-  <p class="hint">Guessed from layer names - fix them. <b>annotation</b> = 2D only, <b>hide</b> = removed.</p>
-  <table class="layers"><thead><tr><th>Layer</th><th>#</th><th>Role</th></tr></thead><tbody id="layers"></tbody></table>
- </div></details>
+ <div class="step" id="st3"><div class="hd" onclick="openStep(3)"><span class="n">3</span>Layers<span class="st" id="st3s"></span></div><div class="bd">
+  <div class="ar">خلّي الـ layers اللي مش محتاجها <b>hide</b>. الـ <b>annotation</b> (نصوص، محاور، أبعاد) بتظهر في الـ 2D بس ومش بتدخل في التتبع.</div>
+  <button class="p" onclick="sideTab('layers')">Open the layer manager</button>
+ </div></div>
 
- <details id="d4"><summary><span class="n">4</span>Defaults &amp; recognise</summary><div class="sec">
-  <div class="row"><div><label>Pipe CL elevation (m)</label><input type="number" step="0.01" id="df_pipe_cl_z"></div>
-  <div><label>Equipment height</label><input type="number" step="0.1" id="df_equipment_h"></div></div>
-  <div class="row"><div><label>Building height</label><input type="number" step="0.1" id="df_building_h"></div>
-  <div><label>Structure height</label><input type="number" step="0.1" id="df_structure_h"></div></div>
-  <div class="row"><div><label>Vessel height</label><input type="number" step="0.1" id="df_vessel_h"></div>
-  <div><label>Min vessel radius</label><input type="number" step="0.05" id="df_min_vessel_r"></div></div>
-  <div class="row"><div><label>Min outline size (m)</label><input type="number" step="0.05" id="df_min_outline_m"></div>
-  <div><label>Suspect pipe OD (m)</label><input type="number" step="0.05" id="df_suspect_pipe_od"></div></div>
-  <p class="hint">Elevation texts (CL EL / B.O.P / T.O.P / EL) near a pipe and height texts (H= / TOS) inside an outline override the defaults.</p>
-  <div class="row" style="margin-top:6px"><button class="p" onclick="recognise()">Recognise</button></div>
-  <div id="recsum" class="kv" style="margin-top:6px"></div>
-  <p class="hint">Re-running replaces all items and leak proposals.</p>
- </div></details>
+ <div class="step" id="st4"><div class="hd" onclick="openStep(4)"><span class="n">4</span>Surfaces (trace) &#9733;<span class="st" id="st4s"></span></div><div class="bd">
+  <div class="ar">ارسم كل سطح: انقر جوّه المساحة، أو اتتبّع الحافة، أو اختار خط مقفول. كل سطح له بداية <b>Z0</b> وارتفاع. لو رسمته جوّه سطح تاني هيتحط فوقه تلقائياً.</div>
+  <div class="big">
+   <button data-m="pick" onclick="setMode('pick')"><b>Pick inside</b><small>click in an area <kbd>P</kbd></small></button>
+   <button data-m="walk" onclick="setMode('walk')"><b>Walk edge</b><small>click the corners <kbd>W</kbd></small></button>
+   <button data-m="entity" onclick="setMode('entity')"><b>Closed entity</b><small>polyline / circle <kbd>E</kbd></small></button>
+   <button data-m="box" onclick="setMode('box')"><b>Rectangle</b><small>drag or type <kbd>R</kbd></small></button>
+   <button data-m="poly" onclick="setMode('poly')"><b>Polygon</b><small>corners or freehand <kbd>G</kbd></small></button>
+   <button data-m="circle" onclick="setMode('circle')"><b>Circle / vessel</b><small>cylinder, sphere <kbd>C</kbd></small></button>
+   <button data-m="wall" onclick="setMode('wall')"><b>Wall</b><small>with thickness <kbd>B</kbd></small></button>
+   <button data-m="split" onclick="setMode('split')"><b>Split</b><small>cut a surface in two <kbd>S</kbd></small></button>
+   <button data-m="level" onclick="setMode('level')"><b>Level from text</b><small>EL / TOS / H= <kbd>N</kbd></small></button>
+  </div>
+  <p class="hint">Shape, class, Z0 and height of new items: in the strip above the plan. The shape is fitted to the traced outline: a cylinder / sphere takes the outline's width as its diameter; a horizontal cylinder lies along the long side. Change it later in the table (shape column).</p>
+  <details style="margin-top:6px"><summary class="kv">Trace tolerances</summary>
+   <div class="row"><div><label>Snap (mm)</label><input type="number" id="tsnap" step="1" min="0.1"></div><div><label>Close gaps up to (mm)</label><input type="number" id="tgap" step="5" min="0"></div><button onclick="saveTol()" style="margin-top:18px">Apply</button></div>
+   <label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="tpipe" checked onchange="saveTol()"> pipes do not cut areas (Pick inside)</label>
+   <div class="kv" id="gstats"></div>
+  </details>
+  <details style="margin-top:6px"><summary class="kv">Suggest (optional automatic proposals)</summary>
+   <p class="hint">Runs the automatic recogniser. Its results appear as <b>candidates</b> (purple, not exported) in the Proposals panel - accept the good ones. Your traced surfaces are kept.</p>
+   <div class="row"><div><label>Default pipe CL (m)</label><input type="number" step="0.05" id="df_pipe_cl_z"></div><div><label>Min vessel r (m)</label><input type="number" step="0.05" id="df_min_vessel_r"></div></div>
+   <div class="row" style="margin-top:6px"><button onclick="suggestRun()">Suggest</button></div><div id="recsum" class="kv"></div>
+  </details>
+ </div></div>
 
- <details id="d5"><summary><span class="n">5</span>Review &amp; edit</summary><div class="sec">
-  <p class="hint">Use the toolbar on the drawing: <b>Select</b> (click / drag a box), <b>Box</b> / <b>Polygon</b> to add equipment or buildings that were not found, <b>Pipe</b> for single-line pipes, <b>Leak</b> to add a leak source (snaps to the nearest pipe). Edit values in the tables below. Excluded items are not exported.</p>
-  <p class="hint">The class of new Box / Polygon items and the size of new pipes are chosen in the toolbar.</p>
- </div></details>
+ <div class="step" id="st5"><div class="hd" onclick="openStep(5)"><span class="n">5</span>Piping, valves &amp; leaks<span class="st" id="st5s"></span></div><div class="bd">
+  <div class="ar"><b>Trace pipe</b>: انقر مرة واحدة على أي خط في الماسورة وهي هتتتبع لوحدها كل المسار بالأكواع والمحابس لحد آخرها. <b>Route</b>: ارسم أي مسار بنفسك (أفقي ورأسي). المقاس والقطر بيتقروا من الرسمة.</div>
+  <div class="big">
+   <button data-m="tpipe" onclick="setMode('tpipe')"><b>Trace pipe</b><small>one click, follows elbows <kbd>T</kbd></small></button>
+   <button data-m="route" onclick="setMode('route')"><b>Route</b><small>any path, risers <kbd>Q</kbd></small></button>
+   <button data-m="cline" onclick="setMode('cline')"><b>Centre line</b><small>single-line pipe <kbd>K</kbd></small></button>
+   <button data-m="pipe2e" onclick="setMode('pipe2e')"><b>Pipe by edges</b><small>click both edge lines</small></button>
+   <button data-m="valve" onclick="setMode('valve')"><b>Valve</b><small>click on a pipe</small></button>
+   <button data-m="leak" onclick="setMode('leak')"><b>Leak source</b><small>click on a pipe</small></button>
+  </div>
+  <p class="hint">Size, CL elevation and elbow radius of new pipes: in the strip above the plan.</p>
+  <p class="hint">Vertical legs: in Route press <kbd>Z</kbd>, type the level, <kbd>Enter</kbd>. Risers drawn as circles: Shape = "Vertical pipe / riser" + Closed entity. Several pipes / a rack = select them and <b>Group</b> (<kbd>Ctrl+G</kbd>).</p>
+  <p class="hint">Z from a drawing text: select pipes, then <b>Level from text</b> and click the text (CL EL / B.O.P / T.O.P).</p>
+ </div></div>
 
- <details id="d6"><summary><span class="n">6</span>Export</summary><div class="sec">
-  <label>Output folder</label><input type="text" id="outdir">
-  <div class="row" style="margin-top:6px"><button class="p" onclick="doExport()">Export 2D + 3D</button></div>
-  <div id="exp" style="margin-top:8px"></div>
-  <p class="hint">Files: 2D local DXF, 3D obstructions DXF (3DFACE), Detect3D items xlsx (CAD Creation boxes + leak sources), items CSV, overlay check PNG, session JSON. Open the DXFs in AutoCAD and SAVEAS DWG if Detect3D needs DWG.</p>
- </div></details>
+ <div class="step" id="st6"><div class="hd" onclick="openStep(6)"><span class="n">6</span>Check in 3D<span class="st" id="st6s"></span></div><div class="bd">
+  <div class="ar">شوف الموديل 3D: لف بالزرار الشمال، حرّك بالزرار اليمين، وزوم بالعجلة. النقر على مجسم بيحدد صفه في الجدول.</div>
+  <div class="row"><button class="b" onclick="setView('split')">2D + 3D side by side</button><button onclick="setView('3d')">3D only</button></div>
+  <div class="kv" id="warns" style="margin-top:6px"></div>
+ </div></div>
 
- <details id="d7"><summary><span class="n">&#8635;</span>Session</summary><div class="sec">
-  <p class="hint">Saved automatically next to the outputs. Opening the same DXF again restores the work.</p>
-  <label>Load a session JSON</label><div class="row"><input type="text" id="sesspath"><button onclick="loadSession()">Load</button></div>
- </div></details>
-</aside>
-
-<main id="main"><canvas id="cv"></canvas>
- <div id="tools">
-  <button data-m="pan" onclick="setMode('pan')" title="Drag to pan, wheel to zoom">Pan</button>
-  <button data-m="select" onclick="setMode('select')" title="Click / drag box; Shift adds">Select</button>
-  <button data-m="box" onclick="setMode('box')" title="Drag a rectangle">Box</button>
-  <button data-m="poly" onclick="setMode('poly')" title="Click points, double-click to finish">Polygon</button>
-  <select id="newcls" title="class of new Box / Polygon items" style="width:auto;font-size:12px"><option>equipment</option><option>building</option><option>structure</option><option>vessel</option></select>
-  <button data-m="pipe" onclick="setMode('pipe')" title="Click start and end">Pipe</button>
-  <select id="newnps" title="size of new pipes" style="width:auto;font-size:12px"></select>
-  <button data-m="leak" onclick="setMode('leak')" title="Click on a pipe">Leak</button>
-  <button data-m="measure" onclick="setMode('measure')">Measure</button>
-  <button onclick="fit()">Fit</button>
-  <label style="display:flex;align-items:center;gap:3px;margin:0 4px;color:#1f2933"><input type="checkbox" id="snap" checked>Snap</label>
-  <label style="display:flex;align-items:center;gap:3px;margin:0 4px;color:#1f2933"><input type="checkbox" id="showex" checked onchange="draw()">Excluded</label>
- </div>
- <div id="legend"></div>
- <div id="status">-</div>
-</main>
-
-<section id="bottom">
- <div class="tabs"><button id="tItems" class="on" onclick="tab('items')">Items</button><button id="tLeaks" onclick="tab('leaks')">Leak sources</button>
-  <span class="grow"></span><span class="kv" id="counts" style="padding:0 8px 4px"></span></div>
- <div class="bulk" id="bulkItems">
-  Show <select id="fcls" onchange="renderTable()"><option value="">all</option><option>pipe</option><option>valve</option><option>equipment</option><option>building</option><option>structure</option><option>vessel</option></select>
-  <label style="margin:0"><input type="checkbox" id="fex" checked onchange="renderTable()"> excluded</label>
-  &nbsp;|&nbsp; Selected (<span id="nsel">0</span>):
-  <button onclick="bulk('include',true)">Include</button><button onclick="bulk('include',false)">Exclude</button>
-  class <select id="bcls"><option>equipment</option><option>building</option><option>structure</option><option>vessel</option><option>pipe</option><option>valve</option></select><button onclick="bulkCls()">Set</button>
-  Z/CL <input type="number" step="0.01" id="bz" style="width:70px"><button onclick="bulkZ()">Set</button>
-  Height <input type="number" step="0.1" id="bh" style="width:70px"><button onclick="bulkH()">Set</button>
-  <button onclick="delSel()">Delete</button><button onclick="clearSel()">Clear selection</button>
- </div>
- <div class="bulk" id="bulkLeaks" style="display:none">
-  <button onclick="leakAll(true)">Confirm all</button><button onclick="leakAll(false)">Un-confirm all</button>
-  <button onclick="leakDelUnconfirmed()">Delete un-confirmed</button><span class="hint">Only confirmed leak sources go to the 2D DXF and the xlsx as leak sources.</span>
- </div>
- <div class="tw"><table><thead id="th"></thead><tbody id="tb"></tbody></table></div>
-</section>
+ <div class="step" id="st7"><div class="hd" onclick="openStep(7)"><span class="n">7</span>Export<span class="st" id="st7s"></span></div><div class="bd">
+  <label>Output folder</label><div class="row" style="flex-wrap:nowrap"><input type="text" id="outdir" style="flex:1;min-width:0"><button onclick="browseOut()">Browse…</button></div>
+  <div class="row" style="margin-top:6px"><button class="p" onclick="doExport()">Export 2D + 3D…</button><button onclick="doExport(true)">Export to this folder</button></div>
+  <div id="expopt" style="margin-top:8px"></div><div id="exp" style="margin-top:8px"></div>
+  <p class="hint">2D local DXF, 3D obstructions DXF (3DFACE), Detect3D items xlsx (CAD Creation boxes, a "use 3D DXF import" list, leak sources), CSV, overlay PNG, session JSON. Candidates and excluded items are not exported.</p>
+ </div></div>
+</div></aside>
+<footer id="sbar"></footer>
 </div>
+<div id="ntf"></div><div id="pop"></div><div id="cmenu"></div><div id="dlg" class="mdl"></div><div id="pal" class="mdl"></div>
+<div id="prog"><div><span id="progt"></span><div class="bar"><div id="progb"></div></div><button id="progx" style="display:none;margin-top:12px" onclick="progStop()">Cancel</button></div></div>
+<div id="errb"><span id="errt"></span><button onclick="reportState()">Copy details</button><button onclick="location.reload()">Reload</button><button onclick="this.parentElement.style.display='none'">Close</button></div>
 <div id="toast"></div>
-
+<div id="closed"><div>The tool is closed and your work is saved.<br><span style="font-size:13px;color:#c7ced6">You can close this browser tab.</span></div></div>
 <script>
-const $=id=>document.getElementById(id);
-const CLS_COL={pipe:'#1971c2',valve:'#d7263d',equipment:'#f08c00',building:'#495057',structure:'#868e96',vessel:'#2f9e44'};
-const ROLE_COL={auto:'#7d8a96',piping:'#4dabf7',equipment:'#ffa94d',building:'#343a40',structure:'#adb5bd',annotation:'#ced4da',hide:'#ffffff'};
-const NPS={'1/2"':0.0213,'1"':0.0334,'1-1/2"':0.0483,'2"':0.0603,'3"':0.0889,'4"':0.1143,'6"':0.1683,'8"':0.2191,'10"':0.2731,'12"':0.3239,'14"':0.3556,'16"':0.4064,'18"':0.4572,'20"':0.508,'24"':0.6096,'30"':0.762,'36"':0.9144};
-let S=null, G=null, V={cx:0,cy:0,k:1}, mode='pan', sel=new Set(), drag=null, draft=[], mouse=null, curTab='items', geoBB=null, saveT=null;
-const cv=$('cv'), ctx=cv.getContext('2d');
-
-function toast(t,err){const e=$('toast');e.textContent=t;e.className=err?'err':'';e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',err?9000:3500)}
-async function api(path,body,raw){
-  const o=body===undefined?{}:{method:'POST',body:raw?body:JSON.stringify(body)};
-  const r=await fetch(path,o); const j=await r.json();
-  if(!r.ok||j.error){toast((j.error||'error')+(j.trace?'\n'+j.trace.split('\n').slice(-3).join('\n'):''),true);throw j}
-  return j}
-function setState(j){S=j; refreshSide(); renderTable(); draw()}
-async function loadGeo(fitView){ if(!S||!S.open) return; G=await api('/api/geometry'); computeBB(); if(fitView) fit(); draw()}
-function computeBB(){let x0=1e18,y0=1e18,x1=-1e18,y1=-1e18;for(const [l,f] of G.polys){for(let i=0;i<f.length;i+=2){const x=f[i],y=f[i+1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}geoBB=[x0,y0,x1,y1]}
-
-// ---------------------------------------------------------------- side panel
-async function init(){ const j=await api('/api/state'); setState(j); if(j.open){await loadGeo(true)}
-  $('newnps').innerHTML=Object.keys(NPS).map(k=>`<option ${k=='2"'?'selected':''}>${k}</option>`).join('') }
-async function openPath(){ const j=await api('/api/open',{path:$('path').value}); setState(j); await loadGeo(true); $('d2').open=true; toast('Opened '+j.name)}
-async function upload(inp){ const f=inp.files[0]; if(!f) return; const buf=await f.arrayBuffer(); toast('Uploading '+f.name+' ...');
-  const j=await api('/api/upload?name='+encodeURIComponent(f.name),buf,true); setState(j); await loadGeo(true); $('d2').open=true; toast('Opened '+j.name)}
-async function setSettings(d){ const j=await api('/api/settings',d); setState(j); if('units' in d||'rot_deg' in d||'roles' in d) await loadGeo(true)}
-async function clearWindow(){ setState(await api('/api/window',{clear:true})); draw()}
-async function loadSession(){ setState(await api('/api/session/load',{path:$('sesspath').value})); await loadGeo(true)}
-function refreshSide(){
-  if(!S||!S.open){ $('info').innerHTML='Work folder: <b>'+(S?S.workdir:'')+'</b>'; return}
-  $('hdrfile').textContent=S.source;
-  const i=S.info; $('info').innerHTML=`<b>${S.name}</b><br>DXF ${i.dxfversion} &middot; $INSUNITS: ${i.insunits} &middot; ${i.n_entities} entities &middot; ${Object.keys(i.layers).length} layers`;
-  $('units').innerHTML=S.units_all.map(u=>`<option ${u==S.settings.units?'selected':''}>${u}</option>`).join('');
-  $('rot').value=S.settings.rot_deg||0; $('unitsWhy').textContent=i.units_reason;
-  const w=S.settings.window; $('frame').innerHTML=`Origin (drawing units): <b>${(+S.settings.origin_x).toFixed(1)}, ${(+S.settings.origin_y).toFixed(1)}</b><br>Window: <b>${w&&w.length?w.map(v=>(+v).toFixed(0)).join(', '):'whole drawing'}</b>`;
-  const lay=Object.keys(S.roles).sort(); $('layers').innerHTML=lay.map(l=>`<tr><td title="${l}"><span class="dot" style="background:${ROLE_COL[S.roles[l]]}"></span>${l}</td><td>${S.info.layers[l]||''}</td><td><select onchange="setRole('${l.replace(/'/g,"\\'")}',this.value)">${S.roles_all.map(r=>`<option ${r==S.roles[l]?'selected':''}>${r}</option>`).join('')}</select></td></tr>`).join('');
-  for(const k in S.defaults){ const e=$('df_'+k); if(e) e.value=S.defaults[k]}
-  $('outdir').value=S.out_dir||'';
-  const n=c=>S.items.filter(x=>x.cls==c&&x.include).length;
-  $('counts').textContent=`pipes ${n('pipe')} · valves ${n('valve')} · equipment ${n('equipment')} · buildings ${n('building')} · structures ${n('structure')} · vessels ${n('vessel')} · excluded ${S.items.filter(x=>!x.include).length} · leaks ${S.leaks.filter(l=>l.confirmed).length}/${S.leaks.length} confirmed`;
-  $('legend').innerHTML=Object.entries(CLS_COL).map(([k,c])=>`<div><span style="background:${c}"></span>${k}</div>`).join('')+'<div><span style="background:#c92a2a"></span>leak (confirmed)</div><div><span style="border:1px solid #f08c00"></span>leak proposal</div>';
-  if(S.last_export) showExport(S.last_export);
-}
-async function setRole(l,r){ const roles={};roles[l]=r; await setSettings({roles}) }
-function readDefaults(){const d={};for(const k in S.defaults){const e=$('df_'+k);if(e&&e.value!=='')d[k]=+e.value}return d}
-async function recognise(){ if(!S||!S.open) return toast('Open a DXF first',true);
-  await api('/api/settings',{defaults:readDefaults()}); toast('Recognising ...');
-  const j=await api('/api/recognise',{}); setState(j); const r=j.recognition;
-  $('recsum').innerHTML=Object.entries(r).map(([k,v])=>`${k}: <b>${v}</b>`).join(' · '); $('d5').open=true; toast('Recognition done - review the items')}
-async function doExport(){ toast('Exporting ...'); const j=await api('/api/export',{out_dir:$('outdir').value}); setState(j); toast(j.export.ok?'Export OK - all DXF checks passed':'Export finished with DXF check problems',!j.export.ok)}
-function showExport(r){ const f=r.files, c=r.checks; const link=(k,t)=>f[k]?`<div><a href="/api/file?path=${encodeURIComponent(f[k])}" target="_blank">${t}</a></div>`:'';
-  const chk=k=>c[k]?(c[k].ok?'<span class="badge ok">DXF check OK</span>':`<span class="badge bad">check: ${JSON.stringify(c[k])}</span>`):'';
-  $('exp').innerHTML=link('2d_dxf','2D local DXF')+chk('2d')+link('3d_dxf','3D obstructions DXF')+chk('3d')+` <span class="kv">${c['3d']?c['3d'].items+' items, '+c['3d'].faces+' faces':''}</span>`+link('xlsx','Detect3D items (xlsx)')+link('csv','Items CSV')+link('png','Overlay check (PNG)')+link('session','Session JSON')+`<div class="kv">Folder: ${S.out_dir}</div>`}
-
-// ---------------------------------------------------------------- canvas
-function resize(){const r=$('main').getBoundingClientRect(); cv.width=r.width*devicePixelRatio; cv.height=r.height*devicePixelRatio; draw()}
-window.addEventListener('resize',resize);
-const W=()=>cv.width, H=()=>cv.height;
-const sx=x=>(x-V.cx)*V.k+W()/2, sy=y=>H()/2-(y-V.cy)*V.k;
-const wx=px=>(px-W()/2)/V.k+V.cx, wy=py=>(H()/2-py)/V.k+V.cy;
-function fit(){ if(!geoBB) return; let [x0,y0,x1,y1]=geoBB; if(G&&G.window){const xs=G.window.map(p=>p[0]),ys=G.window.map(p=>p[1]);x0=Math.min(...xs);x1=Math.max(...xs);y0=Math.min(...ys);y1=Math.max(...ys)}
-  V.cx=(x0+x1)/2;V.cy=(y0+y1)/2;V.k=Math.min(W()/((x1-x0)||1),H()/((y1-y0)||1))*0.92;draw()}
-function draw(){ ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle='#fff'; ctx.fillRect(0,0,W(),H()); if(!G||!S) return;
-  const roleOf=li=>S.roles[G.layers[li]]||'auto'; const byRole={};
-  for(const [li,f] of G.polys){const r=roleOf(li);(byRole[r]=byRole[r]||[]).push(f)}
-  ctx.lineWidth=1*devicePixelRatio;
-  for(const r in byRole){ if(r==='hide')continue; ctx.strokeStyle=ROLE_COL[r]; ctx.beginPath();
-    for(const f of byRole[r]){ctx.moveTo(sx(f[0]),sy(f[1]));for(let i=2;i<f.length;i+=2)ctx.lineTo(sx(f[i]),sy(f[i+1]))} ctx.stroke()}
-  if(G.window){ctx.setLineDash([8,5]);ctx.strokeStyle='#2b8a3e';ctx.lineWidth=1.5*devicePixelRatio;poly(G.window,true);ctx.stroke();ctx.setLineDash([])}
-  const showEx=$('showex').checked;
-  for(const it of S.items){ if(!it.include&&!showEx) continue; const c=CLS_COL[it.cls]||'#000';
-    poly(it.fp,true); if(it.include){ctx.fillStyle=c+'66';ctx.fill();ctx.strokeStyle=c;ctx.lineWidth=1*devicePixelRatio;ctx.stroke()}
-    else{ctx.setLineDash([4,4]);ctx.strokeStyle='#adb5bd';ctx.stroke();ctx.setLineDash([])}
-    if(sel.has(it.id)){ctx.strokeStyle='#000';ctx.lineWidth=2.5*devicePixelRatio;ctx.stroke()} }
-  ctx.font=(11*devicePixelRatio)+'px Segoe UI';
-  for(const l of S.leaks){const x=sx(l.x),y=sy(l.y),c=l.confirmed?'#c92a2a':'#f08c00';ctx.beginPath();ctx.arc(x,y,5*devicePixelRatio,0,7);
-    ctx.strokeStyle=c;ctx.lineWidth=1.8*devicePixelRatio;ctx.stroke();if(l.confirmed){ctx.fillStyle=c;ctx.fill()}ctx.fillStyle=c;ctx.fillText(l.tag,x+7*devicePixelRatio,y-6*devicePixelRatio)}
-  // origin
-  ctx.strokeStyle='#c92a2a';ctx.lineWidth=1.5*devicePixelRatio;const ox=sx(0),oy=sy(0),d=12*devicePixelRatio;ctx.beginPath();ctx.moveTo(ox-d,oy);ctx.lineTo(ox+d,oy);ctx.moveTo(ox,oy-d);ctx.lineTo(ox,oy+d);ctx.stroke();ctx.fillStyle='#c92a2a';ctx.fillText('0,0',ox+4,oy+14*devicePixelRatio);
-  // drafts
-  ctx.strokeStyle='#e8590c';ctx.lineWidth=1.5*devicePixelRatio;ctx.setLineDash([6,4]);
-  if(drag&&drag.rect&&mouse){const a=drag.w,b=mouse;poly([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]],true);ctx.stroke()}
-  if(draft.length&&mouse){poly([...draft,mouse],mode==='poly');ctx.stroke(); if(mode==='measure'||mode==='pipe'){const a=draft[0];ctx.fillStyle='#e8590c';ctx.fillText(Math.hypot(mouse[0]-a[0],mouse[1]-a[1]).toFixed(3)+' m',sx(mouse[0])+8,sy(mouse[1])-8)}}
-  ctx.setLineDash([]);
-  if(mouse&&snapPt){ctx.strokeStyle='#e8590c';ctx.strokeRect(sx(snapPt[0])-5,sy(snapPt[1])-5,10,10)}
-}
-function poly(pts,close){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(sx(p[0]),sy(p[1])):ctx.moveTo(sx(p[0]),sy(p[1])));if(close)ctx.closePath()}
-let snapPt=null;
-function snap(w){ snapPt=null; if(!$('snap').checked||!G) return w; const tol=8*devicePixelRatio/V.k; let best=tol,bp=null;
-  for(const [li,f] of G.polys){ if((S.roles[G.layers[li]]||'auto')==='hide') continue; for(let i=0;i<f.length;i+=2){const d=Math.abs(f[i]-w[0])+Math.abs(f[i+1]-w[1]); if(d<best){best=d;bp=[f[i],f[i+1]]}}}
-  if(bp){snapPt=bp;return bp} return w}
-function evW(e){const r=cv.getBoundingClientRect();return [wx((e.clientX-r.left)*devicePixelRatio),wy((e.clientY-r.top)*devicePixelRatio)]}
-cv.addEventListener('wheel',e=>{e.preventDefault();const w=evW(e),f=e.deltaY<0?1.2:1/1.2;V.k*=f;const w2=evW(e);V.cx+=w[0]-w2[0];V.cy+=w[1]-w2[1];draw()},{passive:false});
-cv.addEventListener('mousedown',e=>{const w=evW(e); if(e.button===1||mode==='pan'){drag={pan:true,x:e.clientX,y:e.clientY,cx:V.cx,cy:V.cy};cv.style.cursor='grabbing';return}
-  if(mode==='window'||mode==='box'||mode==='select') drag={rect:true,w:(mode==='select'?w:snap(w)),shift:e.shiftKey}});
-cv.addEventListener('mousemove',e=>{let w=evW(e); if(drag&&drag.pan){V.cx=drag.cx-(e.clientX-drag.x)*devicePixelRatio/V.k;V.cy=drag.cy+(e.clientY-drag.y)*devicePixelRatio/V.k;draw();return}
-  if(['origin','box','poly','pipe','leak','measure','window'].includes(mode)) w=snap(w); else snapPt=null; mouse=w;
-  $('status').textContent=`X ${w[0].toFixed(3)}  Y ${w[1].toFixed(3)} m   |   mode: ${mode}`+(mode==='poly'?' (double-click to finish)':''); draw()});
-cv.addEventListener('mouseup',async e=>{ if(!drag) return; const d=drag; drag=null; cv.style.cursor=mode==='pan'?'grab':'crosshair'; if(d.pan) return;
-  const a=d.w,b=mouse||a; const small=Math.abs(a[0]-b[0])*V.k<4&&Math.abs(a[1]-b[1])*V.k<4;
-  if(mode==='window'&&!small){setState(await api('/api/window',{x0:a[0],y0:a[1],x1:b[0],y1:b[1]}));await loadGeo(false);setMode('pan');toast('Window set')}
-  else if(mode==='box'&&!small){addPrism([[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]]])}
-  else if(mode==='select'){ if(!d.shift) sel.clear(); if(small) pickAt(b); else rectSel(a,b); renderTable(); draw()} });
-cv.addEventListener('click',async e=>{ const w=mouse||evW(e);
-  if(mode==='origin'){ if(!confirm('Set local (0,0) here? Existing items move with the drawing.'))return; setState(await api('/api/origin',{x:w[0],y:w[1]}));await loadGeo(true);setMode('pan');toast('Origin set')}
-  else if(mode==='leak') addLeak(w);
-  else if(mode==='poly') {draft.push(w);draw()}
-  else if(mode==='pipe'||mode==='measure'){ if(!draft.length){draft=[w]} else { const a=draft[0]; draft=[]; if(mode==='pipe') addPipe(a,w); else toast('Distance '+Math.hypot(w[0]-a[0],w[1]-a[1]).toFixed(3)+' m  (dx '+(w[0]-a[0]).toFixed(3)+', dy '+(w[1]-a[1]).toFixed(3)+')')} draw()} });
-cv.addEventListener('dblclick',e=>{ if(mode==='poly'&&draft.length>=3){ const pts=draft.slice(0, draft.length-1); draft=[]; if(pts.length>=3) addPrism(pts)} });
-document.addEventListener('keydown',e=>{ if(e.target.tagName==='INPUT') return; if(e.key==='Escape'){draft=[];setMode('pan')} if(e.key==='Delete') delSel()});
-function setMode(m){mode=m;draft=[];document.querySelectorAll('#tools button[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));cv.style.cursor=m==='pan'?'grab':'crosshair';
-  const tips={window:'Drag a rectangle around the plot',origin:'Click the origin point (snap on a corner)',box:'Drag a rectangle',poly:'Click points, double-click to finish',pipe:'Click start then end',leak:'Click on / near a pipe',select:'Click an item or drag a box (Shift = add)',measure:'Click two points'};
-  if(tips[m]) toast(tips[m]); draw()}
-function pip(x,y,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const [xi,yi]=p[i],[xj,yj]=p[j];if((yi>y)!=(yj>y)&&x<(xj-xi)*(y-yi)/((yj-yi)||1e-12)+xi)c=!c}return c}
-function pickAt(w){ const showEx=$('showex').checked; let hit=null,area=1e18;
-  for(const it of S.items){ if(!it.include&&!showEx) continue; if(pip(w[0],w[1],it.fp)){const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]);const a=(Math.max(...xs)-Math.min(...xs))*(Math.max(...ys)-Math.min(...ys));if(a<area){area=a;hit=it}}}
-  if(hit){ if(sel.has(hit.id)) sel.delete(hit.id); else sel.add(hit.id); const row=document.querySelector(`tr[data-id="${hit.id}"]`); if(row) row.scrollIntoView({block:'nearest'})}}
-function rectSel(a,b){const x0=Math.min(a[0],b[0]),x1=Math.max(a[0],b[0]),y0=Math.min(a[1],b[1]),y1=Math.max(a[1],b[1]);const showEx=$('showex').checked;
-  for(const it of S.items){ if(!it.include&&!showEx) continue; if(it.fp.every(p=>p[0]>=x0&&p[0]<=x1&&p[1]>=y0&&p[1]<=y1)) sel.add(it.id)}}
-
-// ---------------------------------------------------------------- edits
-function nextId(pre){let n=1;const ids=new Set(S.items.map(i=>i.id));while(ids.has(pre+String(n).padStart(3,'0')))n++;return pre+String(n).padStart(3,'0')}
-function fpOf(it){ if(it.kind==='pipe'){const L=Math.hypot(it.x2-it.x1,it.y2-it.y1)||1e-9,nx=-(it.y2-it.y1)/L*it.od/2,ny=(it.x2-it.x1)/L*it.od/2;return[[it.x1+nx,it.y1+ny],[it.x2+nx,it.y2+ny],[it.x2-nx,it.y2-ny],[it.x1-nx,it.y1-ny]]}
-  if(it.kind==='valve') return [[it.x-it.lx/2,it.y-it.ly/2],[it.x+it.lx/2,it.y-it.ly/2],[it.x+it.lx/2,it.y+it.ly/2],[it.x-it.lx/2,it.y+it.ly/2]];
-  if(it.kind==='vcyl'){const o=[];for(let t=0;t<24;t++)o.push([it.x+it.r*Math.cos(t/24*2*Math.PI),it.y+it.r*Math.sin(t/24*2*Math.PI)]);return o}
-  return it.pts}
-function blank(kind,cls){return {id:'',kind,cls,name:'',layer:'(drawn)',include:true,note:'drawn by user',x1:0,y1:0,x2:0,y2:0,z:0,od:0,nps:'',x:0,y:0,lx:0,ly:0,lz:0,r:0,z0:0,z1:0,pts:[]}}
-function defH(cls){return +S.defaults[{equipment:'equipment_h',building:'building_h',structure:'structure_h',vessel:'vessel_h'}[cls]]||2.5}
-function addPrism(pts){ const cls=$('newcls').value; let it;
-  if(cls==='vessel'){const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);it=blank('vcyl','vessel');it.x=(Math.min(...xs)+Math.max(...xs))/2;it.y=(Math.min(...ys)+Math.max(...ys))/2;it.r=Math.min(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))/2;it.z1=defH('vessel');it.id=nextId('VS')}
-  else{it=blank('prism',cls);it.pts=pts.map(p=>[+p[0].toFixed(4),+p[1].toFixed(4)]);it.z1=defH(cls);it.id=nextId({equipment:'EQ',building:'BLD',structure:'ST'}[cls])}
-  it.name=it.id; it.fp=fpOf(it); S.items.push(it); sel=new Set([it.id]); changed(); toast(`${it.id} added (${cls}) - set its height in the table`)}
-function addPipe(a,b){const it=blank('pipe','pipe');const n=$('newnps').value;it.x1=a[0];it.y1=a[1];it.x2=b[0];it.y2=b[1];it.od=NPS[n];it.nps=n;it.z=+S.defaults.pipe_cl_z;it.id=nextId('P');it.name=it.id+' '+n;it.fp=fpOf(it);S.items.push(it);sel=new Set([it.id]);changed();toast(it.id+' added')}
-function segD(x,y,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],L2=dx*dx+dy*dy||1e-12;let t=((x-a[0])*dx+(y-a[1])*dy)/L2;t=Math.max(0,Math.min(1,t));return [Math.hypot(x-(a[0]+t*dx),y-(a[1]+t*dy)),[a[0]+t*dx,a[1]+t*dy]]}
-function addLeak(w){ let best=null; for(const it of S.items){ if(it.kind!=='pipe'||!it.include) continue; const [d,p]=segD(w[0],w[1],[it.x1,it.y1],[it.x2,it.y2]); if(d<1.0&&(!best||d<best[0])) best=[d,p,it]}
-  let x=w[0],y=w[1],z=+S.defaults.pipe_cl_z; if(best){ if(best[0]>best[2].od/2){} z=best[2].z}
-  let n=1; const tags=new Set(S.leaks.map(l=>l.tag)); while(tags.has('LS-'+String(n).padStart(2,'0'))) n++;
-  S.leaks.push({tag:'LS-'+String(n).padStart(2,'0'),x:+x.toFixed(3),y:+y.toFixed(3),z:+z.toFixed(3),kind:'user',confirmed:true,note:best?'on '+best[2].name:'free point'}); changedLeaks(); tab('leaks')}
-function changed(){ for(const it of S.items) it.fp=fpOf(it); renderTable(); draw(); clearTimeout(saveT); saveT=setTimeout(async()=>{const j=await api('/api/items',{items:S.items.map(({fp,...r})=>r)}); S.items=j.items; refreshSide()},500)}
-function changedLeaks(){ renderTable(); draw(); clearTimeout(saveT); saveT=setTimeout(async()=>{const j=await api('/api/leaks',{leaks:S.leaks}); S.leaks=j.leaks; refreshSide()},400)}
-function selItems(){return S.items.filter(i=>sel.has(i.id))}
-function bulk(k,v){selItems().forEach(i=>i[k]=v);changed()}
-function bulkCls(){const c=$('bcls').value;selItems().forEach(i=>{if((c==='pipe')!==(i.kind==='pipe'))return;if(c==='vessel'&&i.kind!=='vcyl')return;if(i.kind==='vcyl'&&c!=='vessel')return;i.cls=c});changed()}
-function bulkZ(){const z=+$('bz').value;selItems().forEach(i=>{if(i.kind==='pipe'||i.kind==='valve')i.z=z;else{const h=i.z1-i.z0;i.z0=z;i.z1=z+h}});changed()}
-function bulkH(){const h=+$('bh').value;selItems().forEach(i=>{if(i.kind==='prism'||i.kind==='vcyl')i.z1=i.z0+h});changed()}
-function delSel(){ if(!sel.size) return; if(!confirm(`Delete ${sel.size} item(s)?`)) return; S.items=S.items.filter(i=>!sel.has(i.id)); sel.clear(); changed()}
-function clearSel(){sel.clear();renderTable();draw()}
-function leakAll(v){S.leaks.forEach(l=>l.confirmed=v);changedLeaks()}
-function leakDelUnconfirmed(){S.leaks=S.leaks.filter(l=>l.confirmed);changedLeaks()}
-
-// ---------------------------------------------------------------- tables
-function tab(t){curTab=t;$('tItems').classList.toggle('on',t==='items');$('tLeaks').classList.toggle('on',t==='leaks');$('bulkItems').style.display=t==='items'?'flex':'none';$('bulkLeaks').style.display=t==='leaks'?'flex':'none';renderTable()}
-const num=(v,step)=>`<input type="number" step="${step||0.01}" value="${(+v).toFixed(3)}">`;
-function renderTable(){ if(!S||!S.open){$('th').innerHTML='';$('tb').innerHTML='';return} $('nsel').textContent=sel.size;
- if(curTab==='items'){
-  $('th').innerHTML='<tr><th>sel</th><th>incl.</th><th>ID</th><th>class</th><th>name</th><th>layer</th><th>Z / CL (m)</th><th>OD / R (m)</th><th>Z0 (m)</th><th>Z1 top (m)</th><th>size L x W (m)</th><th>note</th><th></th></tr>';
-  const fc=$('fcls').value, fex=$('fex').checked;
-  $('tb').innerHTML=S.items.filter(i=>(!fc||i.cls===fc)&&(fex||i.include)).map(i=>{
-   const xs=i.fp.map(p=>p[0]),ys=i.fp.map(p=>p[1]),L=(Math.max(...xs)-Math.min(...xs)).toFixed(2),Wd=(Math.max(...ys)-Math.min(...ys)).toFixed(2);
-   const zc=(i.kind==='pipe'||i.kind==='valve')?`<td data-f="z">${num(i.z)}</td>`:'<td></td>';
-   const odc=i.kind==='pipe'?`<td data-f="od">${num(i.od,0.001)} ${i.nps}</td>`:i.kind==='vcyl'?`<td data-f="r">${num(i.r)}</td>`:'<td></td>';
-   const zz=(i.kind==='prism'||i.kind==='vcyl')?`<td data-f="z0">${num(i.z0)}</td><td data-f="z1">${num(i.z1)}</td>`:'<td></td><td></td>';
-   const clsSel=(i.kind==='pipe'||i.kind==='valve'||i.kind==='vcyl')?i.cls:`<select data-f="cls">${['equipment','building','structure'].map(c=>`<option ${c===i.cls?'selected':''}>${c}</option>`).join('')}</select>`;
-   return `<tr data-id="${i.id}" class="${sel.has(i.id)?'sel':''} ${i.include?'':'off'}"><td><input type="checkbox" data-f="sel" ${sel.has(i.id)?'checked':''}></td><td><input type="checkbox" data-f="include" ${i.include?'checked':''}></td><td>${i.id}</td><td>${clsSel}</td><td data-f="name"><input type="text" value="${i.name.replace(/"/g,'&quot;')}"></td><td title="${i.layer}">${i.layer.slice(0,18)}</td>${zc}${odc}${zz}<td>${L} x ${Wd}</td><td title="${i.note.replace(/"/g,'&quot;')}">${i.note.slice(0,60)}</td><td><button onclick="zoomTo('${i.id}')">zoom</button></td></tr>`}).join('');
- } else {
-  $('th').innerHTML='<tr><th>confirmed</th><th>tag</th><th>kind</th><th>X (m)</th><th>Y (m)</th><th>Z (m)</th><th>note</th><th></th></tr>';
-  $('tb').innerHTML=S.leaks.map((l,k)=>`<tr data-k="${k}" class="${l.confirmed?'':'off'}"><td><input type="checkbox" data-l="confirmed" ${l.confirmed?'checked':''}></td><td><input type="text" data-l="tag" value="${l.tag}"></td><td>${l.kind}</td><td><input type="number" step="0.01" data-l="x" value="${l.x}"></td><td><input type="number" step="0.01" data-l="y" value="${l.y}"></td><td><input type="number" step="0.01" data-l="z" value="${l.z}"></td><td title="${(l.note||'').replace(/"/g,'&quot;')}">${(l.note||'').slice(0,70)}</td><td><button onclick="zoomXY(${l.x},${l.y})">zoom</button> <button onclick="S.leaks.splice(${k},1);changedLeaks()">del</button></td></tr>`).join('');
- }}
-$('tb').addEventListener('change',e=>{ const t=e.target; const tr=t.closest('tr'); if(!tr) return;
- if(curTab==='items'){ const it=S.items.find(i=>i.id===tr.dataset.id); const f=t.dataset.f||t.closest('td').dataset.f; if(!it||!f) return;
-   if(f==='sel'){ t.checked?sel.add(it.id):sel.delete(it.id); renderTable(); draw(); return}
-   if(f==='include') it.include=t.checked; else if(f==='cls') it.cls=t.value; else if(f==='name') it.name=t.value; else it[f]=+t.value;
-   if(f==='od'){for(const [k,v] of Object.entries(NPS)) if(Math.abs(v-it.od)<0.003) it.nps=k}
-   changed()}
- else { const l=S.leaks[+tr.dataset.k]; const f=t.dataset.l; if(!l||!f) return; l[f]=f==='confirmed'?t.checked:(f==='tag'?t.value:+t.value); changedLeaks()} });
-function zoomTo(id){const it=S.items.find(i=>i.id===id);const xs=it.fp.map(p=>p[0]),ys=it.fp.map(p=>p[1]);V.cx=(Math.min(...xs)+Math.max(...xs))/2;V.cy=(Math.min(...ys)+Math.max(...ys))/2;V.k=Math.min(W()/(Math.max(...xs)-Math.min(...xs)+4),H()/(Math.max(...ys)-Math.min(...ys)+4));sel=new Set([id]);renderTable();draw()}
-function zoomXY(x,y){V.cx=x;V.cy=y;V.k=Math.max(V.k,H()/8);draw()}
-
-resize(); setMode('pan'); init();
+/*JS_TOL*/
+/*JS_CORE*/
+/*JS_MAIN*/
+/*JS_3D*/
+/*JS_UI*/
+/*JS_DRAW*/
+/*JS_CAD*/
+/*JS_LIB*/
+/*JS_WS*/
+/*JS_VIEW*/
+/*JS_SMART*/
+/*JS_SHELL*/
+/*JS_MAKE*/
+/*JS_SIMPLE*/
+/*JS_AR*/
 </script></body></html>
 """
+
+PAGE = HTML.replace("/*JS_CORE*/", JS_CORE.replace("if(typeof module!=='undefined') module.exports=FGCore;", "")) \
+    .replace("/*JS_TOL*/", "const TOL_SRV=" + json.dumps({"world": WORLD, "screen": SCREEN, "limits": LIMITS}) + ";") \
+    .replace("/*JS_CAD*/", JS_CAD).replace("/*JS_LIB*/", JS_LIB).replace("/*JS_MAIN*/", JS_MAIN).replace("/*JS_3D*/", JS_3D).replace("/*JS_UI*/", JS_UI) \
+    .replace("/*JS_DRAW*/", JS_DRAW).replace("/*JS_WS*/", JS_WS).replace("/*JS_VIEW*/", JS_VIEW).replace("/*JS_SMART*/", JS_SMART).replace("/*JS_SHELL*/", JS_SHELL).replace("/*JS_MAKE*/", JS_MAKE).replace("/*JS_SIMPLE*/", JS_SIMPLE).replace("/*JS_AR*/", _ar())
